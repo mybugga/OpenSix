@@ -1,0 +1,50 @@
+<Window x:Class="OpenSix.App.Tools.FileAssociationsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Ui.Associations.Title}" Language="{DynamicResource Ui.Culture}" Width="680" Height="515" MinWidth="490" MinHeight="320"
+        WindowStartupLocation="CenterOwner" FontSize="12" ShowInTaskbar="False"
+        Background="{DynamicResource AppWindowBrush}">
+    <DockPanel Margin="14">
+        <TextBlock DockPanel.Dock="Top" Margin="0,0,0,12" TextWrapping="Wrap"
+                   Text="{DynamicResource Ui.Associations.Help}"/>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="{DynamicResource Ui.Common.Cancel}" IsCancel="True" MinWidth="80" Padding="6,4" Margin="0,0,8,0"/>
+            <Button Content="{DynamicResource Ui.Common.Apply}" IsDefault="True" MinWidth="80" Padding="6,4" Click="Apply_Click"/>
+        </StackPanel>
+        <ListView x:Name="Associations" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                  VirtualizingPanel.IsVirtualizingWhenGrouping="True">
+            <ListView.GroupStyle>
+                <GroupStyle>
+                    <GroupStyle.HeaderTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="7,9,0,4"/>
+                        </DataTemplate>
+                    </GroupStyle.HeaderTemplate>
+                </GroupStyle>
+            </ListView.GroupStyle>
+            <ListView.View>
+                <GridView AllowsColumnReorder="False">
+                    <GridViewColumn Width="148">
+                        <GridViewColumnHeader Content="{DynamicResource Ui.Common.Type}"/>
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <CheckBox Margin="2,3" IsChecked="{Binding IsRegistered}" Content="{Binding Extension}"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Width="175" DisplayMemberBinding="{Binding Description}">
+                        <GridViewColumnHeader Content="{DynamicResource Ui.Associations.Description}"/>
+                    </GridViewColumn>
+                    <GridViewColumn Width="300">
+                        <GridViewColumnHeader Content="{DynamicResource Ui.Associations.Games}"/>
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Games}" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

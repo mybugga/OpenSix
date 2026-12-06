@@ -1,0 +1,297 @@
+<Window x:Class="OpenSix.App.Tools.OptionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:services="clr-namespace:OpenSix.App.Services"
+        xmlns:formats="clr-namespace:OpenSix.Core.Formats.Gtav;assembly=OpenSix.Core"
+        xmlns:imaging="clr-namespace:OpenSix.Core.Imaging;assembly=OpenSix.Core"
+        Title="{DynamicResource Ui.Options.Title}" Width="516" SizeToContent="Height" ResizeMode="NoResize"
+        Language="{DynamicResource Ui.Culture}"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="11" ShowInTaskbar="False"
+        Background="{DynamicResource AppSurfaceBrush}">
+    <!-- OpenIV's Options: Languages, Game, General, "mods" folder, Tools and openFormats tabs over a grey footer.
+         Labels sit above their lists and the window takes the height of the selected page. OpenSix's own settings
+         follow OpenIV's on the same page. -->
+    <Window.Resources>
+        <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="Margin" Value="0,4,0,0"/>
+            <Setter Property="MinHeight" Value="17"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate><AccessText Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{DynamicResource AppMutedTextBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,10,0,4"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="ShortList" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Width" Value="200"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="WideList" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Width" Value="260"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="LinkButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource HyperlinkBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter x:Name="Text"/>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#FF3399FF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Page" TargetType="StackPanel">
+            <Setter Property="Margin" Value="10,0,10,10"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Height="41" BorderThickness="0,1,0,0"
+                Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
+            <Button Content="{DynamicResource Ui.Common.Close}" Width="75" Height="25" HorizontalAlignment="Right" Margin="0,0,7,0"
+                    IsCancel="True" IsDefault="True" Click="Close_Click"/>
+        </Border>
+        <TabControl x:Name="Tabs" Margin="8,8,8,8" SelectedIndex="2">
+            <TabItem Header="{DynamicResource Ui.Options.Languages}">
+                <DockPanel Margin="10,10,10,4" Height="344">
+                    <TextBlock DockPanel.Dock="Top" Text="{DynamicResource Ui.Options.LanguageLabel}" Margin="0,0,0,4"/>
+                    <ListBox x:Name="InterfaceLanguage" SelectedValuePath="Code" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="{DynamicResource Ui.Options.LanguageLabel}" Padding="8,0,0,0">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.GroupStyle>
+                            <!-- OpenIV's blue group captions with a rule to the right. -->
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="4,6,8,4">
+                                            <TextBlock Text="{Binding Name}" Foreground="{DynamicResource OptionGroupHeaderBrush}" FontSize="12" Margin="0,0,6,0"/>
+                                            <Border Height="1" Background="{DynamicResource OptionGroupLineBrush}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                                <GroupStyle.Panel>
+                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                </GroupStyle.Panel>
+                            </GroupStyle>
+                        </ListBox.GroupStyle>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+                                <Setter Property="Margin" Value="0,0,0,8"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Tile" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Tile" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Tile" Property="Background" Value="{DynamicResource TilePressedBrush}"/>
+                                                    <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource TilePressedBorderBrush}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Width="73" Height="50">
+                                    <Image Source="{Binding Flag}" Width="30" Height="20" Margin="0,6,0,4"/>
+                                    <TextBlock Text="{Binding NativeName}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+            <TabItem x:Name="GameTab" Header="{DynamicResource Ui.Options.Game}">
+                <StackPanel Style="{StaticResource Page}">
+                    <TextBlock x:Name="GameTitle" Style="{StaticResource FieldLabel}"/>
+                    <TextBox x:Name="GameFolder" IsReadOnly="True" Height="21" VerticalContentAlignment="Center"
+                             AutomationProperties.LabeledBy="{Binding ElementName=GameTitle}"/>
+                    <Button Style="{StaticResource LinkButton}" HorizontalAlignment="Right" Margin="0,4,0,0" Click="ChangeGameFolder_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xEA18;" FontFamily="{StaticResource IconFont}" FontSize="12" Margin="0,0,4,0"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource LinkBrush}"/>
+                            <TextBlock Text="{DynamicResource Ui.Options.ChangeFolder}"/>
+                        </StackPanel>
+                    </Button>
+                    <Border Margin="0,10,0,0" Padding="6" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#FF1F5FBF" VerticalAlignment="Top">
+                                <TextBlock Text="i" Foreground="White" FontFamily="Georgia" FontWeight="Bold" FontSize="18"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="GameExecutableNote" Margin="6,0,0,0" TextWrapping="Wrap"/>
+                        </DockPanel>
+                    </Border>
+                    <TextBlock x:Name="GameChangeNote" Text="{DynamicResource Ui.Options.FolderChangeNotice}" Visibility="Collapsed"
+                               TextWrapping="Wrap" Margin="0,10,0,0"/>
+                    <!-- OpenIV's lbCurrentGamePath. Build 1502's form no longer places it, so OpenSix shows it after a change,
+                         naming the folder in use until Options closes. -->
+                    <TextBlock x:Name="CurrentGamePanel" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,4,0,0">
+                        <Run Text="{DynamicResource Ui.Options.CurrentDirectory}"/> <Run x:Name="CurrentGameFolder"/>
+                    </TextBlock>
+                    <Rectangle Height="60"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="{DynamicResource Ui.Options.General}">
+                <StackPanel Style="{StaticResource Page}">
+                    <CheckBox x:Name="ShowSelectGame" Content="{DynamicResource Ui.Options.Picker}" Margin="0,10,0,0"/>
+                    <TextBlock x:Name="DefaultGameLabel" Text="{DynamicResource Ui.Options.DefaultGame}" Style="{StaticResource FieldLabel}" Margin="0,4,0,4"/>
+                    <ComboBox x:Name="DefaultGame" DisplayMemberPath="Label" SelectedValuePath="Folder"
+                              AutomationProperties.LabeledBy="{Binding ElementName=DefaultGameLabel}"/>
+                    <Rectangle Height="1" Fill="{DynamicResource AppBorderBrush}" Margin="-2,8,-2,0"/>
+                    <TextBlock x:Name="WorkModeLabel" Text="{DynamicResource Ui.Options.WorkMode}" Style="{StaticResource FieldLabel}" Margin="0,8,0,4"/>
+                    <ComboBox x:Name="WorkMode" Style="{StaticResource ShortList}" AutomationProperties.LabeledBy="{Binding ElementName=WorkModeLabel}">
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.Edit}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.ReadOnly}"/>
+                    </ComboBox>
+                    <TextBlock x:Name="TextureExportLabel" Text="{DynamicResource Ui.Options.TextureFormat}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="TextureExport" Style="{StaticResource ShortList}" SelectedValuePath="Tag"
+                              AutomationProperties.LabeledBy="{Binding ElementName=TextureExportLabel}">
+                        <ComboBoxItem Content="PNG" Tag="{x:Static imaging:TextureImageFormat.Png}"/>
+                        <ComboBoxItem Content="DDS" Tag="{x:Static imaging:TextureImageFormat.Dds}"/>
+                        <ComboBoxItem Content="BMP" Tag="{x:Static imaging:TextureImageFormat.Bmp}"/>
+                        <ComboBoxItem Content="JPEG" Tag="{x:Static imaging:TextureImageFormat.Jpeg}"/>
+                    </ComboBox>
+                    <CheckBox x:Name="InstallUpdatesAutomatically" Content="{DynamicResource Ui.Options.InstallUpdates}"
+                              ToolTipService.ShowOnDisabled="True" Margin="0,10,0,0"/>
+                    <CheckBox x:Name="RestoreLastSession" Content="{DynamicResource Ui.Options.RestoreSession}"/>
+                    <CheckBox x:Name="ConfirmExit" Content="{DynamicResource Ui.Options.ConfirmExit}"/>
+                    <CheckBox x:Name="MinimizeWhenLaunchingGame" Content="{DynamicResource Ui.Options.MinimizeGame}"/>
+                    <CheckBox x:Name="CloseArchivesWhenLaunchingGame" Content="{DynamicResource Ui.Options.CloseArchives}"/>
+                    <CheckBox x:Name="AlwaysOpenAfterRebuild" Content="{DynamicResource Ui.Options.Reopen}"/>
+                    <CheckBox x:Name="ClearFilterOnArchiveOpen" Content="{DynamicResource Ui.Options.ClearFilter}"/>
+                    <CheckBox x:Name="DeleteConfirmation" Content="{DynamicResource Ui.Options.ConfirmDelete}"/>
+                    <CheckBox x:Name="RecycleBin" Content="{DynamicResource Ui.Options.Recycle}"/>
+                    <CheckBox x:Name="UseAlternateFolderDrop" Content="{DynamicResource Ui.Options.AlternateDrop}"
+                              ToolTip="{DynamicResource Ui.Options.DropFolderHelp}"/>
+                    <CheckBox x:Name="AlwaysOpenExtendedItemMenu" Content="{DynamicResource Ui.Options.ExtendedMenu}"/>
+                    <CheckBox x:Name="CheckForUpdatesOnStartup" Content="{DynamicResource Ui.Options.CheckUpdates}" ToolTipService.ShowOnDisabled="True"/>
+                    <CheckBox x:Name="KeepEncryption" Content="{DynamicResource Ui.Options.KeepEncryption}"
+                              ToolTip="{DynamicResource Ui.Options.EncryptionHelp}"/>
+                    <Button Style="{StaticResource LinkButton}" Content="{DynamicResource Ui.Options.Associations}" HorizontalAlignment="Left"
+                            Margin="0,18,0,0" Click="FileAssociations_Click"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem x:Name="ModsTab" Header="{DynamicResource Ui.Options.Mods}">
+                <StackPanel Style="{StaticResource Page}">
+                    <TextBlock Text="{DynamicResource Ui.Options.ModsIntro}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                    <TextBlock x:Name="ModsNote" TextWrapping="Wrap" Margin="0,8,0,0" Text="{DynamicResource Ui.Options.ModsPluginRequired}"/>
+                    <CheckBox x:Name="NotifyOutsideMods" Content="{DynamicResource Ui.Options.NotifyOutsideMods}" Margin="0,8,0,0"/>
+                    <CheckBox x:Name="OnlyInMods" Content="{DynamicResource Ui.Options.OnlyInMods}" Margin="14,4,0,0"/>
+                    <Rectangle Height="120"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="{DynamicResource Ui.Options.Tools}">
+                <StackPanel Style="{StaticResource Page}">
+                    <TextBlock x:Name="AppearanceLabel" Text="{DynamicResource Ui.Options.Appearance}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="Appearance" Style="{StaticResource WideList}" SelectedValuePath="Tag"
+                              AutomationProperties.LabeledBy="{Binding ElementName=AppearanceLabel}">
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.AppearanceLight}" Tag="{x:Static services:AppAppearance.Light}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.AppearanceDark}" Tag="{x:Static services:AppAppearance.Dark}"/>
+                    </ComboBox>
+                    <TextBlock x:Name="RenderBackgroundLabel" Text="{DynamicResource Ui.Options.RenderBackground}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="RenderBackground" Style="{StaticResource WideList}" AutomationProperties.LabeledBy="{Binding ElementName=RenderBackgroundLabel}">
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.RenderBackgroundDefault}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.CustomBackground}"/>
+                    </ComboBox>
+                    <StackPanel x:Name="CustomBackgroundPanel" Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                        <Label Content="{DynamicResource Ui.Options.ColorRgb}" Target="{Binding ElementName=ModelBackgroundColor}" VerticalAlignment="Center"
+                               Padding="0,0,8,0"/>
+                        <TextBox x:Name="ModelBackgroundColor" Width="92" Padding="4,1" FontFamily="Consolas"
+                                 ToolTip="{DynamicResource Ui.Options.RgbHelp}"/>
+                        <Border x:Name="ModelBackgroundSwatch" Width="27" Margin="8,0,0,0" BorderThickness="1"
+                                BorderBrush="{DynamicResource AppBorderBrush}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ModelBackgroundError" Visibility="Collapsed" Margin="0,4,0,0"
+                               Foreground="{DynamicResource AppErrorTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                               Text="{DynamicResource Ui.Options.RgbHelp}"/>
+                    <TextBlock x:Name="CameraLayoutLabel" Text="{DynamicResource Ui.Options.CameraLayout}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="ModelCameraLayout" Style="{StaticResource WideList}" SelectedValuePath="Tag"
+                              AutomationProperties.LabeledBy="{Binding ElementName=CameraLayoutLabel}">
+                        <ComboBoxItem Content="QWERTY Keyboard" Tag="{x:Static services:CameraKeyboardLayout.Qwerty}"/>
+                        <ComboBoxItem Content="AZERTY Keyboard" Tag="{x:Static services:CameraKeyboardLayout.Azerty}"/>
+                    </ComboBox>
+                    <CheckBox x:Name="ModelAntialiasing" Content="{DynamicResource Ui.Options.Antialiasing}" Margin="0,10,0,0"/>
+                    <TextBlock x:Name="TextEditorColorsLabel" Text="{DynamicResource Ui.Options.EditorColors}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="EditorColors" Style="{StaticResource WideList}" SelectedValuePath="Tag"
+                              AutomationProperties.LabeledBy="{Binding ElementName=TextEditorColorsLabel}">
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.EditorDefault}" Tag="{x:Static services:TextEditorColors.Application}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.EditorPaper}" Tag="{x:Static services:TextEditorColors.Paper}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.EditorSlate}" Tag="{x:Static services:TextEditorColors.Slate}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.EditorOcean}" Tag="{x:Static services:TextEditorColors.Ocean}"/>
+                        <ComboBoxItem Content="Blue" Tag="{x:Static services:TextEditorColors.Blue}"/>
+                        <ComboBoxItem Content="Classic" Tag="{x:Static services:TextEditorColors.Classic}"/>
+                        <ComboBoxItem Content="Monokai" Tag="{x:Static services:TextEditorColors.Monokai}"/>
+                        <ComboBoxItem Content="Purple" Tag="{x:Static services:TextEditorColors.Purple}"/>
+                        <ComboBoxItem Content="Twilight" Tag="{x:Static services:TextEditorColors.Twilight}"/>
+                        <ComboBoxItem Content="Visual Studio" Tag="{x:Static services:TextEditorColors.VisualStudio}"/>
+                    </ComboBox>
+                    <TextBlock x:Name="AudioPlaybackModeLabel" Text="{DynamicResource Ui.Options.AudioMode}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="AudioPlaybackMode" Style="{StaticResource WideList}" SelectedValuePath="Tag"
+                              AutomationProperties.LabeledBy="{Binding ElementName=AudioPlaybackModeLabel}">
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.Mono}" Tag="{x:Static formats:AwcPlaybackMode.Mono}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.Stereo}" Tag="{x:Static formats:AwcPlaybackMode.Stereo}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Options.Multichannel}" Tag="{x:Static formats:AwcPlaybackMode.Multichannel}"/>
+                    </ComboBox>
+                    <!-- OpenIV's lbMultichannelNote, shown while multichannel playback is chosen. -->
+                    <TextBlock x:Name="MultichannelNote" Text="{DynamicResource Ui.Options.MultichannelNote}" TextWrapping="Wrap"
+                               Margin="0,4,0,0" Visibility="Collapsed"/>
+                    <CheckBox x:Name="PackageInstallConfirmation" Content="{DynamicResource Ui.Options.ConfirmInstall}" Margin="0,10,0,0"/>
+                    <Rectangle Height="1" Fill="{DynamicResource AppBorderBrush}" Margin="-2,10,-2,0"/>
+                    <TextBlock x:Name="ScriptDecompilerLabel" Text="{DynamicResource Ui.Options.ScriptDecompiler}" Style="{StaticResource FieldLabel}"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.Options.ScriptDecompilerBrowse}" MinWidth="75" Height="21"
+                                Margin="6,0,0,0" Padding="8,0" Click="BrowseScriptDecompiler_Click"/>
+                        <TextBox x:Name="ScriptDecompilerPath" Height="21" VerticalContentAlignment="Center"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=ScriptDecompilerLabel}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="ScriptDecompilerStatus" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource AppMutedTextBrush}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <CheckBox x:Name="SaveScriptsAsDecompiledCode" Content="{DynamicResource Ui.Options.SaveScriptsDecompiled}" Margin="0,6,0,0"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="openFormats">
+                <StackPanel Style="{StaticResource Page}">
+                    <TextBlock x:Name="OtdImageFormatLabel" Text="{DynamicResource Ui.Options.OpenFormatsTextureFormat}" Style="{StaticResource FieldLabel}"/>
+                    <ComboBox x:Name="OtdImageFormat" Style="{StaticResource ShortList}" SelectedValuePath="Tag"
+                              AutomationProperties.LabeledBy="{Binding ElementName=OtdImageFormatLabel}">
+                        <ComboBoxItem Content="PNG" Tag="{x:Static imaging:TextureImageFormat.Png}"/>
+                        <ComboBoxItem Content="DDS" Tag="{x:Static imaging:TextureImageFormat.Dds}"/>
+                        <ComboBoxItem Content="BMP" Tag="{x:Static imaging:TextureImageFormat.Bmp}"/>
+                        <ComboBoxItem Content="JPEG" Tag="{x:Static imaging:TextureImageFormat.Jpeg}"/>
+                    </ComboBox>
+                    <CheckBox x:Name="KeepOtdTexturesBesideDescriptor" Content="{DynamicResource Ui.Options.OtdBeside}" Margin="0,10,0,0"
+                              ToolTip="{DynamicResource Ui.Options.OtdSubfolderHelp}"/>
+                    <GroupBox Header="{DynamicResource Ui.Options.ModelsImport}" Margin="0,8,0,0" Padding="4,6">
+                        <CheckBox x:Name="ProtectMeshesByDefault" Content="{DynamicResource Ui.Options.ProtectMeshesByDefault}" Margin="0,4,0,4"/>
+                    </GroupBox>
+                    <Rectangle Height="40"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

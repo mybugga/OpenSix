@@ -1,0 +1,51 @@
+<Window x:Class="OpenSix.App.Viewers.GxtViewerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="750" Height="600" MinWidth="416" MinHeight="339" WindowStartupLocation="CenterOwner"
+        FontFamily="Tahoma" FontSize="11" Background="{DynamicResource AppWindowBrush}">
+    <!-- OpenIV's GXT Viewer: Export to text file and the table count on top, the table list on the left, a Key/Value
+         grid on the right and the selected value in a box below it. -->
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="8,8,8,13">
+            <Button DockPanel.Dock="Left" Content="Export to text file" Width="230" Height="25" Click="Export_Click"/>
+            <TextBox x:Name="FilterBox" DockPanel.Dock="Right" Width="180" Height="21" VerticalContentAlignment="Center"
+                     AutomationProperties.Name="Filter text entries" ToolTip="Filter keys and values (Ctrl+F)" TextChanged="Filter_Changed"/>
+            <TextBlock x:Name="ResultCount" VerticalAlignment="Center" Margin="12,0" />
+        </DockPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="233" MinWidth="120"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Height="17" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,1,1" Background="{DynamicResource AppSurfaceBrush}">
+                    <TextBlock Text="GXT Tables List" Margin="6,0" VerticalAlignment="Center"/>
+                </Border>
+                <ListBox x:Name="TablePicker" DisplayMemberPath="Name" SelectionChanged="Table_Changed" BorderThickness="0"
+                         AutomationProperties.Name="GXT Tables List"/>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" Background="Transparent"/>
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" MinHeight="60"/>
+                    <RowDefinition Height="4"/>
+                    <RowDefinition Height="70" MinHeight="30"/>
+                </Grid.RowDefinitions>
+                <DataGrid x:Name="EntriesGrid" AutoGenerateColumns="False" IsReadOnly="True" RowHeight="18"
+                          HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="All"
+                          HorizontalGridLinesBrush="{DynamicResource AppBorderBrush}" VerticalGridLinesBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+                          EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                          SelectionChanged="Entry_Changed">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Key" Width="150" Binding="{Binding Label}" />
+                        <DataGridTextColumn Header="Value" Width="*" Binding="{Binding Text}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch" Background="Transparent"/>
+                <TextBox x:Name="SelectedEntryText" Grid.Row="2" IsReadOnly="True"
+                         AutomationProperties.Name="Selected text entry" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" />
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -1,0 +1,149 @@
+<Window x:Class="OpenSix.App.Tools.SearchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:tools="clr-namespace:OpenSix.App.Tools"
+        Title="{DynamicResource Ui.Search.Title}" Language="{DynamicResource Ui.Culture}"
+        Width="860" Height="600" MinWidth="520" MinHeight="320"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="12" Background="Transparent">
+    <!-- OpenIV's Search: no caption text, the query row with its icon, Extract results, the area and type lists on a grey
+         band, three-line results that highlight the match, and a compact status bar. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="30" ResizeBorderThickness="6" GlassFrameThickness="0,30,0,0" UseAeroCaptionButtons="True" CornerRadius="0"/>
+    </WindowChrome.WindowChrome>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="30" Background="Transparent"/>
+        <Grid DockPanel.Dock="Top" Background="{DynamicResource AppSurfaceBrush}" Height="48">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="26" Foreground="#FF2B6CC4" Margin="8,0,6,0"
+                       VerticalAlignment="Top" WindowChrome.IsHitTestVisibleInChrome="True"/>
+            <Grid Grid.Column="1" VerticalAlignment="Top" Height="22" Margin="0,2,8,0">
+                <TextBox x:Name="Query" VerticalContentAlignment="Center" Padding="3,0,22,0" BorderBrush="{DynamicResource ComboBorderBrush}"
+                         ToolTip="Plain text matches anywhere. Use * or ? for a whole-name match. Wildcard searches can also use [a-z] or [!a-z]."/>
+                <TextBlock Text="Search" FontStyle="Italic" Foreground="{DynamicResource AppMutedTextBrush}" Margin="5,0,0,0"
+                           VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=Query}" Value="">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="11" HorizontalAlignment="Right" Margin="0,0,6,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource AppMutedTextBrush}" IsHitTestVisible="False"/>
+            </Grid>
+            <Button x:Name="SearchButton" Grid.Column="2" Content="{DynamicResource Ui.Search.Search}" Width="115" Height="22" VerticalAlignment="Top"
+                    Margin="0,2,8,0" Click="Search_Click" IsDefault="True"/>
+            <StackPanel Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,2">
+                <Button Click="ExtractAll_Click" Padding="4,1" Background="Transparent" BorderThickness="0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" Foreground="#FF1FA81F" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource Ui.Search.ExtractResults}"/>
+                    </StackPanel>
+                </Button>
+                <Button Click="ExtractMenu_Click" Padding="4,1" Background="Transparent" BorderThickness="0"
+                        FontFamily="{StaticResource IconFont}" FontSize="8" Content="&#xE70D;"/>
+            </StackPanel>
+        </Grid>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource DialogFooterBrush}" BorderThickness="0,1,0,1"
+                BorderBrush="{DynamicResource ListSelectedBorderBrush}" Padding="8,6,8,6">
+            <StackPanel>
+                <StackPanel x:Name="AreaPicker" Orientation="Horizontal" Margin="0,0,0,8">
+                    <Label Content="{DynamicResource Ui.Search.Area}" Target="{Binding ElementName=Area}" VerticalAlignment="Center" Padding="0,0,6,0"/>
+                    <ComboBox x:Name="Area" Width="250" SelectedIndex="0">
+                        <ComboBoxItem Content="{DynamicResource Ui.Search.Everywhere}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Search.GameOnly}"/>
+                        <ComboBoxItem Content="{DynamicResource Ui.Search.ModsOnly}"/>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel x:Name="TargetPicker" Orientation="Horizontal">
+                    <Label Content="{DynamicResource Ui.Search.Target}" Target="{Binding ElementName=SearchFor}" VerticalAlignment="Center" Padding="0,0,6,0"
+                           ToolTip="{DynamicResource Ui.Search.AudioNameHint}"/>
+                    <ComboBox x:Name="SearchFor" Width="250" SelectedIndex="0" MaxDropDownHeight="400">
+                        <ComboBoxItem Content="{DynamicResource Ui.Search.FilesAndFolders}"/>
+                        <ComboBoxItem x:Name="AudioTracksItem" Content="{DynamicResource Ui.Search.AudioTracks}"/>
+                    </ComboBox>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource AppSurfaceBrush}" Height="22">
+            <DockPanel>
+                <Border DockPanel.Dock="Left" BorderThickness="1,1,1,0" BorderBrush="{DynamicResource AppBorderBrush}" CornerRadius="2,2,0,0" Margin="1,2,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="Counts" VerticalAlignment="Center" Margin="4,0" MaxWidth="165" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                        <Rectangle Width="1" Fill="{DynamicResource AppBorderBrush}"/>
+                        <TextBlock x:Name="Selection" Text="{DynamicResource Ui.Search.NoSelection}" VerticalAlignment="Center" Margin="4,0"
+                                   MaxWidth="160" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="Progress" VerticalAlignment="Center" Margin="8,0" Foreground="{DynamicResource AppMutedTextBrush}"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </DockPanel>
+        </Border>
+        <ListView x:Name="Results" BorderThickness="0" SelectionMode="Extended" Background="{DynamicResource AppSurfaceBrush}"
+                  MouseDoubleClick="Results_MouseDoubleClick" PreviewKeyDown="Results_PreviewKeyDown" HorizontalContentAlignment="Stretch"
+                  SelectionChanged="Results_SelectionChanged" VirtualizingPanel.IsVirtualizing="True"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListView.InputBindings>
+                <KeyBinding Key="S" Modifiers="Control" Command="{x:Static tools:SearchWindow.ExtractSelectedResultsCommand}"/>
+                <KeyBinding Key="S" Modifiers="Control+Shift" Command="{x:Static tools:SearchWindow.ExtractAllResultsCommand}"/>
+                <KeyBinding Key="A" Modifiers="Control" Command="ApplicationCommands.SelectAll"/>
+            </ListView.InputBindings>
+            <ListView.CommandBindings>
+                <CommandBinding Command="{x:Static tools:SearchWindow.ExtractSelectedResultsCommand}"
+                                CanExecute="CanExtractSelectedResults" Executed="ExtractSelected_Click"/>
+                <CommandBinding Command="{x:Static tools:SearchWindow.ExtractAllResultsCommand}"
+                                CanExecute="CanExtractAllResults" Executed="ExtractAll_Click"/>
+                <CommandBinding Command="ApplicationCommands.SelectAll" Executed="SelectAll_Click"/>
+            </ListView.CommandBindings>
+            <ListView.ContextMenu>
+                <ContextMenu Opened="ResultsMenu_Opened">
+                    <MenuItem x:Name="GoToResultItem" Header="{DynamicResource Ui.Search.GoTo}" Click="GoTo_Click" FontWeight="Bold"/>
+                    <MenuItem x:Name="OpenResultItem" Header="{DynamicResource Ui.Search.Open}" Click="Open_Click"/>
+                    <MenuItem Header="{DynamicResource Ui.Search.ExtractSelected}" InputGestureText="Ctrl+S"
+                              Command="{x:Static tools:SearchWindow.ExtractSelectedResultsCommand}"
+                              CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                    <MenuItem Header="{DynamicResource Ui.Search.ExtractAll}" InputGestureText="Ctrl+Shift+S"
+                              Command="{x:Static tools:SearchWindow.ExtractAllResultsCommand}"
+                              CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                    <MenuItem x:Name="SaveResultContentItem" Header="{DynamicResource Ui.Main.SaveContent}" Click="SaveContent_Click"/>
+                    <MenuItem x:Name="SaveResultRawItem" Header="{DynamicResource Ui.Browser.SaveRawContent}" Click="SaveRawContent_Click" Visibility="Collapsed"/>
+                    <Separator/>
+                    <MenuItem Header="{DynamicResource Ui.Main.CopyName}" Click="CopyName_Click"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.CopyPath}" Click="CopyPath_Click"/>
+                    <MenuItem Header="{DynamicResource Ui.Browser.SelectAllFiles}" InputGestureText="Ctrl+A" Command="ApplicationCommands.SelectAll"
+                              CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                </ContextMenu>
+            </ListView.ContextMenu>
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Margin="2,2,2,4">
+                        <Image DockPanel.Dock="Left" Style="{StaticResource LargeNodeIconStyle}" Width="24" Height="24" VerticalAlignment="Top" Margin="2,2,8,0"/>
+                        <StackPanel>
+                            <TextBlock>
+                                <Run Text="{Binding NameBefore, Mode=OneWay}" FontWeight="Bold"/><Run Text="{Binding NameMatch, Mode=OneWay}" FontWeight="Bold"
+                                     Background="#FFFFFF00" Foreground="Black"/><Run Text="{Binding NameAfter, Mode=OneWay}" FontWeight="Bold"/><Run Text="   "/><Run
+                                     Text="{Binding Details, Mode=OneWay}" Foreground="{DynamicResource AppMutedTextBrush}"/>
+                            </TextBlock>
+                            <ItemsControl ItemsSource="{Binding Hit.AudioTracks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Name}" Margin="10,0,0,0"/></DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding InnerPath}" Foreground="{DynamicResource InnerPathBrush}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Container}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </DockPanel>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </DockPanel>
+</Window>

@@ -1,0 +1,20 @@
+<Window x:Class="OpenSix.App.Viewers.IvArchiveTexturePickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="590" Height="420" MinWidth="350" MinHeight="280" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="12">
+        <TextBox x:Name="Filter" DockPanel.Dock="Top" Margin="0,0,0,8" Padding="5,3"
+                 TextChanged="Filter_Changed" AutomationProperties.Name="Filter dictionary paths"/>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Cancel" IsCancel="True" Padding="10,3" Margin="8,0,0,0"/>
+                <Button x:Name="Confirm" Content="Load selected" IsDefault="True" IsEnabled="False"
+                        Click="Confirm_Click" Padding="10,3" Margin="8,0,0,0"/>
+            </StackPanel>
+            <TextBlock x:Name="Feedback" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ListBox x:Name="Dictionaries" DisplayMemberPath="RelativePath" SelectionMode="Extended"
+                 SelectionChanged="Selection_Changed" MouseDoubleClick="Confirm_Click"
+                 AutomationProperties.Name="Archive texture dictionaries"/>
+    </DockPanel>
+</Window>

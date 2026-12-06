@@ -1,0 +1,172 @@
+using System.Globalization;
+using System.Text;
+using OpenSix.Core.Archives.Rpf7;
+using OpenSix.Core.Mods;
+
+namespace OpenSix.Core.Tests;
+
+public class ModsFolderTests
+{
+    static string MakeGame()
+    {
+        var root = Directory.CreateTempSubdirectory("opensix-game-").FullName;
+        Directory.CreateDirectory(Path.Combine(root, "update"));
+        Rpf7Editor.Create(Path.Combine(root, "x64e.rpf")).Dispose();
+        using (var update = Rpf7Editor.Create(Path.Combine(root, "update", "update.rpf")))
+        {
+            update.AddFile("common\\data\\version.txt", Encoding.ASCII.GetBytes("[VERSION_NUMBER]\r\n3095.0\r\n"));
+            update.CreateNestedArchive("x64\\data\\lang\\american_rel.rpf");
+        }
+        return root;
+    }
+
+    [Fact]
+    public void TwinPathsFollowTheTopLevelArchive()
+    {
+        var game = MakeGame();
+        var mods = new ModsFolder(game);
+        var nested = Path.Combine(game, "update", "update.rpf", "x64", "data", "lang", "american_rel.rpf");
+        Assert.Equal((Path.Combine("update", "update.rpf"), "x64\\data\\lang\\american_rel.rpf"), mods.SplitArchiveLocation(nested));
+        Assert.Equal(Path.Combine(game, "mods", "update", "update.rpf", "x64", "data", "lang", "american_rel.rpf"), mods.TwinOf(nested));
+        Assert.Equal(Path.Combine(game, "mods", "x64e.rpf"), mods.TwinOf(Path.Combine(game, "x64e.rpf")));
+        Assert.Null(mods.TwinOf(Path.Combine(game, "mods", "x64e.rpf")));
+        Assert.Null(mods.SplitArchiveLocation(Path.Combine(Path.GetTempPath(), "elsewhere.rpf")));
+    }
+
+    [Fact]
+    public void EditingIsBlockedOnlyWhenEveryConditionHolds()
+    {
+        var game = MakeGame();
+        var mods = new ModsFolder(game);
+        var original = Path.Combine(game, "x64e.rpf");
+        Assert.True(mods.IsEditAllowed(original, notifyOutsideMods: true, editOnlyInMods: true)); // no plugin installed
+        File.WriteAllBytes(Path.Combine(game, "OpenSix.asi"), []);
+        Assert.False(mods.IsEditAllowed(original, true, true));
+        Assert.True(mods.IsEditAllowed(original, true, false));
+        Assert.True(mods.IsEditAllowed(original, false, true));
+        Assert.True(mods.IsEditAllowed(Path.Combine(game, "mods", "x64e.rpf"), true, true));
+        Assert.True(mods.IsEditAllowed(Path.Combine(Path.GetTempPath(), "other.rpf"), true, true));
+    }
+
+    [Fact]
+    public void CopyNeverOverwritesAndUpdateRpfVersionsCompare()
+    {
+        var game = MakeGame();
+        var mods = new ModsFolder(game);
+        var copy = mods.CopyToMods(Path.Combine("update", "update.rpf"));
+        Assert.True(File.Exists(copy));
+        Assert.False(mods.IsUpdateRpfOutdated(keys: null));
+
+        // A title update changes the game's version; the mods copy keeps the old one.
+        using (var update = Rpf7Editor.Open(Path.Combine(game, "update", "update.rpf"), keys: null))
+            update.AddFile("common\\data\\version.txt", Encoding.ASCII.GetBytes("[VERSION_NUMBER]\r\n3258.0\r\n"));
+        Assert.True(mods.IsUpdateRpfOutdated(keys: null));
+
+        long before = new FileInfo(copy).Length;
+        File.WriteAllBytes(copy, new byte[7]);
+        mods.CopyToMods(Path.Combine("update", "update.rpf")); // existing copy is kept
+        Assert.Equal(7, new FileInfo(copy).Length);
+        Assert.NotEqual(7, before);
+    }
+
+    [Fact]
+    public void RefreshingUpdateKeepsExistingArchiveUntilTheCopyCanBeCommitted()
+    {
+        var game = MakeGame();
+        try
+        {
+            var mods = new ModsFolder(game);
+            string source = Path.Combine(game, ModsFolder.UpdateRpfRelativePath);
+            string target = mods.CopyToMods(ModsFolder.UpdateRpfRelativePath);
+            byte[] previous = File.ReadAllBytes(target);
+            using (var update = Rpf7Editor.Open(source, keys: null))
+                update.AddFile("common\\data\\version.txt", "[VERSION_NUMBER]\r\n3258.0\r\n"u8.ToArray());
+
+            Assert.Throws<IOException>(() => mods.ReplaceUpdateRpf(new InterruptedCopy()));
+            Assert.Equal(previous, File.ReadAllBytes(target));
+            Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(target)!, "*.opensix-copy"));
+            if (OperatingSystem.IsWindows())
+            {
+                using var locked = File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var error = Record.Exception(() => mods.ReplaceUpdateRpf());
+                Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString());
+                Assert.Equal(previous, File.ReadAllBytes(target));
+                Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(target)!, "*.opensix-copy"));
+            }
+
+            Assert.Equal(target, mods.ReplaceUpdateRpf());
+            Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(target));
+            Assert.False(mods.IsUpdateRpfOutdated(null));
+        }
+        finally
+        {
+            Directory.Delete(game, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WarnsAcrossTextEncodingsAndInvalidatesImportedTimestamps()
+    {
+        var game = MakeGame();
+        try
+        {
+            var mods = new ModsFolder(game);
+            string source = Path.Combine(game, ModsFolder.UpdateRpfRelativePath);
+            string target = mods.CopyToMods(ModsFolder.UpdateRpfRelativePath);
+            var timestamp = new DateTime(2026, 1, 15, 11, 8, 9, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(target, timestamp);
+            string nativeKey = $"{NativeTimeKey(source)}%{NativeTimeKey(target)}";
+            string key = mods.UpdateRpfTimeKey();
+            Assert.Equal(key, mods.ConvertLegacyUpdateRpfTimeKey(nativeKey));
+            File.SetLastWriteTimeUtc(target, timestamp.AddMilliseconds(50));
+            Assert.NotEqual(key, mods.UpdateRpfTimeKey());
+            File.SetLastWriteTimeUtc(target, timestamp.AddSeconds(5));
+            Assert.Null(mods.ConvertLegacyUpdateRpfTimeKey(nativeKey));
+
+            using (var update = Rpf7Editor.Open(target, keys: null))
+                update.AddFile("common\\data\\version.txt", [.. Encoding.Unicode.GetPreamble(),
+                    .. Encoding.Unicode.GetBytes("[VERSION_NUMBER]\r3258.0\r")]);
+            Assert.True(mods.IsUpdateRpfOutdated(null));
+            File.Delete(target);
+            Assert.False(mods.IsUpdateRpfOutdated(null));
+            Assert.Null(mods.ConvertLegacyUpdateRpfTimeKey(nativeKey));
+        }
+        finally
+        {
+            Directory.Delete(game, recursive: true);
+        }
+
+        static string NativeTimeKey(string path) =>
+            File.GetCreationTimeUtc(path).ToString("ddMMyyyyHHmmss", CultureInfo.InvariantCulture) + "_" +
+            File.GetLastWriteTimeUtc(path).ToString("ddMMyyyyHHmmss", CultureInfo.InvariantCulture);
+    }
+
+    sealed class InterruptedCopy : IProgress<double>
+    {
+        public void Report(double value) => throw new IOException("The test interrupted a copy after data was written.");
+    }
+
+    [Fact]
+    public void EditPathReachesNestedArchives()
+    {
+        var game = MakeGame();
+        var lang = Path.Combine(game, "update", "update.rpf", "x64", "data", "lang", "american_rel.rpf");
+        using (var edit = Rpf7EditPath.Open(lang, keys: null))
+        {
+            Assert.Same(edit.Editor.Root, edit.Item);
+            edit.Editor.AddFile("american.gxt2", Encoding.ASCII.GetBytes(new string('x', 5000)));
+        }
+        using (var edit = Rpf7EditPath.Open(Path.Combine(game, "update", "update.rpf", "common", "data"), keys: null))
+            Assert.Equal("common\\data", edit.Item.Path);
+        using var location = Rpf7Path.Open(Path.Combine(lang, "american.gxt2"), keys: null);
+        Assert.Equal(5000, location.Archive.Extract((Rpf7File)location.Entry).Length);
+        Assert.Equal("3095.0", ReadVersion(Path.Combine(game, "update", "update.rpf")));
+    }
+
+    static string ReadVersion(string updateRpf)
+    {
+        using var archive = Rpf7Archive.Open(updateRpf, keys: null);
+        var text = Encoding.ASCII.GetString(archive.Extract((Rpf7File)archive.Find("common/data/version.txt")!));
+        return text.Split("\r\n")[1];
+    }
+}

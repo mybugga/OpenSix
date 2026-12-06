@@ -1,0 +1,125 @@
+# Builds OpenSix on GitHub: the C++ game plugins (CMake + MSVC), then the .NET app, runs the unit tests and uploads the
+# app as a build artifact. Pushing a tag such as v1.2.0 also publishes a GitHub release with the zipped app.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -match '^v(\d+\.\d+\.\d+)$') {
+            $version = $Matches[1]
+          } else {
+            $version = "0.0.${{ github.run_number }}"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "OpenSix $version"
+
+      - name: Build game plugins
+        run: |
+          cmake -S plugins -B artifacts/plugins-build -A x64
+          cmake --build artifacts/plugins-build --config Release
+
+      - name: Test game plugins
+        shell: pwsh
+        run: ./plugins/tests/run.ps1
+
+      - name: Restore
+        run: dotnet restore OpenSix.slnx
+
+      - name: Build
+        run: dotnet build OpenSix.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          # Tests that need game files skip themselves; keep them away from any real settings folder.
+          $env:OPENSIX_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "opensix-data"
+          dotnet test tests/OpenSix.Core.Tests/OpenSix.Core.Tests.csproj -c Release --no-build --logger "trx;LogFileName=tests.trx" --results-directory artifacts/test-results
+
+      - name: Publish app
+        shell: pwsh
+        run: |
+          $repo = "${{ github.server_url }}/${{ github.repository }}"
+          dotnet publish src/OpenSix.App/OpenSix.App.csproj -c Release -r win-x64 --self-contained true `
+            -o artifacts/publish/OpenSix `
+            -p:ContinuousIntegrationBuild=true `
+            -p:Version=${{ steps.version.outputs.version }} `
+            -p:OpenSixWebsiteUrl=$repo `
+            -p:OpenSixBugReportUrl=$repo/issues `
+            -p:OpenSixFeedbackUrl=$repo/issues
+          Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md artifacts/publish/OpenSix/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenSix-${{ steps.version.outputs.version }}-win-x64
+          path: artifacts/publish/OpenSix
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results
+          path: artifacts/test-results
+          if-no-files-found: ignore
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenSix-${{ needs.build.outputs.version }}-win-x64
+          path: OpenSix
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path OpenSix/* -DestinationPath "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip"
+
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          sparse-checkout: docs/release-notes
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          # The notes come from docs/release-notes/<tag>.md when it exists, otherwise from the commits.
+          $notes = "source/docs/release-notes/${{ github.ref_name }}.md"
+          $notesArgs = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
+          gh release create "${{ github.ref_name }}" "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip" `
+            --repo "${{ github.repository }}" --title "OpenSix ${{ needs.build.outputs.version }}" @notesArgs

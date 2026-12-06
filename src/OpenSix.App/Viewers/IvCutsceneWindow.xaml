@@ -1,0 +1,34 @@
+<Window x:Class="OpenSix.App.Viewers.IvCutsceneWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
+        Width="760" Height="490" MinWidth="570" MinHeight="340" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <ComboBox x:Name="Sections" DisplayMemberPath="Label" SelectionChanged="Section_Changed"
+                      automation:AutomationProperties.Name="Cutscene section"/>
+            <TextBlock x:Name="Timing" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        </StackPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="Preview" Content="Preview participant" MinWidth="126" Margin="8,0,0,0"
+                        Click="Preview_Click" IsEnabled="False"/>
+                <Button x:Name="PreviewAll" Content="Preview section" MinWidth="126" Margin="8,0,0,0"
+                        Click="PreviewAll_Click" IsEnabled="False" IsDefault="True"/>
+                <Button x:Name="PlayCutscene" Content="Play cutscene" MinWidth="114" Margin="8,0,0,0" Click="PlayCutscene_Click"/>
+            </StackPanel>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ListView x:Name="Participants" SelectionChanged="Participant_Changed" MouseDoubleClick="Participant_DoubleClick"
+                  automation:AutomationProperties.Name="Cutscene participants" VirtualizingPanel.IsVirtualizing="True">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="ID" Width="54" DisplayMemberBinding="{Binding Id}"/>
+                    <GridViewColumn Header="Model" Width="200" DisplayMemberBinding="{Binding Model}"/>
+                    <GridViewColumn Header="Primary clip" Width="205" DisplayMemberBinding="{Binding Clip}"/>
+                    <GridViewColumn Header="Secondary clip" Width="205" DisplayMemberBinding="{Binding SecondaryClip}"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

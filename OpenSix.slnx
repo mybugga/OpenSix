@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OpenSix.App/OpenSix.App.csproj" />
+    <Project Path="src/OpenSix.Cli/OpenSix.Cli.csproj" />
+    <Project Path="src/OpenSix.Core/OpenSix.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OpenSix.Core.Tests/OpenSix.Core.Tests.csproj" />
+  </Folder>
+</Solution>

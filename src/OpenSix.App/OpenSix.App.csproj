@@ -1,0 +1,61 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The OpenSix logo: the executable's icon, which every window shows by default. -->
+  <PropertyGroup>
+    <ApplicationIcon>Assets\App.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\App.ico;Assets\Logo.png;Assets\Games\*.png" />
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+    <ProjectReference Include="..\OpenSix.Core\OpenSix.Core.csproj" />
+    <EmbeddedResource Include="Localization\*.json" LogicalName="OpenSix.Localization.%(Filename)%(Extension)" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\licenses\PCRE.NET.md" Link="docs\licenses\PCRE.NET.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(OpenSixUpdateFeed)' != ''">
+    <AssemblyMetadata Include="OpenSixUpdateFeed" Value="$(OpenSixUpdateFeed)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OpenSixUpdatePublicKey)' != ''">
+    <AssemblyMetadata Include="OpenSixUpdatePublicKey" Value="$(OpenSixUpdatePublicKey)" />
+  </ItemGroup>
+
+  <!-- The project's web pages (Help menu and application error window), all in this one place. Each is empty until the
+       project publishes it: set it here or with dotnet build -p:OpenSixWebsiteUrl=https://... A command or link whose
+       address is empty is hidden. Services/ProjectLinks.cs reads them. -->
+  <PropertyGroup>
+    <OpenSixWebsiteUrl Condition="'$(OpenSixWebsiteUrl)' == ''"></OpenSixWebsiteUrl>
+    <OpenSixFeedbackUrl Condition="'$(OpenSixFeedbackUrl)' == ''"></OpenSixFeedbackUrl>
+    <OpenSixBugReportUrl Condition="'$(OpenSixBugReportUrl)' == ''"></OpenSixBugReportUrl>
+    <OpenSixCommunityUrl Condition="'$(OpenSixCommunityUrl)' == ''"></OpenSixCommunityUrl>
+    <OpenSixDiscussionUrl Condition="'$(OpenSixDiscussionUrl)' == ''"></OpenSixDiscussionUrl>
+    <OpenSixSupportUrl Condition="'$(OpenSixSupportUrl)' == ''"></OpenSixSupportUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="OpenSixWebsiteUrl" Value="$(OpenSixWebsiteUrl)" Condition="'$(OpenSixWebsiteUrl)' != ''" />
+    <AssemblyMetadata Include="OpenSixFeedbackUrl" Value="$(OpenSixFeedbackUrl)" Condition="'$(OpenSixFeedbackUrl)' != ''" />
+    <AssemblyMetadata Include="OpenSixBugReportUrl" Value="$(OpenSixBugReportUrl)" Condition="'$(OpenSixBugReportUrl)' != ''" />
+    <AssemblyMetadata Include="OpenSixCommunityUrl" Value="$(OpenSixCommunityUrl)" Condition="'$(OpenSixCommunityUrl)' != ''" />
+    <AssemblyMetadata Include="OpenSixDiscussionUrl" Value="$(OpenSixDiscussionUrl)" Condition="'$(OpenSixDiscussionUrl)' != ''" />
+    <AssemblyMetadata Include="OpenSixSupportUrl" Value="$(OpenSixSupportUrl)" Condition="'$(OpenSixSupportUrl)' != ''" />
+  </ItemGroup>
+
+  <!-- Game plugins built from plugins/ (CMake); installed into the game by the ASI Manager. -->
+  <ItemGroup>
+    <None Include="..\..\artifacts\plugins\gtav\*.dll;..\..\artifacts\plugins\gtav\*.asi" Link="plugins\gtav\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <!-- Methods with loops (reading archive tables, hashing names) start fully optimized: the first archive opened
+         lists about a third faster, and startup is no slower. -->
+    <TieredCompilationQuickJitForLoops>false</TieredCompilationQuickJitForLoops>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,272 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="AppWindowBrush" Color="#FF171B22"/>
+    <SolidColorBrush x:Key="AppSurfaceBrush" Color="#FF1C222C"/>
+    <SolidColorBrush x:Key="AppStatusBrush" Color="#FF222935"/>
+    <SolidColorBrush x:Key="AppBorderBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="AppInputBorderBrush" Color="#FF69839F"/>
+    <SolidColorBrush x:Key="AppTitleTextBrush" Color="#FFBCD8FA"/>
+    <SolidColorBrush x:Key="DialogHeadingBrush" Color="#FFBCD8FA"/>
+    <SolidColorBrush x:Key="AppMutedTextBrush" Color="#FFABB8CB"/>
+    <SolidColorBrush x:Key="AppErrorTextBrush" Color="#FFFF9D97"/>
+    <SolidColorBrush x:Key="AppWarningTextBrush" Color="#FFFFC07B"/>
+    <SolidColorBrush x:Key="AppSuccessTextBrush" Color="#FF83DDB7"/>
+    <SolidColorBrush x:Key="AppInfoTextBrush" Color="#FF8ECAFF"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#FF31465E"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#FFEDF4FC"/>
+    <SolidColorBrush x:Key="NavBarBrush" Color="#FF26374D"/>
+    <SolidColorBrush x:Key="NavBarBorderBrush" Color="#FF4C6480"/>
+    <SolidColorBrush x:Key="NavButtonHoverBrush" Color="#FF324C67"/>
+    <SolidColorBrush x:Key="PaneBrush" Color="#FF252C36"/>
+    <SolidColorBrush x:Key="SplitterBrush" Color="#FF364456"/>
+    <SolidColorBrush x:Key="FolderIconBrush" Color="#FFFFD489"/>
+    <SolidColorBrush x:Key="ArchiveIconBrush" Color="#FFB6B1FD"/>
+    <SolidColorBrush x:Key="FileIconBrush" Color="#FFA9C3E2"/>
+    <SolidColorBrush x:Key="TextureIconBrush" Color="#FF8ADCA6"/>
+    <SolidColorBrush x:Key="ModelIconBrush" Color="#FF8CCBFF"/>
+    <SolidColorBrush x:Key="MapIconBrush" Color="#FFFFAB9C"/>
+    <SolidColorBrush x:Key="ScriptIconBrush" Color="#FFDBAEF3"/>
+    <SolidColorBrush x:Key="DataIconBrush" Color="#FF75DFC6"/>
+    <SolidColorBrush x:Key="FileGroupHeaderBrush" Color="#FF8FB4FF"/>
+    <SolidColorBrush x:Key="FileGroupLineBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="ListHoverBrush" Color="#FF26303D"/>
+    <SolidColorBrush x:Key="ListHoverBorderBrush" Color="#FF26303D"/>
+    <SolidColorBrush x:Key="ListSelectedBrush" Color="#FF2D4A6B"/>
+    <SolidColorBrush x:Key="ListSelectedBorderBrush" Color="#FF4A75A6"/>
+    <SolidColorBrush x:Key="ListInactiveSelectedBrush" Color="#FF333B47"/>
+    <SolidColorBrush x:Key="ColumnSeparatorBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="DialogFooterBrush" Color="#FF222935"/>
+    <SolidColorBrush x:Key="DialogFooterBorderBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="AppTextBrush" Color="#FFE6E6E6"/>
+    <SolidColorBrush x:Key="ComboBorderBrush" Color="#FF69839F"/>
+    <SolidColorBrush x:Key="ComboHoverBorderBrush" Color="#FF8FB4FF"/>
+    <SolidColorBrush x:Key="ComboHighlightBrush" Color="#FF2D4A6B"/>
+
+    <!-- Theme colors for the OpenIV-style viewers and dialogs. -->
+    <SolidColorBrush x:Key="SidePaneBrush" Color="#FF20262F"/>
+    <SolidColorBrush x:Key="PreviewHeaderBrush" Color="#FF262D38"/>
+    <SolidColorBrush x:Key="WatermarkBrush" Color="#40FFFFFF"/>
+    <SolidColorBrush x:Key="HelpOverlayBrush" Color="#F21C222C"/>
+    <SolidColorBrush x:Key="BandBrush" Color="#FF2A313B"/>
+    <SolidColorBrush x:Key="BandHoverBrush" Color="#FF39424F"/>
+    <SolidColorBrush x:Key="BandPressedBrush" Color="#FF465162"/>
+    <SolidColorBrush x:Key="BandSeparatorBrush" Color="#FF4A5565"/>
+    <SolidColorBrush x:Key="BandBorderBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="BandTextBrush" Color="#FFE6E6E6"/>
+    <SolidColorBrush x:Key="MutedGlyphBrush" Color="#FFA0AAB6"/>
+    <SolidColorBrush x:Key="InputBoxBorderBrush" Color="#FF69839F"/>
+    <SolidColorBrush x:Key="LinkBrush" Color="#FF6FB1FF"/>
+    <SolidColorBrush x:Key="NoticeBandBrush" Color="#FF3A3620"/>
+    <SolidColorBrush x:Key="PluginBandBrush" Color="#FF2E4C73"/>
+    <SolidColorBrush x:Key="PluginNameBrush" Color="#FFE6EEF8"/>
+    <SolidColorBrush x:Key="PluginStatusBrush" Color="#FFB9CCE6"/>
+    <SolidColorBrush x:Key="FlatButtonBrush" Color="#FF3A4350"/>
+    <SolidColorBrush x:Key="AsiWindowBrush" Color="#FF1C222C"/>
+    <SolidColorBrush x:Key="AudioWindowBrush" Color="#FF1C222C"/>
+    <SolidColorBrush x:Key="TrackRailBrush" Color="#FF4A5565"/>
+    <SolidColorBrush x:Key="TransportDividerBrush" Color="#FF4A5565"/>
+    <SolidColorBrush x:Key="TransportBorderBrush" Color="#FF4A5A6E"/>
+    <SolidColorBrush x:Key="CapsuleBorderBrush" Color="#FF5A6878"/>
+    <SolidColorBrush x:Key="CapsuleGlyphBrush" Color="#FF8CC4FF"/>
+    <SolidColorBrush x:Key="StopGlyphBrush" Color="#FFB0B8C2"/>
+    <SolidColorBrush x:Key="OrbRingBrush" Color="#FF2A313B"/>
+    <SolidColorBrush x:Key="OrbRingBorderBrush" Color="#FF5A6878"/>
+    <LinearGradientBrush x:Key="TransportPillBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF2E3642" Offset="0"/>
+        <GradientStop Color="#FF242B35" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="CapsuleBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF3E4754" Offset="0"/>
+        <GradientStop Color="#FF323A46" Offset="0.5"/>
+        <GradientStop Color="#FF2A313B" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="SeparatorLineBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="AudioBarBorderBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="StatusTextBrush" Color="#FFABB8CB"/>
+    <SolidColorBrush x:Key="HintTextBrush" Color="#FF8D98A6"/>
+    <SolidColorBrush x:Key="ButtonHoverBrush" Color="#FF26303D"/>
+    <SolidColorBrush x:Key="ButtonHoverBorderBrush" Color="#FF4A75A6"/>
+    <SolidColorBrush x:Key="TilePressedBrush" Color="#FF2D4A6B"/>
+    <SolidColorBrush x:Key="TilePressedBorderBrush" Color="#FF4A75A6"/>
+    <SolidColorBrush x:Key="TrackSelectedBrush" Color="#FF2D4A6B"/>
+    <SolidColorBrush x:Key="TrackSelectedBorderBrush" Color="#FF4A75A6"/>
+    <SolidColorBrush x:Key="OptionGroupHeaderBrush" Color="#FF8FB4FF"/>
+    <SolidColorBrush x:Key="OptionGroupLineBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="HyperlinkBrush" Color="#FF6FB1FF"/>
+    <SolidColorBrush x:Key="InnerPathBrush" Color="#FF4FD1D1"/>
+    <SolidColorBrush x:Key="DimGlyphBrush" Color="#FFA0AAB6"/>
+    <SolidColorBrush x:Key="PopupBorderBrush" Color="#FF3B4B60"/>
+    <SolidColorBrush x:Key="FrameButtonBorderBrush" Color="#FF8A97A8"/>
+    <SolidColorBrush x:Key="RibbonTabTextBrush" Color="#FFE6EEF8"/>
+    <SolidColorBrush x:Key="InfoValueBrush" Color="#FFABB8CB"/>
+    <SolidColorBrush x:Key="ToggleCheckedBrush" Color="#FF2D4A6B"/>
+    <SolidColorBrush x:Key="ToggleCheckedBorderBrush" Color="#FF4A75A6"/>
+    <SolidColorBrush x:Key="TextureListBorderBrush" Color="#FF2A3442"/>
+    <SolidColorBrush x:Key="TextureItemHoverBrush" Color="#FF26303D"/>
+    <SolidColorBrush x:Key="TextureItemSelectedBrush" Color="#FF2D4A6B"/>
+    <SolidColorBrush x:Key="TextureItemSelectedTextBrush" Color="#FF7FE0E8"/>
+    <SolidColorBrush x:Key="ViewerSplitterBrush" Color="#FF2A3442"/>
+    <SolidColorBrush x:Key="TexturePaneBrush" Color="#FF20262F"/>
+
+    <!-- Fluent selects list items in the Windows accent colour; the dark palette uses its own selection blue. -->
+    <Style TargetType="ListBoxItem">
+        <Setter Property="Padding" Value="4,2"/>
+        <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ListHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ListSelectedBrush}"/>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ListSelectedBorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource AppMutedTextBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Fluent pads buttons for a 32-pixel height; many OpenIV-sized buttons are 22 to 25 pixels and would clip their
+         captions, so dark buttons keep Fluent's look with tighter padding. -->
+    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Padding" Value="8,0,8,1"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+
+    <!-- Back and forward as flat circles: a raised fill when there is somewhere to go, an outline otherwise. -->
+    <SolidColorBrush x:Key="NavOrbBrush" Color="#FF2E3A4A"/>
+    <SolidColorBrush x:Key="NavOrbBorderBrush" Color="#FF4A5D75"/>
+    <SolidColorBrush x:Key="NavOrbHoverBrush" Color="#FF2D5A8F"/>
+    <SolidColorBrush x:Key="NavOrbHoverBorderBrush" Color="#FF5B8FCC"/>
+    <SolidColorBrush x:Key="NavOrbDisabledBrush" Color="Transparent"/>
+    <SolidColorBrush x:Key="NavOrbDisabledBorderBrush" Color="#FF323D4B"/>
+    <SolidColorBrush x:Key="NavGlossBrush" Color="Transparent"/>
+    <SolidColorBrush x:Key="NavArrowBrush" Color="#FFE6EEF8"/>
+    <SolidColorBrush x:Key="NavArrowDisabledBrush" Color="#FF4F5D6E"/>
+
+    <!-- Fluent spaces the menu bar for touch; its items keep OpenIV's compact spacing, and their drop-downs are drawn in
+         the palette's colors. -->
+    <ControlTemplate x:Key="CompactTopLevelHeader" TargetType="MenuItem">
+        <Grid>
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="8,3,8,4" Margin="1,1">
+                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+            </Border>
+            <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                   Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                <Border Background="{DynamicResource AppSurfaceBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
+                        CornerRadius="6" Padding="3" Margin="0,2,8,8">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.45"/>
+                    </Border.Effect>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Cycle"
+                                        Grid.IsSharedSizeScope="True"/>
+                    </ScrollViewer>
+                </Border>
+            </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ListHoverBrush}"/>
+            </Trigger>
+            <Trigger Property="IsSubmenuOpen" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ListSelectedBrush}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource AppMutedTextBrush}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+        <Style.Triggers>
+            <Trigger Property="Role" Value="TopLevelHeader">
+                <Setter Property="Template" Value="{StaticResource CompactTopLevelHeader}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Fluent fills checked boxes, toggles, sliders and default buttons with the Windows accent color, which it takes from
+         the SystemColors accent keys; overriding them here keeps every window in the palette's blue. -->
+    <Color x:Key="{x:Static SystemColors.AccentColorKey}">#FF3D6EA8</Color>
+    <Color x:Key="{x:Static SystemColors.AccentColorLight1Key}">#FF4A7DB8</Color>
+    <Color x:Key="{x:Static SystemColors.AccentColorLight2Key}">#FF5B8FCC</Color>
+    <Color x:Key="{x:Static SystemColors.AccentColorLight3Key}">#FF7AA7DB</Color>
+    <Color x:Key="{x:Static SystemColors.AccentColorDark1Key}">#FF325E91</Color>
+    <Color x:Key="{x:Static SystemColors.AccentColorDark2Key}">#FF284D78</Color>
+    <Color x:Key="{x:Static SystemColors.AccentColorDark3Key}">#FF1F3C5E</Color>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorBrushKey}" Color="#FF3D6EA8"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorLight1BrushKey}" Color="#FF4A7DB8"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorLight2BrushKey}" Color="#FF5B8FCC"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorLight3BrushKey}" Color="#FF7AA7DB"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorDark1BrushKey}" Color="#FF325E91"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorDark2BrushKey}" Color="#FF284D78"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.AccentColorDark3BrushKey}" Color="#FF1F3C5E"/>
+    <Color x:Key="SystemAccentColor">#FF3D6EA8</Color>
+    <Color x:Key="SystemAccentColorLight1">#FF4A7DB8</Color>
+    <Color x:Key="SystemAccentColorLight2">#FF5B8FCC</Color>
+    <Color x:Key="SystemAccentColorLight3">#FF7AA7DB</Color>
+    <Color x:Key="SystemAccentColorDark1">#FF325E91</Color>
+    <Color x:Key="SystemAccentColorDark2">#FF284D78</Color>
+    <Color x:Key="SystemAccentColorDark3">#FF1F3C5E</Color>
+    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF5B8FCC"/>
+    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E65B8FCC"/>
+    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC5B8FCC"/>
+    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#FF3D6EA8"/>
+    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF8EBBF0"/>
+    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#FF8EBBF0"/>
+    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#FF7AA7DB"/>
+    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#E6FFFFFF"/>
+
+    <!-- Fluent sizes list rows for touch (about 40 pixels); lists keep desktop row heights. -->
+    <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="Padding" Value="4,2,4,2"/>
+        <Setter Property="Margin" Value="0"/>
+    </Style>
+
+    <!-- Tabs: flat captions with a blue underline under the selected one, instead of Fluent's outlined box. -->
+    <Style TargetType="TabItem">
+        <Setter Property="Foreground" Value="{DynamicResource AppMutedTextBrush}"/>
+        <Setter Property="Padding" Value="9,5,9,5"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                    <Grid Margin="0,0,2,0">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4,4,0,0" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" HorizontalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="Underline" Height="2" VerticalAlignment="Bottom" Margin="6,0" CornerRadius="1"
+                                Background="{DynamicResource ListSelectedBorderBrush}" Visibility="Hidden"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ListHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Underline" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

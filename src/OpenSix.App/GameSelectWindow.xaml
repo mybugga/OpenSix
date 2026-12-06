@@ -1,0 +1,136 @@
+<Window x:Class="OpenSix.App.GameSelectWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Ui.Game.PickerTitle}" Language="{DynamicResource Ui.Culture}" Width="424" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"
+        FontFamily="Segoe UI" FontSize="11" Background="{DynamicResource AppSurfaceBrush}">
+    <!-- OpenIV's game picker: the product name, one row per game with its platforms as links, and the version and
+         Close button underneath. Choosing a platform that is not set up asks for its folder. OpenSix adds Open folder
+         under the games and, once something was browsed, a Recent column beside them. -->
+    <Window.Resources>
+        <Style x:Key="PlatformLink" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="MinWidth" Value="52"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <TextBlock x:Name="Text" Text="{TemplateBinding Content}" Padding="0,1"/>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource AppInfoTextBrush}"/>
+                                <Setter TargetName="Text" Property="TextDecorations" Value="Underline"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A Recent entry: hovered like a game row; entries whose folder or archive is gone stay listed but dimmed. -->
+        <Style x:Key="RecentEntry" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+            <Setter Property="Margin" Value="0,0,0,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Row" Padding="5,2" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource ListSelectedBorderBrush}"/>
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource ListHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource ListSelectedBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Row" Property="Opacity" Value="0.5"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <TextBlock x:Name="Heading" DockPanel.Dock="Top" Text="OpenSix" FontFamily="Segoe UI Light" FontSize="64" HorizontalAlignment="Center"
+                   Margin="0,-14,0,-4"/>
+        <StackPanel x:Name="WelcomeSettings" DockPanel.Dock="Top" Visibility="Collapsed" Margin="14,4,14,6">
+            <Label Content="{DynamicResource Ui.Options.LanguageLabel}" Target="{Binding ElementName=WelcomeLanguage}" Padding="0,0,0,4"/>
+            <ComboBox x:Name="WelcomeLanguage" HorizontalAlignment="Left" MinWidth="195" MaxDropDownHeight="280"
+                      DisplayMemberPath="NativeName" SelectedValuePath="Code" SelectionChanged="WelcomeLanguage_Changed"/>
+            <TextBlock Text="{DynamicResource Ui.Game.SetupChoose}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+        </StackPanel>
+        <Grid DockPanel.Dock="Bottom" Height="33" Margin="8,0,8,8">
+            <Button x:Name="OpenFolderLink" Style="{StaticResource PlatformLink}" Content="{DynamicResource Ui.Game.OpenFolder}"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0,0,0" Click="OpenFolder_Click"/>
+            <TextBlock x:Name="VersionLabel" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Button Content="{DynamicResource Ui.Common.Close}" Width="75" Height="25" HorizontalAlignment="Right" IsCancel="True"/>
+        </Grid>
+        <TextBlock x:Name="SetupStatus" DockPanel.Dock="Bottom" Foreground="{DynamicResource AppErrorTextBrush}"
+                   TextWrapping="Wrap" Margin="14,4,14,0" Visibility="Collapsed"/>
+        <Border x:Name="RecentPanel" DockPanel.Dock="Right" Width="330" Margin="0,4,8,4" Padding="8,0,0,0" BorderThickness="1,0,0,0"
+                BorderBrush="{DynamicResource SeparatorLineBrush}" Visibility="Collapsed">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="{DynamicResource Ui.Game.Recent}" FontSize="15" Margin="6,6,0,8"/>
+                <ItemsControl x:Name="Recent" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource RecentEntry}" Tag="{Binding}" IsEnabled="{Binding Exists}" ToolTip="{Binding Hint}"
+                                    AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Location.Path}"
+                                    Click="Recent_Click">
+                                <DockPanel>
+                                    <Image DockPanel.Dock="Left" Width="16" Height="16" Margin="0,1,7,0" VerticalAlignment="Top" Source="{Binding Icon}"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding ShownPath}" Foreground="{DynamicResource AppMutedTextBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Border>
+        <ItemsControl x:Name="Games" Margin="8,4,8,4">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border x:Name="Row" Height="80" Margin="0,0,0,3" Padding="5,6" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+                        <DockPanel>
+                            <Image DockPanel.Dock="Left" Width="64" Height="64" Margin="0,0,7,0" Source="{Binding PictureUri}"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <StackPanel VerticalAlignment="Top">
+                                <TextBlock Text="{Binding Title}" FontSize="15" Margin="0,0,0,6"/>
+                                <ItemsControl ItemsSource="{Binding Platforms}" Margin="15,0,0,0">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource PlatformLink}" Content="{Binding PlatformName}" Tag="{Binding}"
+                                                    ToolTip="{Binding Hint}" Click="Game_Click"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <DataTemplate.Triggers>
+                        <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource ListSelectedBorderBrush}"/>
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource ListHoverBrush}"/>
+                        </Trigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </DockPanel>
+</Window>

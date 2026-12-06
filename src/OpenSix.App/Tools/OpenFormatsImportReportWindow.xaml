@@ -1,0 +1,13 @@
+<Window x:Class="OpenSix.App.Tools.OpenFormatsImportReportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="openFormats import report" Width="655" Height="380" MinWidth="360" MinHeight="260"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource AppWindowBrush}">
+    <DockPanel Margin="14">
+        <TextBlock x:Name="Summary" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,10"/>
+        <Button DockPanel.Dock="Bottom" Content="_Close" MinWidth="78" Padding="8,4" Margin="0,12,0,0"
+                HorizontalAlignment="Right" IsDefault="True" IsCancel="True" Click="Close_Click"/>
+        <TextBox x:Name="Details" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                 AutomationProperties.Name="Report details"/>
+    </DockPanel>
+</Window>

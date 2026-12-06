@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Concentus" Version="2.2.3" />
+    <PackageReference Include="NLayer" Version="3.0.1" />
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+    <PackageReference Include="PCRE.NET" Version="1.6.1" />
+    <InternalsVisibleTo Include="OpenSix.Core.Tests" />
+    <EmbeddedResource Include="Formats\Meta\WellKnownNames.txt" LogicalName="OpenSix.WellKnownNames.txt" />
+    <!-- Stand-in for the Xbox GDK's xmem.dll, so the user's Bink2Scarlett.dll loads on Windows. The plugins CMake build
+         compiles it from Media\Native\xmem.c into artifacts\native (see plugins/CMakeLists.txt); without it, GTA VI
+         movies cannot play. -->
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\..\artifacts\native\xmem.dll" LogicalName="OpenSix.Native.xmem.dll"
+                      Condition="Exists('$(MSBuildThisFileDirectory)..\..\artifacts\native\xmem.dll')" />
+  </ItemGroup>
+
+</Project>

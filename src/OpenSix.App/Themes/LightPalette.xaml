@@ -1,0 +1,134 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="AppWindowBrush" Color="#FFF1F3F6"/>
+    <SolidColorBrush x:Key="AppSurfaceBrush" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="AppStatusBrush" Color="#FFF0F0F0"/>
+    <SolidColorBrush x:Key="AppBorderBrush" Color="#FFD5D5D5"/>
+    <SolidColorBrush x:Key="AppInputBorderBrush" Color="#FF8BA7CC"/>
+    <SolidColorBrush x:Key="AppTitleTextBrush" Color="#FF1E3F66"/>
+    <!-- OpenIV's clNavy dialog headings, such as the openFormats validator's. -->
+    <SolidColorBrush x:Key="DialogHeadingBrush" Color="#FF000080"/>
+    <SolidColorBrush x:Key="AppMutedTextBrush" Color="#FF586473"/>
+    <SolidColorBrush x:Key="AppErrorTextBrush" Color="#FFA32B2B"/>
+    <SolidColorBrush x:Key="AppWarningTextBrush" Color="#FF8A5006"/>
+    <SolidColorBrush x:Key="AppSuccessTextBrush" Color="#FF18664A"/>
+    <SolidColorBrush x:Key="AppInfoTextBrush" Color="#FF23588B"/>
+    <SolidColorBrush x:Key="NavBarBrush" Color="#FFDCE6F4"/>
+    <SolidColorBrush x:Key="NavBarBorderBrush" Color="#FFB9C9DF"/>
+    <SolidColorBrush x:Key="NavButtonHoverBrush" Color="#FFE3EEFB"/>
+    <SolidColorBrush x:Key="PaneBrush" Color="#FFF7F7F7"/>
+    <SolidColorBrush x:Key="SplitterBrush" Color="#FFE5E5E5"/>
+    <SolidColorBrush x:Key="FolderIconBrush" Color="#FFA56A17"/>
+    <SolidColorBrush x:Key="ArchiveIconBrush" Color="#FF6259C9"/>
+    <SolidColorBrush x:Key="FileIconBrush" Color="#FF5A6E86"/>
+    <SolidColorBrush x:Key="TextureIconBrush" Color="#FF1E7147"/>
+    <SolidColorBrush x:Key="ModelIconBrush" Color="#FF1966AA"/>
+    <SolidColorBrush x:Key="MapIconBrush" Color="#FFAA342B"/>
+    <SolidColorBrush x:Key="ScriptIconBrush" Color="#FF8345A0"/>
+    <SolidColorBrush x:Key="DataIconBrush" Color="#FF14745F"/>
+    <SolidColorBrush x:Key="FileGroupHeaderBrush" Color="#FF003399"/>
+    <SolidColorBrush x:Key="FileGroupLineBrush" Color="#FFB2C1E0"/>
+    <SolidColorBrush x:Key="ListHoverBrush" Color="#FFE5F3FF"/>
+    <SolidColorBrush x:Key="ListHoverBorderBrush" Color="#FFE5F3FF"/>
+    <SolidColorBrush x:Key="ListSelectedBrush" Color="#FFCCE8FF"/>
+    <SolidColorBrush x:Key="ListSelectedBorderBrush" Color="#FF99D1FF"/>
+    <SolidColorBrush x:Key="ListInactiveSelectedBrush" Color="#FFD9D9D9"/>
+    <SolidColorBrush x:Key="ColumnSeparatorBrush" Color="#FFE5E5E5"/>
+    <SolidColorBrush x:Key="DialogFooterBrush" Color="#FFF0F0F0"/>
+    <SolidColorBrush x:Key="DialogFooterBorderBrush" Color="#FFDFDFDF"/>
+    <SolidColorBrush x:Key="AppTextBrush" Color="#FF000000"/>
+    <SolidColorBrush x:Key="ComboBorderBrush" Color="#FF7A7A7A"/>
+    <SolidColorBrush x:Key="ComboHoverBorderBrush" Color="#FF0078D7"/>
+    <SolidColorBrush x:Key="ComboHighlightBrush" Color="#FF0078D7"/>
+
+    <!-- Theme colors for the OpenIV-style viewers and dialogs. -->
+    <SolidColorBrush x:Key="SidePaneBrush" Color="#FFE4E7EA"/>
+    <SolidColorBrush x:Key="PreviewHeaderBrush" Color="#FFE9ECEF"/>
+    <SolidColorBrush x:Key="WatermarkBrush" Color="#66000000"/>
+    <SolidColorBrush x:Key="HelpOverlayBrush" Color="#E6E9EDF0"/>
+    <SolidColorBrush x:Key="BandBrush" Color="#FFE6E6E6"/>
+    <SolidColorBrush x:Key="BandHoverBrush" Color="#FFD3D3D3"/>
+    <SolidColorBrush x:Key="BandPressedBrush" Color="#FFC2C2C2"/>
+    <SolidColorBrush x:Key="BandSeparatorBrush" Color="#FFB9B9B9"/>
+    <SolidColorBrush x:Key="BandBorderBrush" Color="#FFD2D2D2"/>
+    <SolidColorBrush x:Key="BandTextBrush" Color="#FF202020"/>
+    <SolidColorBrush x:Key="MutedGlyphBrush" Color="#FF7A7A7A"/>
+    <SolidColorBrush x:Key="InputBoxBorderBrush" Color="#FF8E8E8E"/>
+    <SolidColorBrush x:Key="LinkBrush" Color="#FF2B6CC4"/>
+    <SolidColorBrush x:Key="NoticeBandBrush" Color="#FFFFFFE5"/>
+    <SolidColorBrush x:Key="PluginBandBrush" Color="#FF6991C2"/>
+    <SolidColorBrush x:Key="PluginNameBrush" Color="#FF1B203A"/>
+    <SolidColorBrush x:Key="PluginStatusBrush" Color="#FFDCE6F2"/>
+    <SolidColorBrush x:Key="FlatButtonBrush" Color="#FFC2C2C2"/>
+    <SolidColorBrush x:Key="AsiWindowBrush" Color="#FFF2F2F2"/>
+    <SolidColorBrush x:Key="AudioWindowBrush" Color="#FFF4F8FC"/>
+    <SolidColorBrush x:Key="TrackRailBrush" Color="#FFCECECE"/>
+    <SolidColorBrush x:Key="TransportDividerBrush" Color="#FFB8C0C8"/>
+    <SolidColorBrush x:Key="TransportBorderBrush" Color="#FFA9B3BE"/>
+    <SolidColorBrush x:Key="CapsuleBorderBrush" Color="#FF8C939B"/>
+    <SolidColorBrush x:Key="CapsuleGlyphBrush" Color="#FF1560C0"/>
+    <SolidColorBrush x:Key="StopGlyphBrush" Color="#FF9A9A9A"/>
+    <SolidColorBrush x:Key="OrbRingBrush" Color="#FFE8ECF0"/>
+    <SolidColorBrush x:Key="OrbRingBorderBrush" Color="#FF9AA6B2"/>
+    <LinearGradientBrush x:Key="TransportPillBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFFFF" Offset="0"/>
+        <GradientStop Color="#FFEAEFF4" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="CapsuleBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFBFBFB" Offset="0"/>
+        <GradientStop Color="#FFDADDE1" Offset="0.5"/>
+        <GradientStop Color="#FFC9CDD2" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="SeparatorLineBrush" Color="#FFD9D9D9"/>
+    <SolidColorBrush x:Key="AudioBarBorderBrush" Color="#FFD9DDE0"/>
+    <SolidColorBrush x:Key="StatusTextBrush" Color="#FF6A6A6A"/>
+    <SolidColorBrush x:Key="HintTextBrush" Color="#FF8A8A8A"/>
+    <SolidColorBrush x:Key="ButtonHoverBrush" Color="#FFE5F1FB"/>
+    <SolidColorBrush x:Key="ButtonHoverBorderBrush" Color="#FF7EB4EA"/>
+    <SolidColorBrush x:Key="TilePressedBrush" Color="#FFD9D9D9"/>
+    <SolidColorBrush x:Key="TilePressedBorderBrush" Color="#FF8C8C8C"/>
+    <SolidColorBrush x:Key="TrackSelectedBrush" Color="#FFC3E2FD"/>
+    <SolidColorBrush x:Key="TrackSelectedBorderBrush" Color="#FF0078D4"/>
+    <SolidColorBrush x:Key="OptionGroupHeaderBrush" Color="#FF1E3287"/>
+    <SolidColorBrush x:Key="OptionGroupLineBrush" Color="#FFB4BCC8"/>
+    <SolidColorBrush x:Key="HyperlinkBrush" Color="#FF0066CC"/>
+    <SolidColorBrush x:Key="InnerPathBrush" Color="#FF00A0A0"/>
+    <SolidColorBrush x:Key="DimGlyphBrush" Color="#FF606060"/>
+    <SolidColorBrush x:Key="PopupBorderBrush" Color="#FFC6C6C6"/>
+    <SolidColorBrush x:Key="FrameButtonBorderBrush" Color="#FF1F1F1F"/>
+    <SolidColorBrush x:Key="RibbonTabTextBrush" Color="#FF2B579A"/>
+    <SolidColorBrush x:Key="InfoValueBrush" Color="#FF767676"/>
+    <SolidColorBrush x:Key="ToggleCheckedBrush" Color="#FFFFF2A8"/>
+    <SolidColorBrush x:Key="ToggleCheckedBorderBrush" Color="#FFE8D36A"/>
+    <SolidColorBrush x:Key="TextureListBorderBrush" Color="#FFE8D36A"/>
+    <SolidColorBrush x:Key="TextureItemHoverBrush" Color="#FFD6DBE0"/>
+    <SolidColorBrush x:Key="TextureItemSelectedBrush" Color="#FFC5C9CD"/>
+    <SolidColorBrush x:Key="TextureItemSelectedTextBrush" Color="#FF1E9EA8"/>
+    <SolidColorBrush x:Key="ViewerSplitterBrush" Color="#FFB4A85A"/>
+    <SolidColorBrush x:Key="TexturePaneBrush" Color="#FFE4E8EB"/>
+
+    <!-- Back and forward orbs, as OpenIV draws them. -->
+    <RadialGradientBrush x:Key="NavOrbBrush" GradientOrigin="0.5,0.15" Center="0.5,0.35" RadiusX="0.75" RadiusY="0.75">
+        <GradientStop Color="#FF6A6A6A" Offset="0"/>
+        <GradientStop Color="#FF1E1E1E" Offset="0.6"/>
+        <GradientStop Color="#FF000000" Offset="1"/>
+    </RadialGradientBrush>
+    <SolidColorBrush x:Key="NavOrbBorderBrush" Color="#FF2A2A2A"/>
+    <RadialGradientBrush x:Key="NavOrbHoverBrush" GradientOrigin="0.5,0.15" Center="0.5,0.35" RadiusX="0.75" RadiusY="0.75">
+        <GradientStop Color="#FF7DB6F0" Offset="0"/>
+        <GradientStop Color="#FF1F5FB0" Offset="0.6"/>
+        <GradientStop Color="#FF0A2F66" Offset="1"/>
+    </RadialGradientBrush>
+    <SolidColorBrush x:Key="NavOrbHoverBorderBrush" Color="#FF2A2A2A"/>
+    <LinearGradientBrush x:Key="NavOrbDisabledBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFDFDFD" Offset="0"/>
+        <GradientStop Color="#FFE2E2E2" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="NavOrbDisabledBorderBrush" Color="#FFB4B4B4"/>
+    <LinearGradientBrush x:Key="NavGlossBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#70FFFFFF" Offset="0"/>
+        <GradientStop Color="#08FFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="NavArrowBrush" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="NavArrowDisabledBrush" Color="#FFB4B4B4"/>
+</ResourceDictionary>

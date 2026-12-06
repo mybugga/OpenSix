@@ -1,0 +1,100 @@
+<UserControl x:Class="OpenSix.App.Viewers.AnimatedModelViewport"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Segoe UI" FontSize="12">
+    <!-- The model viewer's render, embedded: a model posed live by a clip, over OpenIV's blue-grey gradient, with the
+         model viewer's yellow text overlay naming the model and how well the clip fits it. -->
+    <UserControl.Resources>
+        <LinearGradientBrush x:Key="ViewportGradient" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#FF6F7E8E" Offset="0"/>
+            <GradientStop Color="#FF4A5560" Offset="0.45"/>
+            <GradientStop Color="#FF24282C" Offset="1"/>
+        </LinearGradientBrush>
+        <Style x:Key="HudText" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#FFE6C43C"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="HudLink" TargetType="Button">
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#FFD0D0D0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter/>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#80A0A0A0"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Border x:Name="ViewportHost" ClipToBounds="True" Focusable="True" Background="{StaticResource ViewportGradient}"
+                AutomationProperties.Name="Animation viewport">
+            <!-- The host takes the mouse; hit-testing every triangle on each mouse move would slow dragging. -->
+            <Viewport3D x:Name="Viewport" IsHitTestVisible="False">
+                <Viewport3D.Camera>
+                    <PerspectiveCamera x:Name="Camera" FieldOfView="45" UpDirection="0,0,1" NearPlaneDistance="0.02" FarPlaneDistance="20000"/>
+                </Viewport3D.Camera>
+                <ModelVisual3D>
+                    <ModelVisual3D.Content>
+                        <Model3DGroup>
+                            <AmbientLight Color="#FF707070"/>
+                            <DirectionalLight Color="#FFB0B0B0" Direction="-0.4,-0.6,-0.7"/>
+                            <DirectionalLight Color="#FF505050" Direction="0.5,0.4,0.3"/>
+                        </Model3DGroup>
+                    </ModelVisual3D.Content>
+                </ModelVisual3D>
+                <ModelVisual3D x:Name="Scene"/>
+                <ModelVisual3D x:Name="OverlayLayer"/>
+            </Viewport3D>
+        </Border>
+        <!-- The overlay, as the model viewer's: what plays at the top left, camera actions at the top right. -->
+        <Grid Margin="10,8,10,8" IsHitTestVisible="True">
+            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="520" IsHitTestVisible="False">
+                <TextBlock x:Name="ModelName" Style="{StaticResource HudText}" FontSize="13"/>
+                <TextBlock x:Name="FitText" Style="{StaticResource HudText}" Margin="0,2,0,0"/>
+                <TextBlock x:Name="GeometryText" Style="{StaticResource HudText}" Foreground="#FFB8C0C8"/>
+                <Border x:Name="NoteBox" Visibility="Collapsed" Margin="0,8,0,0" Padding="8,5" Background="#B0202428"
+                        BorderBrush="#FFE6C43C" BorderThickness="2,0,0,0" HorizontalAlignment="Left">
+                    <TextBlock x:Name="NoteText" Foreground="#FFF0F0F0" TextWrapping="Wrap" FontSize="12"
+                               AutomationProperties.Name="Preview note"/>
+                </Border>
+            </StackPanel>
+            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top">
+                <Button Style="{StaticResource HudLink}" Content="[ Reset camera ]" HorizontalAlignment="Right" Click="ResetCamera_Click"
+                        ToolTip="Frame the model again" AutomationProperties.Name="Reset camera"/>
+                <Button x:Name="GridLink" Style="{StaticResource HudLink}" HorizontalAlignment="Right" Margin="0,4,0,0"
+                        Click="Grid_Click" AutomationProperties.Name="Toggle grid"/>
+                <Button x:Name="TexturesLink" Style="{StaticResource HudLink}" HorizontalAlignment="Right"
+                        Click="Textures_Click" AutomationProperties.Name="Toggle textures"/>
+            </StackPanel>
+            <TextBlock x:Name="CameraHelp" Style="{StaticResource HudText}" Foreground="#FF9AA4AE" HorizontalAlignment="Right"
+                       VerticalAlignment="Bottom" IsHitTestVisible="False"/>
+            <ComboBox x:Name="CameraMode" Visibility="Collapsed">
+                <ComboBoxItem Content="Orbit"/>
+                <ComboBoxItem Content="Free"/>
+            </ComboBox>
+        </Grid>
+        <!-- Shown while a model loads in the background. -->
+        <Border x:Name="LoadingBox" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Background="#C0202428" CornerRadius="3" Padding="18,12" IsHitTestVisible="False">
+            <StackPanel>
+                <TextBlock x:Name="LoadingText" Foreground="#FFF0F0F0" FontSize="13" HorizontalAlignment="Center"
+                           AutomationProperties.Name="Loading model"/>
+                <ProgressBar IsIndeterminate="True" Height="4" Width="220" Margin="0,8,0,0"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

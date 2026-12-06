@@ -1,0 +1,175 @@
+<Window x:Class="OpenSix.App.Viewers.ScoViewerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:edit="http://icsharpcode.net/sharpdevelop/avalonedit"
+        Width="686" Height="538" MinWidth="466" MinHeight="339" WindowStartupLocation="CenterOwner"
+        FontFamily="Tahoma" FontSize="11" Language="{DynamicResource Ui.Culture}"
+        Background="{DynamicResource AppWindowBrush}" PreviewKeyDown="Window_PreviewKeyDown">
+    <!-- OpenIV's SCO Viewer (TRageScriptWindow): High Level Code, Control Flow ASM code and ASM code tabs, a marquee
+         progress bar while the stages run, and a footer with the Save code as text split button and Close. -->
+    <Window.Resources>
+        <ContextMenu x:Key="CodeMenu" Opened="CodeMenu_Opened">
+            <MenuItem Header="{DynamicResource Ui.Sco.Copy}" InputGestureText="Ctrl+C" Click="CopyText_Click"/>
+            <MenuItem Header="{DynamicResource Ui.Sco.Find}" InputGestureText="Ctrl+F" IsEnabled="False"/>
+            <MenuItem Header="{DynamicResource Ui.Sco.SelectAll}" InputGestureText="Ctrl+A" Click="SelectAll_Click"/>
+            <MenuItem Header="{DynamicResource Ui.Sco.CopyAll}" InputGestureText="Ctrl+Shift+C" Click="CopyAll_Click"/>
+        </ContextMenu>
+        <Style x:Key="FunctionItem" TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+        </Style>
+        <Style x:Key="AsmRow" TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Row.Text}"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" Background="White" BorderBrush="{Binding Separator}" BorderThickness="{Binding SeparatorThickness}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#FFCEE7FF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="41"/>
+        </Grid.RowDefinitions>
+
+        <TabControl x:Name="Pages" Margin="8,8,3,0">
+            <TabItem x:Name="CodePage" Header="{DynamicResource Ui.Sco.HighLevel}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <edit:TextEditor x:Name="CodeText" Margin="3" IsReadOnly="True" FontFamily="Courier New" FontSize="13"
+                                     ShowLineNumbers="True" Background="White" Foreground="Black" BorderBrush="#FFABADB3" BorderThickness="1"
+                                     LineNumbersForeground="#FF999999" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Visible"
+                                     ContextMenu="{StaticResource CodeMenu}" AutomationProperties.Name="{DynamicResource Ui.Sco.HighLevel}"/>
+                    <ListBox x:Name="CodeFunctions" Grid.Column="1" Width="124" Margin="3" SelectionChanged="Functions_SelectionChanged"
+                             DisplayMemberPath="Name" ItemContainerStyle="{StaticResource FunctionItem}" AutomationProperties.Name="{DynamicResource Ui.Sco.HighLevel}"/>
+                    <Button x:Name="CodeListButton" Grid.ColumnSpan="2" Width="95" Height="25" HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,11,153,0" Content="{DynamicResource Ui.Sco.HideList}" Click="HideList_Click" Panel.ZIndex="1"/>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="FlowPage" Header="{DynamicResource Ui.Sco.ControlFlow}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <edit:TextEditor x:Name="FlowText" Margin="3" IsReadOnly="True" FontFamily="Courier New" FontSize="13"
+                                     ShowLineNumbers="True" Background="White" Foreground="Black" BorderBrush="#FFABADB3" BorderThickness="1"
+                                     LineNumbersForeground="#FF999999" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Visible"
+                                     ContextMenu="{StaticResource CodeMenu}" AutomationProperties.Name="{DynamicResource Ui.Sco.ControlFlow}"/>
+                    <ListBox x:Name="FlowFunctions" Grid.Column="1" Width="124" Margin="3" SelectionChanged="Functions_SelectionChanged"
+                             DisplayMemberPath="Name" ItemContainerStyle="{StaticResource FunctionItem}" AutomationProperties.Name="{DynamicResource Ui.Sco.ControlFlow}"/>
+                    <Button x:Name="FlowListButton" Grid.ColumnSpan="2" Width="95" Height="25" HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,11,153,0" Content="{DynamicResource Ui.Sco.HideList}" Click="HideList_Click" Panel.ZIndex="1"/>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="AsmPage" Header="{DynamicResource Ui.Sco.Asm}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Height="25">
+                        <Button x:Name="BackButton" DockPanel.Dock="Left" Width="75" Height="25" Margin="4,0,0,0" IsEnabled="False"
+                                Content="{DynamicResource Ui.Sco.Back}" Click="Back_Click"/>
+                        <ComboBox x:Name="AsmFilter" DockPanel.Dock="Right" Width="145" Height="21" Margin="0,2,6,2" MaxDropDownHeight="420"
+                                  SelectionChanged="AsmFilter_SelectionChanged" AutomationProperties.Name="{DynamicResource Ui.Sco.Filter}"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{DynamicResource Ui.Sco.Filter}" Foreground="Navy" VerticalAlignment="Center"
+                                   Margin="0,0,6,0"/>
+                        <Border/>
+                    </DockPanel>
+                    <Border DockPanel.Dock="Top" Height="17" Margin="3,3,3,0" BorderBrush="#FFD5D5D5" BorderThickness="1,1,1,0" Background="White">
+                        <Grid TextElement.Foreground="Black">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="60"/>
+                                <ColumnDefinition Width="205"/>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Ui.Sco.Address}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Rectangle Width="1" Fill="#FFD5D5D5" HorizontalAlignment="Right"/>
+                            <TextBlock Grid.Column="1" Text="{DynamicResource Ui.Sco.Opcode}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Rectangle Grid.Column="1" Width="1" Fill="#FFD5D5D5" HorizontalAlignment="Right"/>
+                            <TextBlock Grid.Column="2" Text="{DynamicResource Ui.Sco.Parameters}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            <Rectangle Grid.Column="2" Width="1" Fill="#FFD5D5D5" HorizontalAlignment="Right"/>
+                        </Grid>
+                    </Border>
+                    <ListBox x:Name="AsmList" Margin="3,0,3,3" FontFamily="Consolas" FontSize="13" Background="White" BorderBrush="#FFABADB3"
+                             ItemContainerStyle="{StaticResource AsmRow}" VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             MouseDoubleClick="AsmList_MouseDoubleClick" PreviewKeyDown="AsmList_PreviewKeyDown"
+                             AutomationProperties.Name="{DynamicResource Ui.Sco.Asm}">
+                        <ListBox.ContextMenu>
+                            <ContextMenu Opened="AsmMenu_Opened">
+                                <MenuItem x:Name="JumpMenu" Header="{DynamicResource Ui.Sco.JumpToAddress}" InputGestureText="Enter" Click="Jump_Click"/>
+                                <MenuItem Header="{DynamicResource Ui.Sco.CopyLine}" InputGestureText="Ctrl+C" Click="CopyLine_Click"/>
+                                <Separator/>
+                                <MenuItem Header="{DynamicResource Ui.Sco.FilterThis}" Click="FilterThis_Click"/>
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="17">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="60"/>
+                                        <ColumnDefinition Width="205"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="AddressText" Text="{Binding Address}" Foreground="#FFC0C0C0" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Opcode}" Foreground="#FF808080" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Parameters}" Foreground="{Binding ParameterBrush}" Margin="5,0,0,0"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter TargetName="AddressText" Property="Foreground" Value="Black"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+        <TextBlock x:Name="BuildLink" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,12,0"
+                   Foreground="#FF0066CC"/>
+
+        <ProgressBar x:Name="Progress" Grid.Row="1" Height="17" Margin="8,6,8,6" IsIndeterminate="True"
+                     AutomationProperties.Name="{DynamicResource Ui.Sco.Loading}"/>
+
+        <Border Grid.Row="2" Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}"
+                BorderThickness="0,1,0,0">
+            <Grid>
+                <Button x:Name="SaveButton" Width="157" Height="25" HorizontalAlignment="Left" Margin="12,0,0,0" Click="Save_Click"
+                        IsEnabled="False" HorizontalContentAlignment="Stretch">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="SaveMenu" Opened="SaveMenu_Opened">
+                            <MenuItem Header="{DynamicResource Ui.Sco.SaveAsText}" Click="SaveText_Click"/>
+                            <MenuItem x:Name="SaveHtmlMenu" Header="{DynamicResource Ui.Sco.SaveAsHtml}" Click="SaveHtml_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="&#x25BE;" Margin="6,0,4,0" VerticalAlignment="Center"/>
+                        <Rectangle DockPanel.Dock="Right" Width="1" Fill="#FFADADAD" Margin="0,-2,0,-2"/>
+                        <TextBlock Text="{DynamicResource Ui.Sco.SaveCode}" TextAlignment="Center" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Button>
+                <Button Width="75" Height="25" HorizontalAlignment="Right" Margin="0,0,8,0" Content="{DynamicResource Ui.Sco.Close}"
+                        IsCancel="True" Click="Close_Click"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,340 @@
+<Window x:Class="OpenSix.App.Viewers.AudioViewerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="609" Height="400" MinWidth="440" MinHeight="300"
+        WindowStartupLocation="CenterOwner" FontSize="12" Background="{DynamicResource AudioWindowBrush}">
+    <Window.Resources>
+        <!-- OpenIV's audio player: a slim command bar, the track list and a media-player style transport. -->
+        <Style x:Key="BarButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+            <Setter Property="Padding" Value="5,0"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Back" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Back" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter TargetName="Back" Property="BorderBrush" Value="{DynamicResource ButtonHoverBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DropArrow" TargetType="Path">
+            <Setter Property="Data" Value="M0,0 L7,0 L3.5,4 Z"/>
+            <Setter Property="Fill" Value="{DynamicResource AppTextBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="6,1,0,0"/>
+        </Style>
+
+        <!-- Capsule buttons either side of the play button, and the flat stop/mute glyph buttons. -->
+        <Style x:Key="CapsuleButton" TargetType="Button">
+            <Setter Property="Width" Value="51"/>
+            <Setter Property="Height" Value="25"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Foreground" Value="{DynamicResource CapsuleGlyphBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Back" CornerRadius="5" BorderBrush="{DynamicResource CapsuleBorderBrush}" BorderThickness="1" Background="{DynamicResource CapsuleBrush}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Back" Property="BorderBrush" Value="#FF3C7FB1"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#FF9AA4AE"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GlyphButton" TargetType="ButtonBase">
+            <Setter Property="Width" Value="25"/>
+            <Setter Property="Height" Value="25"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ButtonBase">
+                        <Border Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="RoundPlayButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+            <Setter Property="Width" Value="44"/>
+            <Setter Property="Height" Value="44"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Ellipse Fill="{DynamicResource OrbRingBrush}" Stroke="{DynamicResource OrbRingBorderBrush}" StrokeThickness="1"/>
+                            <Ellipse x:Name="Orb" Margin="3" Stroke="#FF0A4C9C" StrokeThickness="1">
+                                <Ellipse.Fill>
+                                    <RadialGradientBrush GradientOrigin="0.5,0.25" Center="0.5,0.45" RadiusX="0.65" RadiusY="0.65">
+                                        <GradientStop Color="#FF9FD2FF" Offset="0"/>
+                                        <GradientStop Color="#FF2F86E6" Offset="0.55"/>
+                                        <GradientStop Color="#FF0B4FA8" Offset="1"/>
+                                    </RadialGradientBrush>
+                                </Ellipse.Fill>
+                            </Ellipse>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Orb" Property="Stroke" Value="#FF66B5FF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Orb" Property="Opacity" Value="0.55"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A thin flat track bar: grey rail, blue progress, no thumb until hovered. -->
+        <Style x:Key="MetroSlider" TargetType="Slider">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Background="Transparent" Height="9">
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="3" Background="{Binding Tag, RelativeSource={RelativeSource AncestorType=Slider}}"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="3" Background="{DynamicResource TrackRailBrush}"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb x:Name="Knob" Width="9" Height="9" Opacity="0">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Fill="#FF1E7BDA"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Knob" Property="Opacity" Value="1"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Height="30" BorderBrush="{DynamicResource AudioBarBorderBrush}" BorderThickness="0,0,0,1">
+            <DockPanel Margin="4,0">
+                <Button x:Name="SortButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Click="DropDown_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8CB;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="{DynamicResource DimGlyphBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="Sort" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem x:Name="SortByName" Header="Sort by name" IsCheckable="True" Click="Sort_Click"/>
+                            <MenuItem x:Name="SortByDuration" Header="Sort by duration" IsCheckable="True" Click="Sort_Click"/>
+                            <Separator/>
+                            <MenuItem x:Name="SortAscending" Header="Sort order asc" IsCheckable="True" Click="Sort_Click"/>
+                            <MenuItem x:Name="SortDescending" Header="Sort order desc" IsCheckable="True" Click="Sort_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ExportAllMenu" Style="{StaticResource BarButton}" Click="ExportAll_Click" Padding="5,0,3,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE74E;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="#FF5B3FA0" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Export all" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ExportAllArrow" Style="{StaticResource BarButton}" Padding="3,0,5,0" Click="DropDown_Click"
+                            AutomationProperties.Name="Export all options">
+                        <Path Style="{StaticResource DropArrow}" Margin="0,1,0,0"/>
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem x:Name="ExportAllChannels" Header="Export all channels separately" Click="ExportAll_Click"/>
+                                <MenuItem x:Name="ExportAllStereo" Header="Export all multichannel as stereo WAV" Click="ExportAll_Click"/>
+                                <MenuItem x:Name="ExportAllMono" Header="Export all multichannel as mono WAV" Click="ExportAll_Click"/>
+                                <Separator x:Name="ExportOpenFormatsSeparator"/>
+                                <MenuItem x:Name="ExportOpenFormatsButton" Header="Export to openFormats (.oac)..." Click="ExportOpenFormats_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Rectangle Width="1" Margin="4,5" Fill="{DynamicResource TransportDividerBrush}"/>
+                    <Button x:Name="OptionsButton" Style="{StaticResource BarButton}" Click="DropDown_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Options" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem x:Name="PlayWhenOpen" Header="Start playing when file is opened" IsCheckable="True" Click="AudioPreference_Click"/>
+                                <MenuItem x:Name="AutoPlayNext" Header="Auto play next track" IsCheckable="True" Click="AudioPreference_Click"/>
+                                <MenuItem x:Name="ShowTrackHash" Header="Show track name hash" IsCheckable="True" Click="AudioPreference_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Grid DockPanel.Dock="Bottom" Height="74" Background="{DynamicResource AppSurfaceBrush}">
+            <Slider x:Name="PlaybackPosition" Style="{StaticResource MetroSlider}" Tag="#FF1E7BDA" VerticalAlignment="Top" Margin="8,6,8,0"
+                    SmallChange="1" LargeChange="10" Maximum="1" IsEnabled="False"
+                    AutomationProperties.Name="Playback position" ValueChanged="PlaybackPosition_Changed"/>
+            <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,0,6" MaxWidth="150">
+                <TextBlock x:Name="Status" FontSize="11" Foreground="{DynamicResource StatusTextBrush}" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="TrackCount" FontSize="11" Foreground="{DynamicResource StatusTextBrush}"/>
+            </StackPanel>
+            <Grid HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,7" Height="52">
+                <Border Height="30" Width="404" CornerRadius="15" BorderBrush="{DynamicResource TransportBorderBrush}" BorderThickness="1" Background="{DynamicResource TransportPillBrush}">
+                </Border>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0">
+                    <TextBlock x:Name="PlaybackTime" Text="0:00 / 0:00" Width="68" FontSize="13" VerticalAlignment="Center" TextAlignment="Center"/>
+                    <Rectangle Width="1" Height="18" Fill="{DynamicResource TransportDividerBrush}" Margin="2,0,8,0"/>
+                    <Button x:Name="StopButton" Style="{StaticResource GlyphButton}" Click="Stop_Click" ToolTip="Stop" AutomationProperties.Name="Stop">
+                        <Rectangle Width="10" Height="10" Fill="{DynamicResource StopGlyphBrush}"/>
+                    </Button>
+                    <Button x:Name="PreviousTrackButton" Style="{StaticResource CapsuleButton}" Margin="12,0,-6,0" Padding="0,0,6,0"
+                            ToolTip="Previous track" AutomationProperties.Name="Previous track" Click="AdjacentTrack_Click">
+                        <Path Data="M0,0 L2.5,0 L2.5,10 L0,10 Z M10,0 L10,10 L3,5 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </Button>
+                    <Grid Panel.ZIndex="1">
+                        <Button x:Name="PlayButton" Click="Play_Click" ToolTip="Play" AutomationProperties.Name="Play">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource RoundPlayButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsEnabled, ElementName=PauseButton}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Path Data="M0,0 L13,8 L0,16 Z" Fill="White" Margin="4,0,0,0"/>
+                        </Button>
+                        <Button x:Name="PauseButton" Click="Pause_Click" IsEnabled="False" ToolTip="Pause" AutomationProperties.Name="Pause">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource RoundPlayButton}">
+                                    <Style.Triggers>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Path Data="M0,0 L4.5,0 L4.5,15 L0,15 Z M8.5,0 L13,0 L13,15 L8.5,15 Z" Fill="White"/>
+                        </Button>
+                    </Grid>
+                    <Button x:Name="NextTrackButton" Style="{StaticResource CapsuleButton}" Margin="-6,0,12,0" Padding="6,0,0,0"
+                            ToolTip="Next track" AutomationProperties.Name="Next track" Click="AdjacentTrack_Click">
+                        <Path Data="M0,0 L7,5 L0,10 Z M7.5,0 L10,0 L10,10 L7.5,10 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </Button>
+                    <ToggleButton x:Name="PlaybackMuted" Style="{StaticResource GlyphButton}" Click="PlaybackMuted_Click"
+                                  ToolTip="Mute" AutomationProperties.Name="Mute">
+                        <TextBlock FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="{DynamicResource CapsuleGlyphBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="&#xE767;"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=PlaybackMuted}" Value="True">
+                                            <Setter Property="Text" Value="&#xE74F;"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </ToggleButton>
+                    <Slider x:Name="PlaybackVolume" Style="{StaticResource MetroSlider}" Tag="#FF1E7BDA" Width="76" Margin="6,0,0,0" VerticalAlignment="Center"
+                            SmallChange="1" LargeChange="10" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                            AutomationProperties.Name="Playback volume" ValueChanged="PlaybackVolume_Changed"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <ListBox x:Name="Tracks" AutomationProperties.Name="Audio tracks" BorderThickness="0" Background="{DynamicResource AppSurfaceBrush}"
+                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 SelectionChanged="Track_Changed" MouseDoubleClick="Tracks_DoubleClick">
+            <ListBox.ItemContainerStyle>
+                <!-- OpenIV keeps the chosen track blue whether or not the list has focus. -->
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+                    <Setter Property="Padding" Value="5,0"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Row" Property="Background" Value="{DynamicResource ListHoverBrush}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="Row" Property="Background" Value="{DynamicResource TrackSelectedBrush}"/>
+                                        <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource TrackSelectedBorderBrush}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Height="17">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Time}" Width="34" Margin="8,0,0,0"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Codec}" Foreground="{DynamicResource HintTextBrush}"/>
+                        <TextBlock TextTrimming="CharacterEllipsis">
+                            <Run Text="{Binding Title, Mode=OneWay}"/><Run Text="{Binding Details, Mode=OneWay}" Foreground="{DynamicResource HintTextBrush}"/>
+                        </TextBlock>
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+            <ListBox.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="Play" Click="Play_Click" FontWeight="Bold"/>
+                    <MenuItem Header="Copy name" Click="CopyName_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="ExportButton" Header="Export" Click="Export_Click"/>
+                    <MenuItem x:Name="ExportChannels" Header="Export channels separately" Click="ExportAll_Click"/>
+                    <MenuItem x:Name="ExportStereo" Header="Export as stereo WAV" Click="ExportAll_Click"/>
+                    <MenuItem x:Name="ExportMono" Header="Export as mono WAV" Click="ExportAll_Click"/>
+                </ContextMenu>
+            </ListBox.ContextMenu>
+        </ListBox>
+    </DockPanel>
+</Window>
