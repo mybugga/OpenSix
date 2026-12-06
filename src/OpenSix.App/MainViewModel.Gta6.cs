@@ -4,6 +4,7 @@ using System.Windows;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6;
 using Microsoft.Win32;
 
 namespace OpenSix.App;
@@ -70,6 +71,25 @@ public sealed partial class MainViewModel
                 gta6KeyScan = null;
                 UpdateNotifications();
             }
+        }
+    }
+
+    /// <summary>
+    /// Reads the script VM's built-in methods from the selected GTA VI folder's game_scarlett_master.exe the first time
+    /// (OpenSix ships no table of them) and keeps them for the script viewer. Nothing to do when the user has their own
+    /// table or they were read from this executable before.
+    /// </summary>
+    async void DiscoverGta6ScriptBuiltIns()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || !File.Exists(game.ExecutablePath))
+            return;
+        try
+        {
+            await Task.Run(() => Gta6ScriptNatives.EnsureBuiltIns(game.ExecutablePath));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Without them, built-in methods are shown by index.
         }
     }
 

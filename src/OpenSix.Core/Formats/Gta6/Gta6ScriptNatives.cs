@@ -29,27 +29,50 @@ public sealed record Gta6ScriptBuiltInMethod(int Class, int Index, uint NameHash
 /// the base is <c>&amp;sub_141D109B0 − (name hash ^ ROR32(module key, 12))</c>; that key is <c>0x1D109B0</c> in every
 /// module, so the base is the image base and the operand is the function's address relative to it. <c>callnative</c>
 /// (opcode 138) calls method n of built-in class c.
-/// <para>OpenSix ships no tables of names or signatures. A user can place their own tables in the Names folder of
-/// OpenSix's data folder (<see cref="NativesFile"/>, <see cref="BuiltInsFile"/>); without them, engine functions are
-/// shown by address and built-in methods by class and index.</para>
+/// <para>OpenSix ships no tables of names or signatures. The built-in methods are read from the user's own
+/// game_scarlett_master.exe (<see cref="Gta6ScriptBuiltIns"/>) and kept in <see cref="BuiltInsCacheFile"/>; engine
+/// function names come only from a table the user places in the Names folder of OpenSix's data folder
+/// (<see cref="NativesFile"/>), and a table of the user's own built-in methods (<see cref="BuiltInsFile"/>) is used
+/// instead of the executable's. Without them, engine functions are shown by address and built-in methods by class and
+/// index.</para>
 /// </summary>
 public sealed class Gta6ScriptNatives
 {
-    static readonly Lazy<Gta6ScriptNatives> shared = new(Load);
+    static Gta6ScriptNatives? shared;
 
     readonly Dictionary<uint, Gta6ScriptNative> natives = [];
     readonly Dictionary<(int, int), Gta6ScriptBuiltInMethod> builtIns = [];
 
-    /// <summary>The user's own tables, read once from the Names folder; empty when there are none.</summary>
-    public static Gta6ScriptNatives Shared => shared.Value;
+    /// <summary>The tables in use: the user's own from the Names folder, and the built-in methods read from their
+    /// executable before when they have no table of those. Empty when there are none.</summary>
+    public static Gta6ScriptNatives Shared
+    {
+        get
+        {
+            if (Volatile.Read(ref shared) is { } tables)
+                return tables;
+            Interlocked.CompareExchange(ref shared, Load(NativesFile, BuiltInsFile, BuiltInsCacheFile), null);
+            return shared!;
+        }
+    }
 
     /// <summary>A user-supplied native table: tab separated <c>rva hash name return parameters</c>, a header line.</summary>
     public static string NativesFile => Path.Combine(AppDataFolder.Path, "Names", "gta6-script-natives.tsv");
 
-    /// <summary>User-supplied built-in method records: tab separated <c>class method hash name return args results</c>.</summary>
+    /// <summary>User-supplied built-in method records: tab separated <c>class method hash name return args results</c>.
+    /// Used instead of reading them from the executable.</summary>
     public static string BuiltInsFile => Path.Combine(AppDataFolder.Path, "Names", "gta6-script-builtins.tsv");
 
+    /// <summary>The built-in methods read from the user's game_scarlett_master.exe, in the same format, so it is read once.</summary>
+    public static string BuiltInsCacheFile => Path.Combine(AppDataFolder.Path, "Names", "gta6-script-builtins-exe.tsv");
+
+    // The cache's first line names the size of the executable it was read from; another size is another build.
+    const string CacheSourcePrefix = "# Read by OpenSix from game_scarlett_master.exe, bytes: ";
+
     public int Count => natives.Count;
+
+    /// <summary>The number of built-in methods known.</summary>
+    public int BuiltInCount => builtIns.Count;
     public int NamedCount => natives.Values.Count(native => native.Name != null);
 
     /// <summary>The native at an address relative to the image base, or null.</summary>
@@ -93,14 +116,74 @@ public sealed class Gta6ScriptNatives
         }
     }
 
+    public void AddBuiltIns(IEnumerable<Gta6ScriptBuiltInMethod> methods)
+    {
+        foreach (var method in methods)
+            builtIns[(method.Class, method.Index)] = method;
+    }
+
     /// <summary>The names of the built-in methods, for naming virtual calls by hash.</summary>
     public IEnumerable<string> BuiltInMethodNames => builtIns.Values.Select(method => method.Name).OfType<string>().Distinct();
 
-    static Gta6ScriptNatives Load()
+    /// <summary>
+    /// Reads the built-in methods from the user's game_scarlett_master.exe when OpenSix has none from it yet (no
+    /// table of the user's own, no cache from an executable of this size), saves them to <see cref="BuiltInsCacheFile"/>
+    /// and puts them in <see cref="Shared"/>. True when built-in methods are known afterwards.
+    /// </summary>
+    public static bool EnsureBuiltIns(string executablePath, CancellationToken cancellation = default)
+    {
+        if (File.Exists(BuiltInsFile))
+            return Shared.BuiltInCount > 0;
+        long length = new FileInfo(executablePath).Length;
+        if (Shared.BuiltInCount > 0 && CacheSourceLength(BuiltInsCacheFile) == length)
+            return true;
+        var found = Gta6ScriptBuiltIns.FindInExecutable(executablePath, cancellation);
+        UseBuiltIns(found ?? []);
+        if (found == null)
+            return false;
+        try
+        {
+            SaveCache(BuiltInsCacheFile, found, length);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+        return true;
+    }
+
+    /// <summary>Puts these built-in methods in <see cref="Shared"/> in place of the ones it has.</summary>
+    public static void UseBuiltIns(IEnumerable<Gta6ScriptBuiltInMethod> methods)
     {
         var tables = new Gta6ScriptNatives();
-        tables.AddNatives(FileLines(NativesFile));
-        tables.AddBuiltIns(FileLines(BuiltInsFile));
+        foreach (var (rva, native) in Shared.natives)
+            tables.natives[rva] = native;
+        tables.AddBuiltIns(methods);
+        Volatile.Write(ref shared, tables);
+    }
+
+    internal static void SaveCache(string path, IEnumerable<Gta6ScriptBuiltInMethod> methods, long sourceLength)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporary = path + ".tmp";
+        File.WriteAllLines(temporary,
+            [CacheSourcePrefix + sourceLength.ToString(CultureInfo.InvariantCulture), Gta6ScriptBuiltIns.Header, .. methods.Select(Gta6ScriptBuiltIns.ToLine)]);
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    /// <summary>The size of the executable a cache was read from, or -1.</summary>
+    internal static long CacheSourceLength(string path)
+    {
+        var first = FileLines(path).FirstOrDefault();
+        return first != null && first.StartsWith(CacheSourcePrefix, StringComparison.Ordinal) &&
+            long.TryParse(first.AsSpan(CacheSourcePrefix.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out long length) ? length : -1;
+    }
+
+    /// <summary>The user's engine functions, and the built-in methods from the user's table, else from the cache.</summary>
+    internal static Gta6ScriptNatives Load(string nativesFile, string builtInsFile, string cacheFile)
+    {
+        var tables = new Gta6ScriptNatives();
+        tables.AddNatives(FileLines(nativesFile));
+        tables.AddBuiltIns(File.Exists(builtInsFile) ? FileLines(builtInsFile) : FileLines(cacheFile));
         return tables;
     }
 

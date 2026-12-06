@@ -1021,9 +1021,11 @@ Series". The game can't be run from OpenSix.
       instruction. Modules are named from the archive paths: a script's archive path is its own name (`minigolf`,
       `shared`, `gamemodes.story000`). Very large modules show their first 400,000 instructions. Gaps: many opcode
       names are guesses from the handlers, the tables at header +0xA8/+0xB0 are encrypted, no script holds plain
-      text (names are pushed as joaat hashes), and there is no decompiler. OpenSix ships no names for engine functions
-      (`callcpp`) or built-in methods: they show by address and index unless the user puts their own tables
-      (`gta6-script-natives.tsv`, `gta6-script-builtins.tsv`, `gta6-script-modules.txt`) in the Names folder.
+      text (names are pushed as joaat hashes), and there is no decompiler. Built-in method names (`callnative`) are
+      read from the user's own `game_scarlett_master.exe` when a GTA VI folder is selected and cached in the Names
+      folder (`gta6-script-builtins-exe.tsv`); a `gta6-script-builtins.tsv` of the user's own takes their place.
+      OpenSix ships no names for engine functions (`callcpp`): they show by address unless the user puts their own
+      table (`gta6-script-natives.tsv`, and optionally `gta6-script-modules.txt`) in the Names folder.
 - [x] **Metadata resources.** Map placements (`.zmap`), archetypes (`.ztyp`), metadata (`.zmt`), animation scenes
       (`.zas`, `.zascd`), character kits (`.zkit`) and navmesh cover (`.zcov`) open as read-only XML in the text viewer,
       like `.psin` (`Gta6Pso.LoadResource`). These resources hold the same parMetadata as the PSO files, as the game

@@ -21,6 +21,13 @@ public class Gta6ScriptTests
 
     static readonly Lazy<Rpf9Keys> Keys = new(() => Rpf9Keys.FindInExecutable(Path.Combine(Gta6Folder, Rpf9Keys.ExecutableName))!);
 
+    static readonly Lazy<IReadOnlyList<Gta6ScriptBuiltInMethod>> BuiltIns =
+        new(() => Gta6ScriptBuiltIns.FindInExecutable(Path.Combine(Gta6Folder, Rpf9Keys.ExecutableName))!);
+
+    /// <summary>Gives the shared tables the built-in methods read from the test executable, as the app does once it has
+    /// read them (without writing a cache).</summary>
+    static void UseTheExecutablesBuiltIns() => Gta6ScriptNatives.UseBuiltIns(BuiltIns.Value);
+
     /// <summary>Every compiled script in an archive and its nested archives, read one at a time.</summary>
     static IEnumerable<(Rpf9Entry Entry, byte[] Data)> Scripts(string archive)
     {
@@ -211,15 +218,107 @@ public class Gta6ScriptTests
         Assert.Null(natives.Find(0x3C09D00));
     }
 
-    /// <summary>Real game scripts, decompiled with the user's own name tables (which OpenSix does not ship).</summary>
+    [Fact]
+    public void ShowsBuiltInMethodsByIndexWithoutATable()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"opensix-builtins-{Guid.NewGuid():N}");
+        string user = Path.Combine(folder, "user.tsv"), cache = Path.Combine(folder, "cache.tsv");
+        try
+        {
+            // No table of the user's and none read from an executable.
+            var tables = Gta6ScriptNatives.Load(Path.Combine(folder, "natives.tsv"), user, cache);
+            Assert.Equal(0, tables.BuiltInCount);
+            Assert.Null(tables.BuiltIn(5, 1));
+            Assert.Empty(tables.BuiltInMethodNames);
+
+            // A cache read from an executable, then a table of the user's, which wins.
+            var typeOf = new Gta6ScriptBuiltInMethod(5, 1, GtaHash.JoaatCaseSensitive("GetTypeFromHandle"), "GetTypeFromHandle", 0x80000005, 1, 1);
+            Gta6ScriptNatives.SaveCache(cache, [typeOf], 1234);
+            Assert.Equal(1234, Gta6ScriptNatives.CacheSourceLength(cache));
+            tables = Gta6ScriptNatives.Load(Path.Combine(folder, "natives.tsv"), user, cache);
+            Assert.Equal(typeOf, tables.BuiltIn(5, 1));
+            File.WriteAllLines(user, [Gta6ScriptBuiltIns.Header, "5\t1\t0\tMine\t80000013\t2\t0"]);
+            tables = Gta6ScriptNatives.Load(Path.Combine(folder, "natives.tsv"), user, cache);
+            Assert.Equal("Mine", tables.BuiltIn(5, 1)?.Name);
+            Assert.Equal(1, tables.BuiltInCount);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FindsNoBuiltInMethodsInAnotherExecutable()
+    {
+        // A managed assembly is a PE image but not the game's; a file of zeros is not one at all.
+        Assert.Null(Gta6ScriptBuiltIns.FindInExecutable(typeof(Gta6ScriptBuiltIns).Assembly.Location));
+        string file = Path.Combine(Path.GetTempPath(), $"opensix-not-an-exe-{Guid.NewGuid():N}.exe");
+        try
+        {
+            File.WriteAllBytes(file, new byte[4096]);
+            Assert.Null(Gta6ScriptBuiltIns.FindInExecutable(file));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    sealed class Gta6ExecutableFactAttribute : FactAttribute
+    {
+        public Gta6ExecutableFactAttribute()
+        {
+            if (!File.Exists(Path.Combine(Gta6Folder, Rpf9Keys.ExecutableName)))
+                Skip = "The GTA VI Xbox Series executable is not available.";
+        }
+    }
+
+    [Gta6ExecutableFact]
+    public void ReadsTheBuiltInMethodsFromTheExecutable()
+    {
+        var methods = Gta6ScriptBuiltIns.FindInExecutable(Path.Combine(Gta6Folder, Rpf9Keys.ExecutableName));
+        Assert.NotNull(methods);
+        // The 620 records of game_scarlett_master.exe 1.0.2.1, as table lines, by their SHA-256.
+        Assert.Equal(620, methods.Count);
+        string lines = string.Concat(methods.Select(method => Gta6ScriptBuiltIns.ToLine(method) + "\n"));
+        Assert.Equal("E701AE191D2740E928867A2EE775B9B25E572D27D2C4A3F7E9781A65D98A723F",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(lines))));
+        Assert.Equal(new Gta6ScriptBuiltInMethod(0, 0, 0x9B7C2CE0, ".ctor", 0x80000013, 1, 0), methods[0]);
+        // callnative calls method n of a built-in class: Type.GetTypeFromHandle takes the token and returns the type.
+        var typeOf = methods.Single(method => method is { Class: 5, Index: 1 });
+        Assert.Equal(("GetTypeFromHandle", 0x80000005u, 1, 1), (typeOf.Name, typeOf.ReturnType, typeOf.Arguments, typeOf.Results));
+        // Registered with no fixed counts.
+        Assert.Equal(new Gta6ScriptBuiltInMethod(20, 21, 0xF9DBB2BB, "IndexOf", 0xFFFFFFFF, -1, -1), methods.Single(method => method is { Class: 20, Index: 21 }));
+        Assert.Equal(16, methods.Count(method => method.Name == null));
+    }
+
+    [Gta6DataFact]
+    public void DecompilesBuiltInCallsWithTheExecutablesRecords()
+    {
+        var modules = AllModules();
+        var script = modules[GtaHash.Joaat("defaultgamemode")];
+        var names = new Gta6ScriptNames(["defaultgamemode", "shared", "gamemodes", "native", "headerdata", "scriptbase"]);
+        var natives = new Gta6ScriptNatives();
+        natives.AddBuiltIns(BuiltIns.Value);
+        var decompiled = new Gta6ScriptDecompiler(script, names, hash => modules.GetValueOrDefault(hash), natives).Decompile();
+        Assert.Contains("Type.GetTypeFromHandle(typeof(shared.type_20575))", decompiled.Text);
+        // Without built-in method records, the method is shown by its index (and its arguments are not known).
+        var withoutBuiltIns = new Gta6ScriptDecompiler(script, names, hash => modules.GetValueOrDefault(hash), new Gta6ScriptNatives()).Decompile();
+        Assert.Contains("typeof(shared.type_20575).method_1()", withoutBuiltIns.Text);
+        Assert.DoesNotContain("GetTypeFromHandle", withoutBuiltIns.Text);
+    }
+
+    /// <summary>Real game scripts, decompiled with the user's own engine function names (which OpenSix does not ship).</summary>
     sealed class Gta6NamedDataFactAttribute : FactAttribute
     {
         public Gta6NamedDataFactAttribute()
         {
             if (!File.Exists(Path.Combine(Gta6Folder, StoryScripts)) || !File.Exists(Path.Combine(Gta6Folder, Rpf9Keys.ExecutableName)))
                 Skip = "The GTA VI Xbox Series files are not available.";
-            else if (Gta6ScriptNatives.Shared.NamedCount == 0 || Gta6ScriptNatives.Shared.BuiltIn(5, 1) == null)
-                Skip = "No GTA VI script name tables in the Names folder.";
+            else if (Gta6ScriptNatives.Shared.NamedCount == 0)
+                Skip = "No GTA VI engine function names in the Names folder.";
         }
     }
 
@@ -230,6 +329,7 @@ public class Gta6ScriptTests
     [Gta6NamedDataFact]
     public void DecompilesTheDefaultGameMode()
     {
+        UseTheExecutablesBuiltIns();
         var modules = AllModules();
         var script = modules[GtaHash.Joaat("defaultgamemode")];
         var names = new Gta6ScriptNames(["defaultgamemode", "shared", "gamemodes", "native", "headerdata", "scriptbase"]);
@@ -253,6 +353,7 @@ public class Gta6ScriptTests
     [Gta6DataFact]
     public void DecompilesEveryModule()
     {
+        UseTheExecutablesBuiltIns();
         var modules = AllModules();
         var names = new Gta6ScriptNames(Gta6ScriptNames.ShippedModuleNames);
         long functions = 0, structured = 0, natives = 0, named = 0, issues = 0, instructions = 0;
@@ -281,6 +382,7 @@ public class Gta6ScriptTests
     [Gta6NamedDataFact]
     public void ListsEngineCallsByName()
     {
+        UseTheExecutablesBuiltIns();
         var (_, data) = Scripts(StoryScripts).First(item => Gta6Script.Load(item.Data).NameHash == GtaHash.Joaat("minigolf"));
         var script = Gta6Script.Load(data);
         string listing = Gta6ScriptListing.Write(script, new Gta6ScriptNames());

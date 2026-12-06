@@ -360,6 +360,7 @@ public sealed partial class MainViewModel : ObservableObject
         root.IsExpanded = true;
         DiscoverLegacyArchiveKey();
         DiscoverGta6Keys();
+        DiscoverGta6ScriptBuiltIns();
         if (switchingCoreGame)
         {
             window?.ApplyCoreGameLayout();

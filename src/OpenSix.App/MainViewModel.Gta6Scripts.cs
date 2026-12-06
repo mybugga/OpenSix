@@ -17,6 +17,7 @@ public sealed partial class MainViewModel
     Gta6ScriptNames? gta6ScriptNames;
     Rpf9Names? gta6ScriptNamesSource;
     int gta6ScriptNamesCount;
+    Gta6ScriptNatives? gta6ScriptNamesTables;
 
     /// <summary>For each archive of scripts, its modules by the joaat in their headers (read once, when an import's name
     /// is not known).</summary>
@@ -139,16 +140,19 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// Module names for script listings, from the GTA VI archive paths: a script is named by joaat of its archive path.
-    /// Rebuilt when the path list changes or grows.
+    /// Rebuilt when the path list changes or grows, or the built-in methods (whose names it includes) are read.
     /// </summary>
     Gta6ScriptNames Gta6ScriptNamesForListing()
     {
         var paths = KeyStore.Rpf9Names;
-        if (gta6ScriptNames == null || !ReferenceEquals(paths, gta6ScriptNamesSource) || (paths?.Count ?? 0) != gta6ScriptNamesCount)
+        var tables = Gta6ScriptNatives.Shared;
+        if (gta6ScriptNames == null || !ReferenceEquals(paths, gta6ScriptNamesSource) || (paths?.Count ?? 0) != gta6ScriptNamesCount ||
+            !ReferenceEquals(tables, gta6ScriptNamesTables))
         {
             gta6ScriptNames = new Gta6ScriptNames(paths?.Paths);
             gta6ScriptNamesSource = paths;
             gta6ScriptNamesCount = paths?.Count ?? 0;
+            gta6ScriptNamesTables = tables;
         }
         return gta6ScriptNames;
     }
