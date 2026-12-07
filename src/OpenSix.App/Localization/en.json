@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "Resolved {0:N0} Grand Theft Auto VI file names from your game files.",
   "Ui.Gta6.NamesFailed": "Finding Grand Theft Auto VI file names failed. {0}",
   "Ui.Loading.Names": "Loading file names…",
-  "Ui.Loading.Archives": "Reading archives…"
+  "Ui.Loading.Archives": "Reading archives…",
+  "Ui.Main.BuildGta6Names": "_Rebuild GTA VI name lists",
+  "Ui.Gta6.NameLists.Title": "Finding names for GTA VI files",
+  "Ui.Gta6.NameLists.Running": "OpenSix is finding the names of GTA VI files in your game files, in the background. Paths and names appear as they are found; you can keep browsing.",
+  "Ui.Gta6.NameLists.Hide": "Hide",
+  "Ui.Gta6.NameLists.BuiltIns": "Finding GTA VI names: reading the built-in script methods from game_scarlett_master.exe…",
+  "Ui.Gta6.NameLists.Bones": "Finding GTA VI names: reading bone names from the skeletons…",
+  "Ui.Gta6.NameLists.Done": "GTA VI names are ready: {0:N0} archive paths, {1:N0} bone names, {2:N0} built-in script methods, all from your own game files.",
+  "Ui.Gta6.NameLists.Cancelled": "Finding GTA VI names was cancelled. The lists still missing are built the next time the game is opened, or with Tools > Rebuild GTA VI name lists."
 }

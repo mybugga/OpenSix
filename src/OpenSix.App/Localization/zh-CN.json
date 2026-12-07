@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "已从你的游戏文件中解析出 {0:N0} 个 Grand Theft Auto VI 文件名。",
   "Ui.Gta6.NamesFailed": "查找 Grand Theft Auto VI 文件名失败。{0}",
   "Ui.Loading.Names": "正在加载文件名…",
-  "Ui.Loading.Archives": "正在读取归档…"
+  "Ui.Loading.Archives": "正在读取归档…",
+  "Ui.Main.BuildGta6Names": "重新生成 GTA VI 名称列表(_R)",
+  "Ui.Gta6.NameLists.Title": "正在查找 GTA VI 文件名称",
+  "Ui.Gta6.NameLists.Running": "OpenSix 正在后台从你的游戏文件中查找 GTA VI 文件的名称。路径和名称会在找到后显示，你可以继续浏览。",
+  "Ui.Gta6.NameLists.Hide": "隐藏",
+  "Ui.Gta6.NameLists.BuiltIns": "正在查找 GTA VI 名称：正在从 game_scarlett_master.exe 读取内置脚本方法…",
+  "Ui.Gta6.NameLists.Bones": "正在查找 GTA VI 名称：正在从骨架读取骨骼名称…",
+  "Ui.Gta6.NameLists.Done": "GTA VI 名称已就绪：{0:N0} 个存档路径、{1:N0} 个骨骼名称、{2:N0} 个内置脚本方法，全部来自你自己的游戏文件。",
+  "Ui.Gta6.NameLists.Cancelled": "已取消查找 GTA VI 名称。缺少的列表将在下次打开游戏时生成，或通过“工具 > 重新生成 GTA VI 名称列表”生成。"
 }

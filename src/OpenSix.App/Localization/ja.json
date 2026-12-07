@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "ゲームファイルから Grand Theft Auto VI のファイル名を {0:N0} 件解決しました。",
   "Ui.Gta6.NamesFailed": "Grand Theft Auto VI のファイル名の検索に失敗しました。{0}",
   "Ui.Loading.Names": "ファイル名を読み込んでいます…",
-  "Ui.Loading.Archives": "アーカイブを読み込んでいます…"
+  "Ui.Loading.Archives": "アーカイブを読み込んでいます…",
+  "Ui.Main.BuildGta6Names": "GTA VI の名前リストを再作成(_R)",
+  "Ui.Gta6.NameLists.Title": "GTA VI ファイルの名前を検索中",
+  "Ui.Gta6.NameLists.Running": "OpenSix はバックグラウンドで、ゲームファイルから GTA VI ファイルの名前を検索しています。パスと名前は見つかり次第表示されます。そのまま閲覧を続けられます。",
+  "Ui.Gta6.NameLists.Hide": "非表示",
+  "Ui.Gta6.NameLists.BuiltIns": "GTA VI の名前を検索中: game_scarlett_master.exe から組み込みスクリプトメソッドを読み込んでいます…",
+  "Ui.Gta6.NameLists.Bones": "GTA VI の名前を検索中: スケルトンからボーン名を読み込んでいます…",
+  "Ui.Gta6.NameLists.Done": "GTA VI の名前の準備ができました: アーカイブのパス {0:N0} 件、ボーン名 {1:N0} 件、組み込みスクリプトメソッド {2:N0} 件 (すべてご自身のゲームファイルから)。",
+  "Ui.Gta6.NameLists.Cancelled": "GTA VI の名前の検索はキャンセルされました。不足しているリストは、次にゲームを開いたとき、または [ツール] > [GTA VI の名前リストを再作成] で作成されます。"
 }

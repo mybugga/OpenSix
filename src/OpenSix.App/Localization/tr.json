@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "Oyun dosyalarınızdan {0:N0} Grand Theft Auto VI dosya adı çözüldü.",
   "Ui.Gta6.NamesFailed": "Grand Theft Auto VI dosya adları aranamadı. {0}",
   "Ui.Loading.Names": "Dosya adları yükleniyor…",
-  "Ui.Loading.Archives": "Arşivler okunuyor…"
+  "Ui.Loading.Archives": "Arşivler okunuyor…",
+  "Ui.Main.BuildGta6Names": "GTA VI ad listelerini _yeniden oluştur",
+  "Ui.Gta6.NameLists.Title": "GTA VI dosya adları bulunuyor",
+  "Ui.Gta6.NameLists.Running": "OpenSix, oyun dosyalarınızdaki GTA VI dosyalarının adlarını arka planda buluyor. Yollar ve adlar bulundukça görünür; göz atmaya devam edebilirsiniz.",
+  "Ui.Gta6.NameLists.Hide": "Gizle",
+  "Ui.Gta6.NameLists.BuiltIns": "GTA VI adları bulunuyor: yerleşik betik yöntemleri game_scarlett_master.exe dosyasından okunuyor…",
+  "Ui.Gta6.NameLists.Bones": "GTA VI adları bulunuyor: kemik adları iskeletlerden okunuyor…",
+  "Ui.Gta6.NameLists.Done": "GTA VI adları hazır: {0:N0} arşiv yolu, {1:N0} kemik adı, {2:N0} yerleşik betik yöntemi; tümü kendi oyun dosyalarınızdan.",
+  "Ui.Gta6.NameLists.Cancelled": "GTA VI adlarının bulunması iptal edildi. Eksik listeler oyun bir sonraki açılışında veya Araçlar > GTA VI ad listelerini yeniden oluştur ile oluşturulur."
 }

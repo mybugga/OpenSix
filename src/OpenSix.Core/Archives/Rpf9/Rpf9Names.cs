@@ -100,33 +100,31 @@ public sealed class Rpf9Names
 
     public IEnumerable<string> Paths => paths.Values;
 
-    /// <summary>The version a saved list was written with, or 0 when there is none or it cannot be read.</summary>
+    /// <summary>
+    /// The version a saved list was written with, or 0 when there is none or it cannot be read. A list in the Names folder
+    /// that the user has no file of is read from the build's embedded copy, if any (<see cref="NameLists"/>).
+    /// </summary>
     public static int SavedVersion(string file)
     {
-        try
-        {
-            using var reader = new StreamReader(file);
-            string? first = reader.ReadLine();
-            return first != null && first.StartsWith(Tag, StringComparison.Ordinal) && int.TryParse(first.AsSpan(Tag.Length), out int version)
-                ? version : 0;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return 0;
-        }
+        string? first = NameLists.ReadFirstLine(file);
+        return first != null && first.StartsWith(Tag, StringComparison.Ordinal) && int.TryParse(first.AsSpan(Tag.Length), out int version)
+            ? version : 0;
     }
 
     /// <summary>
-    /// Loads a list written by <see cref="Save"/> (one path per line); a missing file gives an empty list.
+    /// Loads a list written by <see cref="Save"/> (one path per line); a missing file gives an empty list. A list in the
+    /// Names folder that the user has no file of is read from the build's embedded copy, if any (<see cref="NameLists"/>).
     /// <paramref name="progress"/> hears the fraction of the paths taken in so far.
     /// </summary>
-    public static Rpf9Names Load(string file, IProgress<double>? progress = null)
+    public static Rpf9Names Load(string file, IProgress<double>? progress = null) => Load(NameLists.ReadAllLines(file), progress);
+
+    /// <summary>Loads a list from its lines, as <see cref="Load(string, IProgress{double}?)"/>.</summary>
+    public static Rpf9Names Load(string[] lines, IProgress<double>? progress = null)
     {
-        if (!File.Exists(file))
+        if (lines.Length == 0)
             return new Rpf9Names();
         // A list holds about a million paths and is loaded as the game opens: the paths are normalized and hashed in
         // parallel, then added in file order, as Add would.
-        string[] lines = File.ReadAllLines(file);
         var normalized = new string?[lines.Length];
         var hashes = new ulong[lines.Length];
         const int chunk = 16 * 1024;

@@ -8,7 +8,6 @@ namespace OpenSix.App;
 
 public sealed partial class MainViewModel
 {
-    CancellationTokenSource? gta6NameBuild;
     // Names archives as they are opened; cancelled with the game.
     CancellationTokenSource? gta6ArchiveNaming;
     // Archives waiting to be named; the one listed last (the one being looked at) goes first.
@@ -26,7 +25,8 @@ public sealed partial class MainViewModel
     /// <summary>
     /// Makes the real archive paths available for the open GTA VI game: the table keeps paths only as hashes, so OpenSix
     /// uses the list it saved before, names each archive's entries as it is opened (see <see cref="NameGta6Archive"/>)
-    /// and, until the list covers the whole install, builds it from the user's own game files in the background.
+    /// and, until the list covers the whole install, builds it from the user's own game files in the background (the
+    /// name lists job, <see cref="StartGta6NameLists"/>).
     /// </summary>
     void EnsureGta6Names()
     {
@@ -35,7 +35,7 @@ public sealed partial class MainViewModel
         if (KeyStore.Rpf9Names == null)
             LoadGta6Names(game, keys);
         else
-            BuildGta6NamesIfPartial(game, keys);
+            StartGta6NameLists();
     }
 
     /// <summary>
@@ -70,21 +70,14 @@ public sealed partial class MainViewModel
         _ = Task.Run(() => Rpf9ArchiveNamer.Prepare(saved));
         if (saved.Count > 0)
             ApplyGta6NamesWhenIdle();
-        BuildGta6NamesIfPartial(game, keys);
-    }
-
-    void BuildGta6NamesIfPartial(GameInstallation game, Rpf9Keys keys)
-    {
-        if (gta6NameBuild != null || KeyStore.Rpf9Names is not { IsPartial: true } names || !Directory.Exists(game.Folder))
-            return;
-        BuildGta6Names(game, keys, names, Rpf9Names.DefaultFile);
+        // Builds the lists still missing or out of date, the paths among them, now that the saved paths are here.
+        StartGta6NameLists();
     }
 
     /// <summary>Stops naming GTA VI archives, when the game or its keys change.</summary>
     void StopGta6Names()
     {
-        gta6NameBuild?.Cancel();
-        gta6NameBuild = null;
+        CancelGta6NameLists();
         gta6ArchiveNaming?.Cancel();
         gta6ArchiveNaming = null;
         Rpf9ArchiveNode.Listed -= OnGta6ArchiveListed;
@@ -95,35 +88,35 @@ public sealed partial class MainViewModel
         KeyStore.Rpf9Names = null;
     }
 
-    /// <summary>Builds the GTA VI path list off the UI thread, adding to the paths found so far.</summary>
-    async void BuildGta6Names(GameInstallation game, Rpf9Keys keys, Rpf9Names names, string cache)
+    /// <summary>
+    /// Builds the GTA VI path list off the UI thread, adding to the paths found so far, for the name lists job (see
+    /// <see cref="StartGta6NameLists"/>), with its progress in the status bar. True when the list was built and saved;
+    /// cancelling throws.
+    /// </summary>
+    async Task<bool> BuildGta6Names(GameInstallation game, Rpf9Keys keys, Rpf9Names names, string cache, CancellationToken cancellation)
     {
-        using var build = new CancellationTokenSource();
-        gta6NameBuild = build;
         try
         {
-            var reporter = new Progress<Rpf9NameProgress>(progress => StatusMessage = FormatGta6NameProgress(progress));
-            var built = await Task.Run(() => Rpf9NameBuilder.Build(game.Folder, keys, names, reporter, build.Token), build.Token);
+            var reporter = new Progress<Rpf9NameProgress>(progress =>
+            {
+                if (!cancellation.IsCancellationRequested)
+                    StatusMessage = FormatGta6NameProgress(progress);
+            });
+            var built = await Task.Run(() => Rpf9NameBuilder.Build(game.Folder, keys, names, reporter, cancellation), cancellation);
             if (!ReferenceEquals(Game, game) || !ReferenceEquals(KeyStore.Rpf9Names, names))
-                return;
+                return false;
             names.AddRange(built);
             names.IsPartial = false;
             await Task.Run(() => names.Save(cache));
             ApplyGta6NamesWhenIdle();
             StatusMessage = string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text("Ui.Gta6.NamesBuilt"), names.Count);
-        }
-        catch (OperationCanceledException) when (build.IsCancellationRequested)
-        {
+            return true;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             if (ReferenceEquals(Game, game))
                 StatusMessage = string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text("Ui.Gta6.NamesFailed"), e.Message);
-        }
-        finally
-        {
-            if (ReferenceEquals(build, gta6NameBuild))
-                gta6NameBuild = null;
+            return false;
         }
     }
 

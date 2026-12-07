@@ -1,0 +1,77 @@
+<Project>
+
+  <!--
+    Opt-in, local builds only: embeds the user's own name lists in OpenSix.Core, so the app has them even where the Names
+    folder is empty. The lists come from the game's data and must never be shipped, so nothing is embedded unless
+    OpenSixEmbedNames is true, which a public or CI build never sets. Turn it on in the git-ignored OpenSix.local.props
+    beside OpenSix.Core.csproj:
+
+      <Project>
+        <PropertyGroup>
+          <OpenSixEmbedNames>true</OpenSixEmbedNames>
+        </PropertyGroup>
+      </Project>
+
+    or with -p:OpenSixEmbedNames=true. The lists are taken from OpenSixNamesFolder (default %LOCALAPPDATA%\OpenSix\Names),
+    only those that exist, gzipped into obj and embedded as OpenSix.Names.<file name>.gz. At run time a list is read from
+    the user's file first, then the embedded copy (see NameLists.cs).
+  -->
+
+  <PropertyGroup>
+    <OpenSixEmbedNames Condition="'$(OpenSixEmbedNames)' == ''">false</OpenSixEmbedNames>
+    <OpenSixNamesFolder Condition="'$(OpenSixNamesFolder)' == ''">$(LOCALAPPDATA)\OpenSix\Names</OpenSixNamesFolder>
+  </PropertyGroup>
+
+  <UsingTask TaskName="OpenSixGZipNameLists" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll"
+             Condition="'$(OpenSixEmbedNames)' == 'true'">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputFolder ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        Directory.CreateDirectory(OutputFolder);
+        foreach (var file in Files)
+        {
+            string target = Path.Combine(OutputFolder, Path.GetFileName(file.ItemSpec) + ".gz");
+            string temporary = target + ".partial";
+            using (var input = new FileStream(file.ItemSpec, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var output = File.Create(temporary))
+            using (var gzip = new GZipStream(output, CompressionLevel.Optimal))
+                input.CopyTo(gzip);
+            if (File.Exists(target))
+                File.Delete(target);
+            File.Move(temporary, target);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="_OpenSixFindNameLists" Condition="'$(OpenSixEmbedNames)' == 'true'">
+    <PropertyGroup>
+      <_OpenSixNamesOutput>$(IntermediateOutputPath)names\</_OpenSixNamesOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <_OpenSixNameList Include="$(OpenSixNamesFolder)\gta6-paths.txt;$(OpenSixNamesFolder)\gta6-bones.txt;$(OpenSixNamesFolder)\gta6-script-builtins-exe.tsv;$(OpenSixNamesFolder)\gta6-script-builtins.tsv;$(OpenSixNamesFolder)\gta6-script-natives.tsv;$(OpenSixNamesFolder)\gta6-script-modules.txt" />
+      <_OpenSixNameList Remove="@(_OpenSixNameList)" Condition="!Exists('%(FullPath)')" />
+      <_OpenSixNameListGz Include="@(_OpenSixNameList->'$(_OpenSixNamesOutput)%(Filename)%(Extension).gz')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_OpenSixCompressNameLists" DependsOnTargets="_OpenSixFindNameLists" Condition="'$(OpenSixEmbedNames)' == 'true'"
+          Inputs="@(_OpenSixNameList)" Outputs="@(_OpenSixNameListGz)">
+    <OpenSixGZipNameLists Files="@(_OpenSixNameList)" OutputFolder="$(_OpenSixNamesOutput)" />
+  </Target>
+
+  <Target Name="OpenSixEmbedNameLists" BeforeTargets="PrepareForBuild" DependsOnTargets="_OpenSixCompressNameLists"
+          Condition="'$(OpenSixEmbedNames)' == 'true'">
+    <ItemGroup>
+      <EmbeddedResource Include="@(_OpenSixNameListGz)" LogicalName="OpenSix.Names.%(Filename)%(Extension)" WithCulture="false" Type="Non-Resx" />
+      <FileWrites Include="@(_OpenSixNameListGz)" />
+    </ItemGroup>
+    <Message Importance="high" Text="OpenSix: embedding the local name lists @(_OpenSixNameList->'%(Filename)%(Extension)', ', ') (OpenSixEmbedNames is on; never ship this build)." />
+  </Target>
+
+</Project>

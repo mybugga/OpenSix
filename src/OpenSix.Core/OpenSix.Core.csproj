@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- Local-only settings, never committed (git-ignored), such as OpenSixEmbedNames: see EmbeddedNames.targets. -->
+  <Import Project="OpenSix.local.props" Condition="Exists('OpenSix.local.props')" />
+  <Import Project="EmbeddedNames.targets" />
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

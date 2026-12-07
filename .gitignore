@@ -511,3 +511,6 @@ magic.dat
 # Local-only folders (tokens, notes, tool settings)
 .local/
 .claude/
+
+# Local build settings (OpenSixEmbedNames embeds the user's game-derived name lists: never commit or ship them)
+OpenSix.local.props

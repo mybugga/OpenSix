@@ -121,6 +121,7 @@ public sealed partial class MainViewModel : ObservableObject
         DefragmentCommand = new RelayCommand(ShowDefragmenter, () => SupportsEditMode && !EditsOnlyFolders && !IsBusy);
         PackageInstallerCommand = new RelayCommand(ChoosePackage, () => CanOpenPackage(Game));
         LearnNamesCommand = new RelayCommand(LearnNames, () => Game is { IsGtaV: true } && !IsBusy);
+        BuildGta6NameListsCommand = new RelayCommand(() => StartGta6NameLists(rebuild: true), CanBuildGta6NameLists);
         ArchivePropertiesCommand = new RelayCommand(ShowArchiveProperties, () => InnermostArchive(Current) != null);
         InitializeEditing();
         InitializeMods();
@@ -360,7 +361,7 @@ public sealed partial class MainViewModel : ObservableObject
         root.IsExpanded = true;
         DiscoverLegacyArchiveKey();
         DiscoverGta6Keys();
-        DiscoverGta6ScriptBuiltIns();
+        StartGta6NameLists();
         if (switchingCoreGame)
         {
             window?.ApplyCoreGameLayout();

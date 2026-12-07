@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "Razriješeno {0:N0} naziva datoteka za Grand Theft Auto VI iz vaših datoteka igre.",
   "Ui.Gta6.NamesFailed": "Traženje naziva datoteka za Grand Theft Auto VI nije uspjelo. {0}",
   "Ui.Loading.Names": "Učitavanje naziva datoteka…",
-  "Ui.Loading.Archives": "Čitanje arhiva…"
+  "Ui.Loading.Archives": "Čitanje arhiva…",
+  "Ui.Main.BuildGta6Names": "Ponovno _izradi popise naziva za GTA VI",
+  "Ui.Gta6.NameLists.Title": "Traženje naziva GTA VI datoteka",
+  "Ui.Gta6.NameLists.Running": "OpenSix u pozadini traži nazive GTA VI datoteka u vašim datotekama igre. Putanje i nazivi pojavljuju se čim se pronađu; možete nastaviti pregledavati.",
+  "Ui.Gta6.NameLists.Hide": "Sakrij",
+  "Ui.Gta6.NameLists.BuiltIns": "Traženje naziva za GTA VI: čitanje ugrađenih metoda skripti iz game_scarlett_master.exe…",
+  "Ui.Gta6.NameLists.Bones": "Traženje naziva za GTA VI: čitanje naziva kostiju iz kostura…",
+  "Ui.Gta6.NameLists.Done": "Nazivi za GTA VI su spremni: {0:N0} putanja u arhivama, {1:N0} naziva kostiju, {2:N0} ugrađenih metoda skripti, sve iz vaših vlastitih datoteka igre.",
+  "Ui.Gta6.NameLists.Cancelled": "Traženje naziva za GTA VI je otkazano. Popisi koji nedostaju izradit će se pri sljedećem otvaranju igre ili putem Alati > Ponovno izradi popise naziva za GTA VI."
 }

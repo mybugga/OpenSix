@@ -788,6 +788,18 @@ Series". The game can't be run from OpenSix.
       shipped — the names come from the user's data. On the Xbox master dump this resolves 73% of the top-level entries
       (levels.rpf 97%, movies.rpf 100%, anim.rpf 89%, navmeshes 97%), the exceptions being audio and script packs whose
       names are not spelled out anywhere readable.
+- [x] **GTA VI name lists build themselves in the background.** When a GTA VI install is selected (or OpenSix starts
+      with one), every list OpenSix generates that is missing or out of date is built in one background job while the
+      browser stays usable: the script VM's built-in methods from `game_scarlett_master.exe` (under a second), the archive
+      paths (the build above, keeping the paths already found; about ten minutes for the whole install) and the bone
+      names from the game's skeletons (about ten seconds). A blue banner above the file list says it is running, with
+      Cancel and Hide; the status bar shows how far it got and ends with the counts. Lists that are current are not
+      built again. **Tools > Rebuild GTA VI name lists** starts the same job for every list. All of these names are built
+      from the user's own game files and saved in the Names folder; OpenSix ships none.
+- [x] Local builds only: setting `OpenSixEmbedNames` to `true` in the git-ignored `src/OpenSix.Core/OpenSix.local.props`
+      (see `src/OpenSix.Core/EmbeddedNames.targets`) embeds the user's own lists from `%LOCALAPPDATA%\OpenSix\Names`
+      (those that exist, gzipped) in OpenSix.Core. A list is then read from the user's file first, then the embedded
+      copy, then none. Public and CI builds never set the switch and embed nothing.
 - [x] Resources name each other: models, fragments, clips and the like hold the names of the entries they use in their
       system section (the first of a resource's two sections; the graphics section after it is not inflated). After the
       tables are read, the system sections of the resource types that do (`zdr`, `zft`, `zdd`, `ztd`, `zcd`, `zpm`,

@@ -140,6 +140,8 @@ public sealed partial class MainViewModel
         Notifications.Clear();
         if (Gta6KeysNotification() is { } gta6Keys)
             Notifications.Add(gta6Keys);
+        if (Gta6NameListsNotification() is { } gta6Names)
+            Notifications.Add(gta6Names);
         if (Rdr2 is { HasKeys: false })
             Notifications.Add(new Notification(
                 "Red Dead Redemption 2 archive keys",

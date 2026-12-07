@@ -100,7 +100,9 @@ already have:
 - **GTA V console archives**: AES keys you supply.
 - **GTA VI**: found in the game's own executable.
 
-File names that the archives store only as hashes are resolved from your own game files and cached locally.
+File names that the archives store only as hashes are resolved from your own game files and cached locally. For GTA VI,
+the name lists (archive paths, bone names, built-in script methods) are built in the background from your own game
+files when the game is selected, and **Tools > Rebuild GTA VI name lists** builds them again. OpenSix ships no names.
 
 ## Building from source
 

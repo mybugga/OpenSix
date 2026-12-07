@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "Rozpoznano {0:N0} nazw plików Grand Theft Auto VI z Twoich plików gry.",
   "Ui.Gta6.NamesFailed": "Wyszukiwanie nazw plików Grand Theft Auto VI nie powiodło się. {0}",
   "Ui.Loading.Names": "Wczytywanie nazw plików…",
-  "Ui.Loading.Archives": "Odczytywanie archiwów…"
+  "Ui.Loading.Archives": "Odczytywanie archiwów…",
+  "Ui.Main.BuildGta6Names": "_Utwórz ponownie listy nazw GTA VI",
+  "Ui.Gta6.NameLists.Title": "Wyszukiwanie nazw plików GTA VI",
+  "Ui.Gta6.NameLists.Running": "OpenSix wyszukuje w tle nazwy plików GTA VI w Twoich plikach gry. Ścieżki i nazwy pojawiają się w miarę ich znajdowania; możesz dalej przeglądać.",
+  "Ui.Gta6.NameLists.Hide": "Ukryj",
+  "Ui.Gta6.NameLists.BuiltIns": "Wyszukiwanie nazw GTA VI: odczyt wbudowanych metod skryptów z game_scarlett_master.exe…",
+  "Ui.Gta6.NameLists.Bones": "Wyszukiwanie nazw GTA VI: odczyt nazw kości ze szkieletów…",
+  "Ui.Gta6.NameLists.Done": "Nazwy GTA VI są gotowe: {0:N0} ścieżek archiwów, {1:N0} nazw kości, {2:N0} wbudowanych metod skryptów, wszystko z Twoich własnych plików gry.",
+  "Ui.Gta6.NameLists.Cancelled": "Wyszukiwanie nazw GTA VI zostało anulowane. Brakujące listy zostaną utworzone przy następnym otwarciu gry lub poleceniem Narzędzia > Utwórz ponownie listy nazw GTA VI."
 }

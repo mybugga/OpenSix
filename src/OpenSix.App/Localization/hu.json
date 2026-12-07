@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "{0:N0} Grand Theft Auto VI fájlnév feloldva a játékfájljaidból.",
   "Ui.Gta6.NamesFailed": "A Grand Theft Auto VI fájlneveinek keresése nem sikerült. {0}",
   "Ui.Loading.Names": "Fájlnevek betöltése…",
-  "Ui.Loading.Archives": "Archívumok olvasása…"
+  "Ui.Loading.Archives": "Archívumok olvasása…",
+  "Ui.Main.BuildGta6Names": "GTA VI névlisták _újrakészítése",
+  "Ui.Gta6.NameLists.Title": "GTA VI fájlnevek keresése",
+  "Ui.Gta6.NameLists.Running": "Az OpenSix a háttérben keresi a GTA VI fájlok nevét a játékfájljaidban. Az útvonalak és nevek a megtalálásuk után jelennek meg; közben tovább böngészhetsz.",
+  "Ui.Gta6.NameLists.Hide": "Elrejtés",
+  "Ui.Gta6.NameLists.BuiltIns": "GTA VI nevek keresése: a beépített szkriptmetódusok beolvasása a game_scarlett_master.exe fájlból…",
+  "Ui.Gta6.NameLists.Bones": "GTA VI nevek keresése: csontnevek beolvasása a csontvázakból…",
+  "Ui.Gta6.NameLists.Done": "A GTA VI nevek elkészültek: {0:N0} archívumútvonal, {1:N0} csontnév, {2:N0} beépített szkriptmetódus, mind a saját játékfájljaidból.",
+  "Ui.Gta6.NameLists.Cancelled": "A GTA VI nevek keresése megszakadt. A hiányzó listák a játék következő megnyitásakor készülnek el, vagy az Eszközök > GTA VI névlisták újrakészítése paranccsal."
 }

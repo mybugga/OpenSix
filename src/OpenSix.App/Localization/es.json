@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "Se resolvieron {0:N0} nombres de archivo de Grand Theft Auto VI a partir de tus archivos del juego.",
   "Ui.Gta6.NamesFailed": "Error al buscar los nombres de archivo de Grand Theft Auto VI. {0}",
   "Ui.Loading.Names": "Cargando nombres de archivo…",
-  "Ui.Loading.Archives": "Leyendo archivos…"
+  "Ui.Loading.Archives": "Leyendo archivos…",
+  "Ui.Main.BuildGta6Names": "_Volver a crear las listas de nombres de GTA VI",
+  "Ui.Gta6.NameLists.Title": "Buscando nombres de archivos de GTA VI",
+  "Ui.Gta6.NameLists.Running": "OpenSix está buscando en segundo plano los nombres de los archivos de GTA VI en tus archivos del juego. Las rutas y los nombres aparecen a medida que se encuentran; puedes seguir navegando.",
+  "Ui.Gta6.NameLists.Hide": "Ocultar",
+  "Ui.Gta6.NameLists.BuiltIns": "Buscando nombres de GTA VI: leyendo los métodos de script integrados de game_scarlett_master.exe…",
+  "Ui.Gta6.NameLists.Bones": "Buscando nombres de GTA VI: leyendo los nombres de huesos de los esqueletos…",
+  "Ui.Gta6.NameLists.Done": "Los nombres de GTA VI están listos: {0:N0} rutas de archivos, {1:N0} nombres de huesos, {2:N0} métodos de script integrados, todos de tus propios archivos del juego.",
+  "Ui.Gta6.NameLists.Cancelled": "Se canceló la búsqueda de nombres de GTA VI. Las listas que faltan se crean la próxima vez que se abra el juego o con Herramientas > Volver a crear las listas de nombres de GTA VI."
 }

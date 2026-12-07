@@ -507,5 +507,13 @@
   "Ui.Gta6.NamesBuilt": "Розпізнано {0:N0} імен файлів Grand Theft Auto VI з ваших файлів гри.",
   "Ui.Gta6.NamesFailed": "Не вдалося знайти імена файлів Grand Theft Auto VI. {0}",
   "Ui.Loading.Names": "Завантаження імен файлів…",
-  "Ui.Loading.Archives": "Читання архівів…"
+  "Ui.Loading.Archives": "Читання архівів…",
+  "Ui.Main.BuildGta6Names": "_Перестворити списки назв GTA VI",
+  "Ui.Gta6.NameLists.Title": "Пошук назв файлів GTA VI",
+  "Ui.Gta6.NameLists.Running": "OpenSix у фоновому режимі шукає назви файлів GTA VI у ваших файлах гри. Шляхи й назви з'являються в міру знаходження; можна працювати далі.",
+  "Ui.Gta6.NameLists.Hide": "Сховати",
+  "Ui.Gta6.NameLists.BuiltIns": "Пошук назв GTA VI: читання вбудованих методів скриптів із game_scarlett_master.exe…",
+  "Ui.Gta6.NameLists.Bones": "Пошук назв GTA VI: читання назв кісток зі скелетів…",
+  "Ui.Gta6.NameLists.Done": "Назви GTA VI готові: шляхів в архівах — {0:N0}, назв кісток — {1:N0}, вбудованих методів скриптів — {2:N0}; усе з ваших власних файлів гри.",
+  "Ui.Gta6.NameLists.Cancelled": "Пошук назв GTA VI скасовано. Відсутні списки буде створено під час наступного відкриття гри або командою Інструменти > Перестворити списки назв GTA VI."
 }

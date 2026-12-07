@@ -92,18 +92,12 @@ public sealed class Gta6BoneNames
     /// <summary>Where the names gathered from the user's game are kept, beside the archive path list.</summary>
     public static string DefaultFile => Path.Combine(AppDataFolder.Path, "Names", "gta6-bones.txt");
 
-    /// <summary>Loads a list written by <see cref="Save"/>; a missing or unreadable file gives an empty table.</summary>
-    public static Gta6BoneNames TryLoad(string file)
-    {
-        try
-        {
-            return File.Exists(file) ? new Gta6BoneNames(File.ReadLines(file).Where(line => line.Length > 0 && line[0] != '#')) : new();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return new Gta6BoneNames();
-        }
-    }
+    /// <summary>
+    /// Loads a list written by <see cref="Save"/>; a missing or unreadable file gives an empty table. A list in the Names
+    /// folder that the user has no file of is read from the build's embedded copy, if any (<see cref="NameLists"/>).
+    /// </summary>
+    public static Gta6BoneNames TryLoad(string file) =>
+        new(NameLists.ReadAllLines(file).Where(line => line.Length > 0 && line[0] != '#'));
 
     public void Save(string file)
     {

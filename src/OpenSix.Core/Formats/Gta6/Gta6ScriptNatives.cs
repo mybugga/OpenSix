@@ -132,10 +132,10 @@ public sealed class Gta6ScriptNatives
     /// </summary>
     public static bool EnsureBuiltIns(string executablePath, CancellationToken cancellation = default)
     {
-        if (File.Exists(BuiltInsFile))
+        if (NameLists.Exists(BuiltInsFile))
             return Shared.BuiltInCount > 0;
         long length = new FileInfo(executablePath).Length;
-        if (Shared.BuiltInCount > 0 && CacheSourceLength(BuiltInsCacheFile) == length)
+        if (HasBuiltInsFrom(length))
             return true;
         var found = Gta6ScriptBuiltIns.FindInExecutable(executablePath, cancellation);
         UseBuiltIns(found ?? []);
@@ -149,6 +149,33 @@ public sealed class Gta6ScriptNatives
         {
         }
         return true;
+    }
+
+    /// <summary>
+    /// True when nothing needs reading from this executable: the user has a table of their own, or the methods in use
+    /// were read from an executable of the same size.
+    /// </summary>
+    public static bool BuiltInsAreCurrent(string executablePath) =>
+        NameLists.Exists(BuiltInsFile) || HasBuiltInsFrom(new FileInfo(executablePath).Length);
+
+    static bool HasBuiltInsFrom(long executableLength) => Shared.BuiltInCount > 0 && CacheSourceLength(BuiltInsCacheFile) == executableLength;
+
+    /// <summary>
+    /// Reads the built-in methods from the user's game_scarlett_master.exe again, whatever was read before, and saves them
+    /// to <see cref="BuiltInsCacheFile"/>. They are put in <see cref="Shared"/> unless the user has a table of their own,
+    /// which still comes first. The number read, or null when the executable holds none OpenSix can find.
+    /// </summary>
+    public static int? RebuildBuiltIns(string executablePath, CancellationToken cancellation = default)
+    {
+        long length = new FileInfo(executablePath).Length;
+        var found = Gta6ScriptBuiltIns.FindInExecutable(executablePath, cancellation);
+        if (found == null)
+            return null;
+        cancellation.ThrowIfCancellationRequested();
+        SaveCache(BuiltInsCacheFile, found, length);
+        if (!NameLists.Exists(BuiltInsFile))
+            UseBuiltIns(found);
+        return found.Count;
     }
 
     /// <summary>Puts these built-in methods in <see cref="Shared"/> in place of the ones it has.</summary>
@@ -183,20 +210,13 @@ public sealed class Gta6ScriptNatives
     {
         var tables = new Gta6ScriptNatives();
         tables.AddNatives(FileLines(nativesFile));
-        tables.AddBuiltIns(File.Exists(builtInsFile) ? FileLines(builtInsFile) : FileLines(cacheFile));
+        tables.AddBuiltIns(NameLists.Exists(builtInsFile) ? FileLines(builtInsFile) : FileLines(cacheFile));
         return tables;
     }
 
-    /// <summary>The lines of an optional table file; none when it is missing or can't be read.</summary>
-    internal static IEnumerable<string> FileLines(string path)
-    {
-        try
-        {
-            return File.Exists(path) ? File.ReadAllLines(path) : [];
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
+    /// <summary>
+    /// The lines of an optional table file; none when it is missing or can't be read. A table in the Names folder that the
+    /// user has no file of is read from the build's embedded copy, if any (<see cref="NameLists"/>).
+    /// </summary>
+    internal static IEnumerable<string> FileLines(string path) => NameLists.ReadAllLines(path);
 }

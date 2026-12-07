@@ -32,7 +32,8 @@ public sealed partial class MainViewModel
     {
         if (Game is not { Kind: GameKind.GtaVi } game)
             return Task.FromResult(new Gta6BoneNames());
-        if (gta6BoneNameTask != null && ReferenceEquals(gta6BoneNameGame, game))
+        // A scan of the name lists job that was stopped is not kept.
+        if (gta6BoneNameTask is { IsCanceled: false, IsFaulted: false } && ReferenceEquals(gta6BoneNameGame, game))
             return gta6BoneNameTask;
         gta6BoneNameGame = game;
         var keys = KeyStore.Rpf9;
