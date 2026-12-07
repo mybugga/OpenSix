@@ -120,6 +120,7 @@ public sealed partial class MainViewModel : ObservableObject
         AboutCommand = new RelayCommand(() => new Tools.AboutWindow { Owner = Application.Current.MainWindow }.ShowDialog());
         DefragmentCommand = new RelayCommand(ShowDefragmenter, () => SupportsEditMode && !EditsOnlyFolders && !IsBusy);
         PackageInstallerCommand = new RelayCommand(ChoosePackage, () => CanOpenPackage(Game));
+        ImportPedCommand = new RelayCommand(ShowPedImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         LearnNamesCommand = new RelayCommand(LearnNames, () => Game is { IsGtaV: true } && !IsBusy);
         BuildGta6NameListsCommand = new RelayCommand(() => StartGta6NameLists(rebuild: true), CanBuildGta6NameLists);
         ArchivePropertiesCommand = new RelayCommand(ShowArchiveProperties, () => InnermostArchive(Current) != null);
@@ -135,6 +136,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ICommand DefragmentCommand { get; }
     public ICommand PackageInstallerCommand { get; }
+    public ICommand ImportPedCommand { get; }
     public ICommand LearnNamesCommand { get; }
     public ICommand ArchivePropertiesCommand { get; }
 

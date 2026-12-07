@@ -532,6 +532,7 @@
                     <MenuItem Header="{DynamicResource Ui.Main.Hash}" Command="{Binding HashGeneratorCommand}"/>
                     <MenuItem Header="{DynamicResource Ui.Main.AsiManager}" Command="{Binding AsiManagerCommand}"/>
                     <MenuItem Header="{DynamicResource Ui.Main.Package}" Command="{Binding PackageInstallerCommand}"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.ImportPed}" Command="{Binding ImportPedCommand}" Style="{StaticResource HiddenWhenDisabled}"/>
                     <MenuItem InputGestureText="Ctrl+F9" Command="{Binding RunGameCommand}">
                         <MenuItem.Header>
                             <TextBlock><Run Text="{DynamicResource Ui.Main.RunGame}"/><Run Text=" "/><Run Text="{Binding GameShortName, Mode=OneWay}"/></TextBlock>
@@ -1015,6 +1016,8 @@
                             <Separator/>
                             <MenuItem Header="{DynamicResource Ui.Main.Add}" InputGestureText="Ins" Command="{Binding AddCommand}"/>
                             <MenuItem Header="{DynamicResource Ui.Main.Replace}" InputGestureText="Shift+Ins" Command="{Binding ReplaceCommand}"
+                                      CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                            <MenuItem x:Name="ReplaceWithGtavModelItem" Header="{DynamicResource Ui.Browser.ReplaceWithGtavModel}" Command="{Binding ReplaceWithGtavModelCommand}" Visibility="Collapsed"
                                       CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <MenuItem Header="{DynamicResource Ui.Main.Delete}" InputGestureText="Del" Command="{Binding DeleteCommand}"
                                       CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>

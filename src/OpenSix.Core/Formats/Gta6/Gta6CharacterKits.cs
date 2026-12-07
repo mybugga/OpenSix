@@ -11,7 +11,9 @@ namespace OpenSix.Core.Formats.Gta6;
 /// head; zero for other kits. <see cref="SunTanMask"/> and <see cref="HairCullMask"/> are the texture hashes of a garment's
 /// body masks, which mark the skin it covers (<see cref="Gta6BodyMasks"/>); zero when the kit gives none.
 /// </summary>
-public readonly record struct Gta6KitPart(uint Kit, uint Category, uint State, ulong Drawable, uint Face, ulong SunTanMask = 0, ulong HairCullMask = 0);
+/// <param name="Albedo">The albedo (or compound texture) hash the kit, or its nearest parent, gives the state; zero when none does.</param>
+public readonly record struct Gta6KitPart(uint Kit, uint Category, uint State, ulong Drawable, uint Face, ulong SunTanMask = 0, ulong HairCullMask = 0,
+    ulong Albedo = 0);
 
 /// <summary>One of the outfits <c>kitped_definitions.psin</c> lists for a ped: the outfit kit, and whether it is the default.</summary>
 public readonly record struct Gta6PedOutfit(uint Name, uint Outfit, bool IsDefault, float Scale);
@@ -35,13 +37,14 @@ public sealed class Gta6CharacterKits
         OutfitParts = 0xFB5BB20D, FaceProperty = 0x1C114E61;
     // A state's model overrides (key → {0x7DEBA6F8 texture or drawable}), keyed by the joaat of their names.
     const uint ModelOverrides = 0xB70A22C1, OverrideAsset = 0x7DEBA6F8;
+    static readonly uint AlbedoMember = GtaHash.JoaatCaseSensitive("Albedo");
     static readonly uint SunTanMaskOverride = GtaHash.Joaat("suntanmask"), HairCullMaskOverride = GtaHash.Joaat("haircullmask");
     // kitped_definitions.psin: a map of ped name to {outfit name, outfit kit, default, scale}.
     const uint PedOutfits = 0xA0DAB8B2, OutfitName = 0xFEE182A6, OutfitKit = 0xFC7EAA76, OutfitDefault = 0x548DE055;
     static readonly string Kits = Member(GtaHash.JoaatCaseSensitive("Kits")), States = Member(GtaHash.JoaatCaseSensitive("States")),
         CategoryMember = Member(GtaHash.JoaatCaseSensitive("Category")), ScaleMember = Member(GtaHash.JoaatCaseSensitive("Scale"));
 
-    readonly record struct StateModel(ulong Drawable, ulong SunTanMask, ulong HairCullMask);
+    readonly record struct StateModel(ulong Drawable, ulong SunTanMask, ulong HairCullMask, ulong Albedo = 0);
 
     sealed record PartKit(uint Parent, uint Category, IReadOnlyDictionary<uint, StateModel> States, uint Face);
 
@@ -68,7 +71,8 @@ public sealed class Gta6CharacterKits
                 var overrides = model?.Element(Member(ModelOverrides))?.Elements("Item").ToList() ?? [];
                 ulong Override(uint key) => Hash64(overrides.FirstOrDefault(item => Hash(item.Element("Key")) == key)?.Element("Value")?.Element(Member(OverrideAsset)));
                 states.TryAdd(name == 0 ? BaseState : name,
-                    new StateModel(Hash64(model?.Element(Member(ModelDrawable))), Override(SunTanMaskOverride), Override(HairCullMaskOverride)));
+                    new StateModel(Hash64(model?.Element(Member(ModelDrawable))), Override(SunTanMaskOverride), Override(HairCullMaskOverride),
+                        Hash64(model?.Element(Member(AlbedoMember)))));
             }
             uint face = Property(kit, FaceProperty).FirstOrDefault();
             kits.parts.TryAdd(Hash(kit.Element(Member(KitHash))), new PartKit(Hash(kit.Element(Member(ParentKit))),
@@ -115,7 +119,7 @@ public sealed class Gta6CharacterKits
         Walk(outfit, BaseState, (kit, state) =>
         {
             if (Drawable(kit, state, 0) is { } found)
-                result.Add(new Gta6KitPart(kit, Category(kit), state, found.Drawable, Face(kit), found.SunTanMask, found.HairCullMask));
+                result.Add(new Gta6KitPart(kit, Category(kit), state, found.Drawable, Face(kit), found.SunTanMask, found.HairCullMask, Albedo(kit, state)));
         }, 0);
         return result;
     }
@@ -152,6 +156,15 @@ public sealed class Gta6CharacterKits
             if (part.States.TryGetValue(state, out var model) && model.Drawable != 0)
                 return model;
         return state != BaseState ? Drawable(kit, BaseState, depth) : null;
+    }
+
+    // A kit's albedo for a state: its own, else its nearest parent's (skin tone variants give only an albedo).
+    ulong Albedo(uint kit, uint state)
+    {
+        for (int depth = 0; kit != 0 && depth < 16 && parts.TryGetValue(kit, out var part); kit = part.Parent, depth++)
+            if ((part.States.TryGetValue(state, out var model) || part.States.TryGetValue(BaseState, out model)) && model.Albedo != 0)
+                return model.Albedo;
+        return 0;
     }
 
     uint Category(uint kit)

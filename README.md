@@ -47,7 +47,7 @@ keys: everything is read from your own copy of the game.
 | Red Dead Redemption 2 | PC | RPF8 | Browse nested archives, search, extract; textures, audio, metadata and YLDB text tables |
 | GTA IV / Episodes from Liberty City | PC | IMG3, RPF2, RPF3 | Browse, search, extract, edit; GXT text, textures, models, animations, collisions, `.oiv` 1.x packages |
 | Max Payne 3 | PC | RPF4 | Browse, search, extract, edit; textures, models, audio, text |
-| GTA VI | Xbox Series | RPF9 | Read-only browsing and extraction, with viewers for some formats |
+| GTA VI | Xbox Series | RPF9 | Browsing and extraction, viewers for some formats; experimental: mods folder, in-place archive editing, GTA V model import |
 
 The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and what is still missing for each game.
 
@@ -61,6 +61,9 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   plugin while the originals stay untouched.
 - **ASI Manager**: installs OpenSix's own open-source ASI loader (`dinput8.dll` for GTA V Legacy, `version.dll` for
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
+- **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a mods redirect
+  plugin for the larp runner (`plugins/gta6-larp/xinput1_4.dll` in the download), and a GTA V to GTA VI model converter
+  with **Tools > Import GTA V Ped**. Results in game are experimental.
 - **Package installer** for `.oiv` packages (format 2.x for GTA V, 1.x for GTA IV, EFLC and Max Payne 3), with
   pre-flight checks and an installation log.
 - **Viewers and editors**
@@ -136,7 +139,7 @@ src/OpenSix.Core        Formats, crypto and archive I/O (no UI)
 src/OpenSix.App         WPF desktop app
 src/OpenSix.Cli         Command-line tool
 tests/OpenSix.Core.Tests
-plugins/                C++ game plugins: ASI loader, OpenSix.asi (mods folder), xmem.dll helper
+plugins/                C++ game plugins: ASI loader, OpenSix.asi (mods folder), larp mods redirect, xmem.dll helper
 docs/                   Feature checklist, release notes, licences and screenshots
 ```
 

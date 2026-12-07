@@ -533,15 +533,26 @@ public sealed class Drawable
 
     /// <summary>
     /// A Legacy vertex buffer has its data pointer at +0x10, an Enhanced one other fields. Needed for drawables without
-    /// shaders of their own (fragment children), where the shader test can't tell.
+    /// shaders of their own (fragment children), where the shader test can't tell. Some modding tools leave +0x10 empty
+    /// and give the data only in the second pointer, at +0x20, which the game also reads.
     /// </summary>
-    static bool IsGen9VertexBuffer(Rsc7Resource r, ulong vb) => (ReadU64(r, vb + 0x10) >> 28) is not (5 or 6);
+    static bool IsGen9VertexBuffer(Rsc7Resource r, ulong vb) => LegacyVertexData(r, vb) == 0;
+
+    /// <summary>A Legacy vertex buffer's data: the pointer at +0x10, or the one at +0x20 when that is empty; 0 for neither.</summary>
+    static ulong LegacyVertexData(Rsc7Resource r, ulong vb)
+    {
+        ulong first = ReadU64(r, vb + 0x10);
+        if ((first >> 28) is 5 or 6)
+            return first;
+        ulong second = ReadU64(r, vb + 0x20);
+        return first == 0 && (second >> 28) is 5 or 6 ? second : 0;
+    }
 
     static DrawableGeometry ReadGeometry(Rsc7Resource r, ulong vb, ulong ib, int shaderIndex)
     {
         var vbBlock = r.Resolve(vb, 0x40);
         int stride = BinaryPrimitives.ReadUInt16LittleEndian(vbBlock[0x08..]);
-        ulong vertexData = BinaryPrimitives.ReadUInt64LittleEndian(vbBlock[0x10..]);
+        ulong vertexData = LegacyVertexData(r, vb);
         int vertexCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(vbBlock[0x18..]);
         var decl = r.Resolve(BinaryPrimitives.ReadUInt64LittleEndian(vbBlock[0x30..]), 0x10);
         var ibBlock = r.Resolve(ib, 0x18);

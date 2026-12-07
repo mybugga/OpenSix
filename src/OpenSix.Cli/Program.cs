@@ -48,6 +48,8 @@ static class Cli
         opensix yldb export <path> <output.oxt>
         opensix yldb import <input.oxt> <output.yldb>
                                            convert RDR2 language tables to and from openFormats text
+        opensix gta6 <ls|replace|replace-table|import-ped|uninstall-ped> ...
+                                           list and replace entries in GTA VI (Xbox Series) RPF9 archives
 
         Archive read commands use --keys <dir> for supplied console AES keys.
         Key filenames are gtav_ps3_aes_key.dat, gtav_xbox360_aes_key.dat, and gtav_ps4_aes_keys.dat.
@@ -62,6 +64,8 @@ static class Cli
                 return Rpf8Cli.Run(positional, options);
             if (positional.ElementAtOrDefault(0) == "yldb")
                 return Rpf8Cli.RunYldb(positional, options);
+            if (positional.ElementAtOrDefault(0) == "gta6")
+                return Gta6Cli.Run(positional, options);
             string keysDir = options.GetValueOrDefault("keys") ?? Environment.GetEnvironmentVariable("OPENSIX_KEYS") ?? GtaVKeys.DefaultDirectory;
             switch (positional.ElementAtOrDefault(0))
             {
@@ -125,7 +129,7 @@ static class Cli
     {
         var positional = new List<string>();
         var options = new Dictionary<string, string>();
-        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh"];
+        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "full-check"];
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].StartsWith("--") && flags.Contains(args[i][2..]))

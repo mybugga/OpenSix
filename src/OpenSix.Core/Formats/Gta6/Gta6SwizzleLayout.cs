@@ -152,6 +152,49 @@ internal sealed class Gta6SwizzleLayout
 
     static int Align(int value, int alignment) => (value + alignment - 1) / alignment * alignment;
 
+    /// <summary>
+    /// Places one mip of one array slice of a thin surface, given as linear rows of elements, into tiled memory: the
+    /// reverse of <see cref="Read"/>. Padding elements are left as they are.
+    /// </summary>
+    public void Write(ReadOnlySpan<byte> source, int level, int slice, Span<byte> destination)
+    {
+        if (volume)
+            throw new NotSupportedException("Writing volume textures is not supported.");
+        var mip = mips[level];
+        int rowBytes = mip.Width * unit;
+        if (source.Length < (long)mip.Height * rowBytes)
+            throw new ArgumentOutOfRangeException(nameof(source));
+        long start;
+        var columns = new long[mip.Width];
+        var rows = new long[mip.Height];
+        if (mip.InTail)
+        {
+            start = slice * SliceSize;
+            for (int x = 0; x < columns.Length; x++)
+                columns[x] = (long)tableX[x + mip.TailX] * unit;
+            for (int y = 0; y < rows.Length; y++)
+                rows[y] = (long)tableY[y + mip.TailY] * unit;
+        }
+        else
+        {
+            long blocksPerRow = mip.Pitch / blockWidth;
+            long blockBytes = (long)blockWidth * blockHeight * unit;
+            start = slice * SliceSize + mip.Offset;
+            for (int x = 0; x < columns.Length; x++)
+                columns[x] = x / blockWidth * blockBytes + (long)tableX[x % blockWidth] * unit;
+            for (int y = 0; y < rows.Length; y++)
+                rows[y] = y / blockHeight * blocksPerRow * blockBytes + (long)tableY[y % blockHeight] * unit;
+        }
+        for (int y = 0; y < rows.Length; y++)
+            for (int x = 0; x < columns.Length; x++)
+            {
+                long at = start + rows[y] + columns[x];
+                if (at < 0 || at + unit > destination.Length)
+                    throw new ArgumentOutOfRangeException(nameof(destination), "A tiled element lies outside the texture data.");
+                source.Slice(y * rowBytes + x * unit, unit).CopyTo(destination[(int)at..]);
+            }
+    }
+
     /// <summary>Copies one mip of one array slice (or one depth slice of a volume) into linear rows of elements.</summary>
     public void Read(ReadOnlySpan<byte> source, int level, int slice, int z, Span<byte> destination)
     {

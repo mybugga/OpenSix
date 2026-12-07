@@ -262,6 +262,35 @@ public static class Gta6PedAssembly
         return (OutfitParts(packs, model, outfit, [], kits), kits);
     }
 
+    /// <summary>The outfits a ped model has, read from an open <c>packs.rpf</c>.</summary>
+    internal static IReadOnlyList<Gta6PedOutfit> OutfitsOf(Rpf9Archive packs, string model) =>
+        Gta6CharacterKits.PedOutfitsOf(ReadPso(packs, KitDefinitions), model);
+
+    /// <summary>
+    /// A ped model's kits from an open <c>packs.rpf</c> (its <c>.zkit</c>, and the shared kits when the outfits need them), with
+    /// the bytes of its <c>.zkit</c>.
+    /// </summary>
+    internal static Gta6CharacterKits ReadModelKits(Rpf9Archive packs, string model, IEnumerable<uint> outfits, out byte[] kitData)
+    {
+        Gta6CharacterKits kits;
+        using (var kitArchive = OpenNested(packs, SharedKits) ?? throw new InvalidDataException("packs.rpf has no character_kits_streamed archive."))
+        {
+            ulong hash = Rpf9Names.Hash(model);
+            var entry = kitArchive.Entries.FirstOrDefault(entry => entry.NameHash == hash && entry.IsResource)
+                ?? throw new InvalidDataException($"{model} has no character kits.");
+            kitData = kitArchive.Extract(entry);
+            kits = Gta6CharacterKits.Read(Gta6Pso.LoadResource(kitData, entry.ResourceFlags!.Value));
+        }
+        if (outfits.Any(outfit => kits.Missing(outfit).Count > 0))
+            kits.Add(Gta6CharacterKits.Read(ReadPso(packs, SharedKits)));
+        return kits;
+    }
+
+    internal const string SharedKitsPath = SharedKits, HairSetupsPath = HairSetups, HairAssetMapPath = HairAssetMap, ModelsPath = Models;
+
+    /// <summary>A nested archive of an open <c>packs.rpf</c> by its path (<c>packs/base/models/metapeds_t</c>); null when absent.</summary>
+    internal static Rpf9Archive? OpenNestedArchive(Rpf9Archive top, string path) => OpenNested(top, path);
+
     static IReadOnlyList<Gta6KitPart> OutfitParts(Rpf9Archive packs, string model, uint? outfit, List<string> issues, List<uint>? allKits = null)
     {
         uint chosen = outfit ?? Gta6CharacterKits.PedOutfitsOf(ReadPso(packs, KitDefinitions), model).FirstOrDefault().Outfit;
@@ -293,6 +322,62 @@ public static class Gta6PedAssembly
         return Gta6Pso.Load(packs.Extract(entry));
     }
 
+    /// <summary>
+    /// The skeleton of a ped body fragment (<c>ambient_malebody</c>, <c>ambient_femalebody</c> ...) from a GTA VI game folder's
+    /// <c>packs.rpf</c>: the bones ped parts are skinned to.
+    /// </summary>
+    public static Gta6Skeleton LoadBodySkeleton(string gameFolder, Rpf9Keys keys, string body)
+    {
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
+        return LoadBody(packs, body);
+    }
+
+    /// <summary>
+    /// Ped parts whose shader samples a diffuse texture: GTA V-era peds brought into GTA VI whole ("legacy" peds, shader
+    /// <c>0x7574B09B</c>), with <c>+hi</c> and <c>+lo</c> variants. Parts converted from GTA V with their own colour textures
+    /// take one as their template (<see cref="Gta6PedPartConverter"/>).
+    /// </summary>
+    public static string LegacyPedPart(bool female) =>
+        female ? "legacypedworld_fr1_005_fullbody_ws00_full" : "legacypedworld_mr1_016_fullbody_ws00_full";
+
+    /// <summary>A ped part's resource (data, page flags, type) from a game folder's <c>packs.rpf</c>; null when it is not there.</summary>
+    public static (byte[] Data, ulong Flags, uint Kind)? ExtractPart(string gameFolder, Rpf9Keys keys, string name)
+    {
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
+        foreach (string archiveName in PartArchives(name))
+        {
+            using var archive = OpenNested(packs, Models + archiveName);
+            if (archive != null && FindDrawable(archive, name) is { } entry)
+                return (archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The body's bare skin parts: the hands kit's (arms and torso) and the feet kit's (legs), which garments are worn
+    /// over.
+    /// </summary>
+    public static IReadOnlyList<string> BodySkinParts(bool female) =>
+        female ? ["hand_fr1_000_nude_cull", "feet_fr1_000_nude_cull"] : ["hand_mr1_000_nude_cull", "feet_mr1_000_nude_cull"];
+
+    /// <summary>The most detailed geometry of the body's bare skin parts (<see cref="BodySkinParts"/>), from a game folder's <c>packs.rpf</c>.</summary>
+    public static IReadOnlyList<DrawableGeometry> LoadBodySkin(string gameFolder, Rpf9Keys keys, bool female)
+    {
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
+        var geometries = new List<DrawableGeometry>();
+        foreach (string part in BodySkinParts(female))
+            foreach (string archiveName in PartArchives(part))
+            {
+                using var archive = OpenNested(packs, Models + archiveName);
+                if (archive == null || FindDrawable(archive, part) is not { } entry)
+                    continue;
+                var drawable = Gta6DrawableFile.Load(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags).Drawables.FirstOrDefault();
+                geometries.AddRange(drawable?.Model.Lods.FirstOrDefault(lod => lod.Count > 0) ?? []);
+                break;
+            }
+        return geometries;
+    }
+
     static Gta6Skeleton LoadBody(Rpf9Archive packs, string body)
     {
         using var fragments = OpenNested(packs, Fragments) ?? throw new InvalidDataException("packs.rpf has no metaped_fragments archive.");
@@ -305,10 +390,14 @@ public static class Gta6PedAssembly
         new Gta6Ped(ped.Name, ped.Skeleton, ped.ViewSkeleton, ped.Drawables, ped.Parts, ped.BoundBones, ped.ProxyBones,
             [.. issues, .. ped.Issues], ped.Sources);
 
-    /// <summary>A ped of the given body fragment and parts, read from a GTA VI game folder's <c>packs.rpf</c>.</summary>
-    public static Gta6Ped Load(string gameFolder, Rpf9Keys keys, string body, IEnumerable<string> parts, Gta6BoneNames? names = null)
+    /// <summary>
+    /// A ped of the given body fragment and parts, read from a GTA VI game folder's <c>packs.rpf</c>, or from the copy at
+    /// <paramref name="packsPath"/> (one in the "mods" folder, to see its parts as the game will).
+    /// </summary>
+    public static Gta6Ped Load(string gameFolder, Rpf9Keys keys, string body, IEnumerable<string> parts, Gta6BoneNames? names = null,
+        string? packsPath = null)
     {
-        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
+        using var packs = Rpf9Archive.Open(packsPath ?? Path.Combine(gameFolder, "packs.rpf"), keys);
         var issues = new List<string>();
         var skeleton = LoadBody(packs, body);
         var drawables = new List<Gta6Drawable>();

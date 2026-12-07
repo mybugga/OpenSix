@@ -1060,6 +1060,20 @@ Series". The game can't be run from OpenSix.
       groups come first. They open as read-only "label = text" lines (labels as `0x…` hashes, as GTA V's text tables
       show unnamed labels), ordered by label. All 30,511 decode; the labels' names are not known (OpenSix's name
       lists resolve none of them).
+- [~] **"mods" folder and in-place editing (experimental).** Edit mode can replace files in GTA VI archives that are
+      in the game's `mods` folder ("Copy to mods folder" makes the copy), so the original files stay untouched. A
+      replacement that fits the entry's slot is written in place: only the entry's bytes change, and the archive's table
+      and the rest of the file stay as they were; entries of nested archives are replaced in place the same way.
+      `opensix gta6` in the command-line tool lists entries, replaces them in place (or, for larger replacements, by
+      rewriting the table, which the game may not accept), and imports or removes a GTA V ped.
+- [~] **larp plugin (experimental).** `plugins/larp` builds `xinput1_4.dll`, which is placed beside `larp.exe` (a PC
+      runner for the Xbox Series build). It stands in for the system DLL and redirects the game's file reads to the
+      `mods` folder, as `OpenSix.asi` does for GTA V; it changes nothing else. Whether a given edit works in game is
+      not guaranteed.
+- [~] **GTA V models on GTA VI peds (experimental).** In Edit mode, "Replace with GTA V model..." converts a GTA V ped
+      part (`.ydd`/`.ydr`) to the GTA VI layout and fits it to the slot of the part it replaces, with its diffuse
+      texture. **Tools > Import GTA V Ped** converts a whole add-on ped folder and dresses a GTA VI ped in it, in copies
+      of the game's files in the `mods` folder, and can undo the import. Results in game are experimental.
 - [ ] Global search does not look inside RPF9 archives.
 
 Keys are handled as GTA V's are: nothing is shipped. When the GTA VI folder is selected, OpenSix scans the user's

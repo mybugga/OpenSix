@@ -64,6 +64,8 @@ public sealed class Rpf9Entry
     public ulong? NameHash { get; internal set; }
     /// <summary>True when <see cref="Path"/> is the entry's real path, found from its hash.</summary>
     public bool IsNamed { get; internal set; }
+    /// <summary>Where the entry's record is in the decrypted table; -1 for an entry found by scanning.</summary>
+    internal int RecordAt { get; set; } = -1;
 
     /// <summary>The number of bytes reading the entry gives.</summary>
     public long Size => Compression is Rpf9Compression.Zlib or Rpf9Compression.Deflate ? DeclaredSize : Math.Min(DeclaredSize, StoredSize);
@@ -84,7 +86,7 @@ public sealed class Rpf9Entry
 /// parent's file stream, so archives of any size are read in place. Based on forge9 by nineforge0 (MIT, see
 /// THIRD-PARTY-NOTICES.md).
 /// </summary>
-public sealed class Rpf9Archive : IDisposable
+public sealed partial class Rpf9Archive : IDisposable
 {
     public const uint Magic = Rpf9Header.Magic;
     internal const int RecordSize = 24;
@@ -271,9 +273,18 @@ public sealed class Rpf9Archive : IDisposable
 
         var entries = new List<Rpf9Entry>((int)(fileCount + resourceCount));
         for (int index = 0; index < fileCount; index++)
-            entries.Add(ReadRecord(table.Slice(fileAt + index * RecordSize, RecordSize), index, payloadStart, dataEnd)!);
+        {
+            var entry = ReadRecord(table.Slice(fileAt + index * RecordSize, RecordSize), index, payloadStart, dataEnd)!;
+            entry.RecordAt = fileAt + index * RecordSize;
+            entries.Add(entry);
+        }
         for (int index = 0; index < resourceCount; index++)
-            entries.Add(readResource(table.Slice((int)resourceAt + index * ResourceRecordSize, ResourceRecordSize), index, payloadStart, dataEnd)!);
+        {
+            int at = (int)resourceAt + index * ResourceRecordSize;
+            var entry = readResource(table.Slice(at, ResourceRecordSize), index, payloadStart, dataEnd)!;
+            entry.RecordAt = at;
+            entries.Add(entry);
+        }
         long columnData = resourceAt >= 0 ? resourceAt - resourceColumn!.Value.Offset
             : fileAt >= 0 && fileColumn is { } fileDescription ? fileAt - fileDescription.Offset : -1;
         if (columnData >= 0)

@@ -28,7 +28,7 @@ public sealed partial class MainViewModel
     {
         CopyToModsCommand = new RelayCommand(p => CopyOrShowInMods(Selected(p)), p => ModsMenuState(Selected(p)) != default);
         OptionsCommand = new RelayCommand(() => ShowOptions(modsPage: false), () => !IsBusy);
-        AsiManagerCommand = new RelayCommand(ShowAsiManager, () => Mods != null);
+        AsiManagerCommand = new RelayCommand(ShowAsiManager, () => Mods is { LoadedByRunner: false });
         EncryptOpenArchivesCommand = new RelayCommand(EncryptOpenArchives, () => Game?.IsGtaV != false && KeyStore.Current != null && !IsBusy);
     }
 
@@ -130,7 +130,9 @@ public sealed partial class MainViewModel
     void InitializeModsForGame(GameInstallation game)
     {
         updateRpfOutdated = false;
-        Mods = game.IsGtaV && game.Platform.Length > 0 ? new ModsFolder(game.Folder) : null;
+        Mods = game.IsGtaV && game.Platform.Length > 0 ? new ModsFolder(game.Folder)
+            : game.Kind == GameKind.GtaVi ? new ModsFolder(game.Folder) { LoadedByRunner = true }
+            : null;
         _ = RefreshUpdateRpfStateAsync();
     }
 
@@ -212,7 +214,7 @@ public sealed partial class MainViewModel
     /// <summary>Compares the two update.rpf versions, reusing the cached answer while neither file changed.</summary>
     async Task RefreshUpdateRpfStateAsync()
     {
-        if (Mods is not { } mods)
+        if (Mods is not { LoadedByRunner: false } mods)
             return;
         var key = mods.UpdateRpfTimeKey();
         if (key == settings.UpdateRpfTimeKey)
@@ -250,7 +252,7 @@ public sealed partial class MainViewModel
             return (!exists, exists);
         }
         if (Current is DiskFolderNode && (Mods.IsInGame(location) || string.Equals(location, Mods.GameRoot, StringComparison.OrdinalIgnoreCase))
-            && selected[0] is ArchiveNode { DiskPath: { } disk } && !Mods.IsInMods(disk))
+            && selected[0] is ArchiveNode or Rpf9ArchiveNode && selected[0] is BrowserArchiveNode { DiskPath: { } disk } && !Mods.IsInMods(disk))
             return (true, File.Exists(Mods.TwinOf(disk)));
         return default;
     }
@@ -258,7 +260,7 @@ public sealed partial class MainViewModel
     /// <summary>Tree menu: offered for archive files in the game folder (outside mods); one of the two entries.</summary>
     public (bool Copy, bool Show) ModsTreeMenuState(BrowserNode? node)
     {
-        if (Mods == null || !Mods.IsPluginInstalled || !IsEditMode || node is not ArchiveNode { DiskPath: { } disk } || node.Parent is not DiskFolderNode
+        if (Mods == null || !Mods.IsPluginInstalled || !IsEditMode || node is not (ArchiveNode or Rpf9ArchiveNode) || node is not BrowserArchiveNode { DiskPath: { } disk } || node.Parent is not DiskFolderNode
             || !Mods.IsInGame(disk) || Mods.IsInMods(disk))
             return default;
         bool exists = File.Exists(Mods.TwinOf(disk));
@@ -271,7 +273,7 @@ public sealed partial class MainViewModel
             return;
         if (IsArchiveLocation(Current))
             NavigateToModsFolder(Current, item.Name);
-        else if (item is ArchiveNode { DiskPath: { } disk })
+        else if (item is ArchiveNode or Rpf9ArchiveNode && item is BrowserArchiveNode { DiskPath: { } disk })
             ArchiveToModsFolder(disk);
     }
 

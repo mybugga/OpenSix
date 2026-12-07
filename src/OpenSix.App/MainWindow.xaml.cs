@@ -235,6 +235,7 @@ public partial class MainWindow : Window
             (settings.AlwaysOpenExtendedItemMenu || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
         SaveRawContentItem.Visibility = CopyItemPathItem.Visibility = extended ? Visibility.Visible : Visibility.Collapsed;
         DecompileScriptItem.Visibility = ViewModel.DecompileScriptCommand.CanExecute(FileList.SelectedItems) ? Visibility.Visible : Visibility.Collapsed;
+        ReplaceWithGtavModelItem.Visibility = ViewModel.ReplaceWithGtavModelCommand.CanExecute(FileList.SelectedItems) ? Visibility.Visible : Visibility.Collapsed;
         var (copy, show) = ViewModel.ModsMenuState(selected);
         CopyToModsItem.Visibility = copy ? Visibility.Visible : Visibility.Collapsed;
         ShowInModsItem.Visibility = show ? Visibility.Visible : Visibility.Collapsed;

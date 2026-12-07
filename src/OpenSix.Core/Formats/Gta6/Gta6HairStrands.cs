@@ -139,6 +139,66 @@ public sealed class Gta6HairSetup
     /// <summary>The points of one strand.</summary>
     public ReadOnlySpan<Vector3> Strand(int strand) => Points.AsSpan(strand * PointsPerStrand, PointsPerStrand);
 
+    /// <summary>The median length of the guide strands, in metres.</summary>
+    public float MedianStrandLength()
+    {
+        var lengths = new float[StrandCount];
+        for (int strand = 0; strand < StrandCount; strand++)
+        {
+            var points = Strand(strand);
+            for (int i = 1; i < points.Length; i++)
+                lengths[strand] += Vector3.Distance(points[i - 1], points[i]);
+        }
+        Array.Sort(lengths);
+        return lengths.Length > 0 ? lengths[lengths.Length / 2] : 0;
+    }
+
+    /// <summary>
+    /// A hair setup's data with every guide strand longer than <paramref name="length"/> cut to that length: its points
+    /// spread evenly along the first <paramref name="length"/> metres of its path (so the strand keeps its root and the way
+    /// it leaves the scalp, and the game grows the strands between guides as short). The data keeps its size and layout;
+    /// null for setups that are not hair.
+    /// </summary>
+    public static byte[]? WithStrandLength(byte[] data, ulong resourceFlags, float length, out int shortened)
+    {
+        shortened = 0;
+        if (!IsHair(data))
+            return null;
+        var setup = Read(data, resourceFlags)!;
+        var resource = new Gta6Resource(data, resourceFlags);
+        var root = resource.Slice(0, 0xB8);
+        var buffer = resource.Slice(resource.Pointer(root[0x70..]), 0x20);
+        long blockAt = resource.Offset(BinaryPrimitives.ReadUInt64LittleEndian(buffer[0x18..]));
+        long pointsAt = blockAt + Gta6Resource.U32(resource.Slice(blockAt + PointSection * 4, 4));
+        var result = (byte[])data.Clone();
+        int n = setup.PointsPerStrand;
+        var cumulative = new float[n];
+        for (int strand = 0; strand < setup.StrandCount; strand++)
+        {
+            var points = setup.Strand(strand);
+            for (int i = 1; i < n; i++)
+                cumulative[i] = cumulative[i - 1] + Vector3.Distance(points[i - 1], points[i]);
+            if (cumulative[n - 1] <= length)
+                continue;
+            shortened++;
+            int segment = 1;
+            for (int i = 1; i < n; i++)
+            {
+                float at = length * i / (n - 1);
+                while (segment < n - 1 && cumulative[segment] < at)
+                    segment++;
+                float span = cumulative[segment] - cumulative[segment - 1];
+                float t = span > 0 ? (at - cumulative[segment - 1]) / span : 0;
+                var point = Vector3.Lerp(points[segment - 1], points[segment], Math.Clamp(t, 0, 1));
+                var target = result.AsSpan((int)(pointsAt + ((long)strand * n + i) * 8));
+                BinaryPrimitives.WriteHalfLittleEndian(target, (Half)point.X);
+                BinaryPrimitives.WriteHalfLittleEndian(target[2..], (Half)point.Y);
+                BinaryPrimitives.WriteHalfLittleEndian(target[4..], (Half)point.Z);
+            }
+        }
+        return result;
+    }
+
     // Cards of the guide strands are as wide as the growth mesh's edges at their root times CardWidth, so neighbours
     // overlap; the strands grown between them share that cover, each Overlap times the width its share would need. Cards
     // narrow to TipWidth of their width at the tip (the hair materials' thickness curves run from 1 to about 0.2); none

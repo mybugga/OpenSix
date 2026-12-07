@@ -31,7 +31,13 @@ public sealed class ModsFolder(string gameRoot)
     public bool IsEnhanced => File.Exists(Path.Combine(GameRoot, "GTA5_Enhanced.exe"));
 
     /// <summary>A mods plugin is present in the game folder (OpenIV checks only for OpenIV.asi; OpenSix.asi counts too).</summary>
-    public bool IsPluginInstalled => ModsPluginFiles.Any(f => File.Exists(Path.Combine(GameRoot, f)));
+    public bool IsPluginInstalled => LoadedByRunner || ModsPluginFiles.Any(f => File.Exists(Path.Combine(GameRoot, f)));
+
+    /// <summary>
+    /// The game is run by a program that reads the mods folder itself, so no plugin goes in the game folder: GTA VI, run
+    /// on PC through Darner, opens <c>mods\&lt;path&gt;</c> in place of any file of its package that has a copy there.
+    /// </summary>
+    public bool LoadedByRunner { get; init; }
 
     public bool IsAsiLoaderInstalled => File.Exists(Path.Combine(GameRoot, AsiLoaderFile));
 

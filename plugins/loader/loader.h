@@ -7,3 +7,6 @@
 
 // Hooks the game's start-up so the plugins load once its code runs. Called from DllMain.
 void AsiLoaderAttach();
+
+// xinput1_4.dll beside larp.exe: uses the GTA VI game folder's "mods" folder (larp/larp_mods.cpp). Called from DllMain.
+void ModsAttach();

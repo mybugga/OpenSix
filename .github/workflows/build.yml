@@ -78,6 +78,11 @@ jobs:
             -p:OpenSixBugReportUrl=$repo/issues `
             -p:OpenSixFeedbackUrl=$repo/issues
           Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md artifacts/publish/OpenSix/
+          # The larp mods redirect is not installed by the app; ship it beside it for users to copy.
+          if (Test-Path artifacts/plugins/gta6-larp/xinput1_4.dll) {
+            New-Item -ItemType Directory -Force artifacts/publish/OpenSix/plugins/gta6-larp | Out-Null
+            Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll artifacts/publish/OpenSix/plugins/gta6-larp/
+          }
 
       - uses: actions/upload-artifact@v7
         with:

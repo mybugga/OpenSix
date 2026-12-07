@@ -50,5 +50,37 @@ Pop-Location
 Check "other processes are left alone" (-not (Test-Path "$other\asiloader.log") -and -not (Test-Path "$other\OpenSix.log"))
 Remove-Item -Recurse -Force $other
 
+# GTA VI through larp: xinput1_4.dll beside larp.exe finds the game folder in larp's options.ini.
+$larpFake = Join-Path $repo "artifacts\plugins-build\test\fake_larp.exe"
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("opensix-larp-test-" + [guid]::NewGuid().ToString("N"))
+$game = "$work\game"
+New-Item -ItemType Directory -Force "$work\larp\bin", "$work\larp\logs", "$game\pack\story000", "$game\mods\pack\story000", "$game\mods\data\ttdb", "$game\data\ttdb" | Out-Null
+Copy-Item $larpFake "$work\larp\bin\larp.exe"
+Copy-Item (Join-Path $repo "artifacts\plugins\gta6-larp\xinput1_4.dll") "$work\larp\bin"
+# As larp's own options.ini: UTF-8 with a byte order mark, comment lines, the folder after "game_dir =".
+[System.IO.File]::WriteAllText("$work\larp\options.ini", "; larp's options`r`n; game_dir = C:\not\this`r`ngame_dir = $game`r`nframe_rate = 60`r`n", (New-Object System.Text.UTF8Encoding $true))
+Set-Content "$game\packs.rpf" "ORIGINAL packs" -NoNewline
+New-Item -ItemType Directory -Force "$game\mods" | Out-Null
+Set-Content "$game\mods\packs.rpf" "MODS packs copy" -NoNewline
+Set-Content "$game\pack\story000\story000.rpf" "ORIGINAL story" -NoNewline
+Set-Content "$game\mods\pack\story000\story000.rpf" "MODS story copy" -NoNewline
+Set-Content "$game\data\ttdb\peds.ttpf" "ORIGINAL textures" -NoNewline
+Set-Content "$game\mods\data\ttdb\peds.ttpf" "MODS textures" -NoNewline
+Set-Content "$game\common.rpf" "ORIGINAL common" -NoNewline
+$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" "\\?\$game\pack\story000\story000.rpf" "$game\data\ttdb\peds.ttpf" "$game\common.rpf" 2>&1 | Out-String
+Write-Host "--- larp xinput1_4.dll"
+Write-Host $output.Trim()
+Check "larp archive goes to mods" ($output -match 'packs.rpf => MODS packs copy \[size 15\]')
+Check "larp nested path and \\?\ form go to mods" ($output -match 'story000.rpf => MODS story copy')
+Check "larp loose files go to mods too" ($output -match 'peds.ttpf => MODS textures')
+Check "larp file without a mods copy stays" ($output -match 'common.rpf => ORIGINAL common')
+Check "larp controller calls reach the system" ($output -match 'xinput => system')
+Check "larp log lists the redirect" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'mods\\packs.rpf')
+# Without a mods folder nothing is hooked and no log is written.
+Remove-Item -Recurse -Force "$game\mods", "$work\larp\logs\opensix-mods.log"
+$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+Check "larp without a mods folder reads the originals" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system' -and -not (Test-Path "$work\larp\logs\opensix-mods.log"))
+Remove-Item -Recurse -Force $work
+
 if ($failures -gt 0) { Write-Host "$failures failed"; exit 1 }
 Write-Host "all passed"

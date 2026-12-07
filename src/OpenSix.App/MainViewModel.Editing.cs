@@ -33,7 +33,14 @@ public sealed partial class MainViewModel
                 Open(node, edit: true);
         }, p => Selected(p) is [var node] && CanEditSelectedFile(node));
         AddCommand = new RelayCommand(AddFiles, () => CanEditHere);
-        ReplaceCommand = new RelayCommand(p => ReplaceFile(Selected(p)), p => CanEditHere && Selected(p) is [{ IsContainer: false } or BrowserArchiveNode { ReadRaw: not null }]);
+        ReplaceCommand = new RelayCommand(p => ReplaceFile(Selected(p)),
+            p => Selected(p) is [Rpf9FileNode gta6] ? CanReplaceGta6Entry(gta6)
+                : CanEditHere && Selected(p) is [{ IsContainer: false } or BrowserArchiveNode { ReadRaw: not null }]);
+        ReplaceWithGtavModelCommand = new RelayCommand(async p =>
+        {
+            if (Selected(p) is [Rpf9FileNode gta6])
+                await ReplaceGta6PartWithGtavModel(gta6);
+        }, p => Selected(p) is [Rpf9FileNode gta6] && CanReplaceGta6PartWithGtavModel(gta6));
         DeleteCommand = new RelayCommand(p => DeleteItems(Selected(p)), p => CanEditHere && Selected(p).Count > 0);
         RenameCommand = new RelayCommand(p => RenameItem(Selected(p)), p => Selected(p) is [var node] && CanRenameItem(node));
         NewFolderCommand = new RelayCommand(CreateFolder, () => CanEditHere && LegacyArchiveAt(Current)?.LoadedFormat != LegacyArchiveFormat.Img3);
@@ -47,6 +54,7 @@ public sealed partial class MainViewModel
     public ICommand EditFileCommand { get; private set; } = null!;
     public ICommand AddCommand { get; private set; } = null!;
     public ICommand ReplaceCommand { get; private set; } = null!;
+    public ICommand ReplaceWithGtavModelCommand { get; private set; } = null!;
     public ICommand DeleteCommand { get; private set; } = null!;
     public ICommand RenameCommand { get; private set; } = null!;
     public ICommand NewFolderCommand { get; private set; } = null!;
@@ -372,6 +380,11 @@ public sealed partial class MainViewModel
 
     async void ReplaceFile(IReadOnlyList<BrowserNode> nodes)
     {
+        if (nodes is [Rpf9FileNode gta6])
+        {
+            await ReplaceGta6Entry(gta6);
+            return;
+        }
         if (nodes is not [var node] || Current is not { } destination || !CanEditHere)
             return;
         string ext = Path.GetExtension(node.Name);

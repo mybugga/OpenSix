@@ -658,8 +658,9 @@ public sealed partial class MainViewModel
             try
             {
                 bool female = body.Contains("female", StringComparison.Ordinal);
+                // A body opened from the "mods" folder's packs.rpf wears the parts as modded there.
                 var ped = Gta6PedAssembly.Load(game.Folder, keys, body, female ? Gta6PedAssembly.DefaultFemaleParts : Gta6PedAssembly.DefaultMaleParts,
-                    gta6BoneNames);
+                    gta6BoneNames, Gta6ModsPacks(node));
                 var colours = Gta6PedColoursAsync().GetAwaiter().GetResult();
                 var textures = Gta6PedTextures(node.Name, ped, Gta6Textures(), colours, Gta6DefaultOutfit(game.Folder, keys, female));
                 var pedViewer = new ModelViewerWindow(node.Name, ped.Drawables, textures, settings) { Owner = Application.Current.MainWindow };

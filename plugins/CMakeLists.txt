@@ -46,14 +46,29 @@ add_library(loader_version SHARED loader/asi_loader.cpp loader/proxy.cpp loader/
 target_compile_definitions(loader_version PRIVATE PROXY_VERSION PROXY_FILE_NAME="version.dll")
 opensix_plugin(loader_version version .dll)
 
-add_library(opensix_asi SHARED opensix_asi/opensix_asi.cpp opensix_asi/opensix_asi.rc)
+add_library(opensix_asi SHARED opensix_asi/opensix_asi.cpp opensix_asi/mods_redirect.cpp opensix_asi/opensix_asi.rc)
 target_link_libraries(opensix_asi PRIVATE minhook)
 opensix_plugin(opensix_asi OpenSix .asi)
+
+# GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
+add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def loader/loader.rc
+    larp/larp_mods.cpp opensix_asi/mods_redirect.cpp)
+target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll")
+target_link_libraries(larp_xinput PRIVATE minhook)
+set_target_properties(larp_xinput PROPERTIES
+    OUTPUT_NAME xinput1_4
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../artifacts/plugins/gta6-larp"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/debug")
 
 # Test host: imports VERSION.dll, DINPUT8.dll and GetSystemTimeAsFileTime like the game does (see tests/run.ps1).
 add_executable(fake_game tests/fake_game.cpp)
 target_link_libraries(fake_game PRIVATE version dinput8 dxguid)
 set_target_properties(fake_game PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
+
+# Test host for the larp plugin: imports XINPUT1_4.dll as larp.exe does.
+add_executable(fake_larp tests/fake_larp.cpp)
+target_link_libraries(fake_larp PRIVATE xinput)
+set_target_properties(fake_larp PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
 # Stand-in for the Xbox GDK's xmem.dll (src/OpenSix.Core/Media/Native/xmem.c): no C runtime, kernel32 only.
 add_library(xmem SHARED ../src/OpenSix.Core/Media/Native/xmem.c)

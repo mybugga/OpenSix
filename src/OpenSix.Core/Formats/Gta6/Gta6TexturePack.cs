@@ -4,6 +4,9 @@ using OpenSix.Core.Formats.Gtav;
 
 namespace OpenSix.Core.Formats.Gta6;
 
+/// <summary>A replacement texture does not compress into the blocks of the texture database that hold the original.</summary>
+public sealed class Gta6TextureDoesNotFitException(string message) : InvalidOperationException(message);
+
 /// <summary>One texture of a GTA VI texture database file, as its index describes it.</summary>
 /// <param name="Hash">MurmurHash3 (x64, first 64 bits) of the texture's name in lower case, as drawables refer to it.</param>
 /// <param name="Dimension">1 for a 2D texture or array, 2 for a cube map, 3 for a volume.</param>
@@ -199,6 +202,351 @@ public sealed class Gta6TexturePack
                     linear.AsSpan(texture.GetLevelOffset(level, surface), texture.GetLevelSize(level)));
         firstLevel = first;
         return texture with { Data = linear };
+    }
+
+    /// <summary>
+    /// Replaces a 2D BC1 or BC7 texture's pixels in a texture database file, in place (meant for a copy in the mods
+    /// folder): <paramref name="bgra"/> (as large as the texture) and its box-filtered halvings are encoded with the
+    /// texture's format and mip count and laid out for the GPU, and each block of the file holding its pages is
+    /// recompressed to exactly its stored length; see <see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int)"/>.
+    /// </summary>
+    public static int[] ReplaceTexture(string path, ulong hash, byte[] bgra, int width, int height, int maximumStep = 12,
+        List<(long Offset, long Length)>? written = null)
+    {
+        var pack = Open(path);
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        if (entry.Width != width || entry.Height != height)
+            throw new ArgumentException($"The texture is {entry.Width}x{entry.Height}, not {width}x{height}.");
+        var levels = new List<byte[]> { bgra };
+        for (int w = width, h = height; levels.Count < entry.Levels; w = Math.Max(1, w / 2), h = Math.Max(1, h / 2))
+            levels.Add(Halve(levels[^1], w, h));
+        return ReplaceTexture(path, hash, levels, maximumStep, written);
+    }
+
+    /// <summary>
+    /// Replaces a 2D BC1 or BC7 texture's pixels in a texture database file, in place (meant for a copy in the mods
+    /// folder): <paramref name="levels"/> gives every mip's BGRA pixels, largest first. Each 4x4 block whose pixels are
+    /// the ones the file's block decodes to keeps its bytes; the others are encoded (BC1, or BC7 mode 6), the mips are laid
+    /// out for the GPU, and each block of the file holding the texture's pages is recompressed to exactly its stored
+    /// length (padded inside the zlib stream), so the block table and every other byte of the file stay as they are. Mips
+    /// whose block the new pixels do not compress into are encoded with more give each try (step n: encoder tolerance 3n,
+    /// see <see cref="Imaging.Bc1Encoder"/> and <see cref="Imaging.Bc7Encoder"/>; from step 6 also n - 5 passes of a 3x3
+    /// box blur over the changed pixels) until they do; the result gives the step each mip took. Nothing is written unless
+    /// every block fits.
+    /// </summary>
+    public static int[] ReplaceTexture(string path, ulong hash, IReadOnlyList<byte[]> levels, int maximumStep = 12,
+        List<(long Offset, long Length)>? written = null)
+    {
+        var pack = Open(path);
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        bool bc7 = entry.DxgiFormat is 98 or 99;
+        if (entry.DxgiFormat is not (71 or 72 or 98 or 99) || entry.Dimension != 1 || entry.Depth != 1 || entry.IsArray)
+            throw new NotSupportedException("Only single 2D BC1 and BC7 textures can be replaced.");
+        if (levels.Count != entry.Levels)
+            throw new ArgumentException($"The texture has {entry.Levels} mips, not {levels.Count}.");
+        int width = entry.Width, height = entry.Height, unit = bc7 ? 16 : 8;
+        var format = bc7 ? TextureFormat.BC7 : TextureFormat.DXT1;
+        var layout = new Gta6SwizzleLayout(width, height, 1, entry.Levels, unit, compressed: true, volume: false, entry.Tiles64K);
+        int pageCount = checked((int)((layout.TotalSize + PageSize - 1) / PageSize));
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        var original = pack.ReadPages(stream, entry.Page, pageCount, out var unread);
+        if (unread.Count > 0)
+            throw new NotSupportedException("The texture lies in blocks OpenSix does not decode (BCPack).");
+
+        // Each mip's blocks as the file holds them, and the pixels they decode to.
+        var images = new List<(byte[] Pixels, int Width, int Height, byte[] Blocks, byte[] Decoded)>();
+        for (int level = 0, w = width, h = height; level < entry.Levels; level++, w = Math.Max(1, w / 2), h = Math.Max(1, h / 2))
+        {
+            if (levels[level].Length != w * h * 4)
+                throw new ArgumentException($"Mip {level} must be {w}x{h} BGRA pixels.");
+            var blocks = new byte[Texture.GetLevelSize(format, w, h, 0)];
+            layout.Read(original, level, 0, 0, blocks);
+            var decoded = Imaging.BcDecoder.DecodeToBgra(new Texture
+            {
+                Name = "", Width = w, Height = h, Levels = 1, Format = format, Stride = Texture.ComputeStride(format, w), Data = blocks,
+            });
+            images.Add((levels[level], w, h, blocks, decoded));
+        }
+        var softening = new int[entry.Levels];
+
+        long first = entry.Page, end = first + pageCount;
+        int firstBlock = Array.BinarySearch(pack.blockPages, first);
+        if (firstBlock < 0)
+            firstBlock = ~firstBlock - 1;
+        while (true)
+        {
+            var data = (byte[])original.Clone();
+            for (int level = 0; level < entry.Levels; level++)
+            {
+                var (pixels, w, h, blocks, decoded) = images[level];
+                for (int pass = 0; pass < softening[level] - 5; pass++)
+                    pixels = SoftenChanged(pixels, decoded, w, h);
+                int tolerance = 3 * softening[level];
+                var encoded = bc7
+                    ? Imaging.Bc7Encoder.Encode(Pad(pixels, w, h), Math.Max(4, w), Math.Max(4, h), tolerance)
+                    : Imaging.Bc1Encoder.Encode(Pad(pixels, w, h), Math.Max(4, w), Math.Max(4, h), tolerance);
+                KeepUnchangedBlocks(encoded, blocks, pixels, decoded, w, h, unit);
+                layout.Write(encoded, level, 0, data);
+            }
+
+            var (writes, failed, lastFailure) = FitBlocks(pack, stream, firstBlock, first, end, data);
+            if (failed.Count == 0)
+            {
+                foreach (var (offset, bytes) in writes)
+                {
+                    stream.Position = offset;
+                    stream.Write(bytes);
+                    written?.Add((offset, bytes.Length));
+                }
+                return softening;
+            }
+            // Soften the mips lying in the blocks that did not fit.
+            bool softened = false;
+            for (int level = 0; level < entry.Levels; level++)
+            {
+                var (offset, length) = layout.Range(level, 0);
+                if (failed.Any(range => offset < range.End && range.First < offset + length) && softening[level] < maximumStep)
+                {
+                    softening[level]++;
+                    softened = true;
+                }
+            }
+            if (!softened)
+                throw new Gta6TextureDoesNotFitException($"The new texture does not compress into the blocks of {path} that hold it, even softened ({lastFailure}; mips at {string.Join(", ", Enumerable.Range(0, entry.Levels).Select(level => $"{level}: {layout.Range(level, 0).Offset}+{layout.Range(level, 0).Length} step {softening[level]}"))}; failed {string.Join(", ", failed.Select(range => $"{range.First}-{range.End}"))}).");
+        }
+    }
+
+    /// <summary>
+    /// Replaces a 2D block-compressed texture's data in a texture database file, in place (meant for a copy in the mods
+    /// folder): <paramref name="levels"/> gives every mip's blocks in linear order, largest mip first (as
+    /// <see cref="ReadTexture"/> gives them), with the texture's format. They are laid out for the GPU and each block of
+    /// the file holding the texture's pages is recompressed to exactly its stored length, as by
+    /// <see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int)"/>; nothing is written unless every block fits.
+    /// </summary>
+    public static void ReplaceTextureBlocks(string path, ulong hash, IReadOnlyList<byte[]> levels, List<(long Offset, long Length)>? written = null)
+    {
+        var pack = Open(path);
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        if (entry.Dimension != 1 || entry.Depth != 1 || entry.IsArray)
+            throw new NotSupportedException("Only single 2D textures can be replaced.");
+        var format = TextureDictionary.FromDxgi(entry.DxgiFormat, $"0x{hash:X16}");
+        var probe = new Texture { Name = "", Width = 1, Height = 1, Levels = 1, Stride = 0, Format = format, Data = [] };
+        if (!probe.IsBlockCompressed)
+            throw new NotSupportedException("Only block-compressed textures can be replaced by their blocks.");
+        if (levels.Count != entry.Levels)
+            throw new ArgumentException($"The texture has {entry.Levels} mips, not {levels.Count}.");
+        var layout = new Gta6SwizzleLayout(entry.Width, entry.Height, 1, entry.Levels, probe.BlockSize, compressed: true, volume: false, entry.Tiles64K);
+        int pageCount = checked((int)((layout.TotalSize + PageSize - 1) / PageSize));
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        var data = pack.ReadPages(stream, entry.Page, pageCount, out var unread);
+        if (unread.Count > 0)
+            throw new NotSupportedException("The texture lies in blocks OpenSix does not decode (BCPack).");
+        for (int level = 0; level < entry.Levels; level++)
+        {
+            if (levels[level].Length != Texture.GetLevelSize(format, entry.Width, entry.Height, level))
+                throw new ArgumentException($"Mip {level} must be {Texture.GetLevelSize(format, entry.Width, entry.Height, level)} bytes.");
+            layout.Write(levels[level], level, 0, data);
+        }
+        long first = entry.Page, end = first + pageCount;
+        int firstBlock = Array.BinarySearch(pack.blockPages, first);
+        if (firstBlock < 0)
+            firstBlock = ~firstBlock - 1;
+        var (writes, failed, lastFailure) = FitBlocks(pack, stream, firstBlock, first, end, data);
+        if (failed.Count > 0)
+            throw new Gta6TextureDoesNotFitException($"The new texture does not compress into the blocks of {path} that hold it ({lastFailure}).");
+        foreach (var (offset, bytes) in writes)
+        {
+            stream.Position = offset;
+            stream.Write(bytes);
+            written?.Add((offset, bytes.Length));
+        }
+    }
+
+    /// <summary>
+    /// Multiplies the colours of a BC7 texture in a texture database file by <paramref name="red"/>, <paramref name="green"/>
+    /// and <paramref name="blue"/>, in place, by scaling the endpoints of its blocks (<see cref="Imaging.Bc7Blocks"/>), only
+    /// the blocks holding a pixel with alpha above zero when <paramref name="visibleOnly"/>. When the blocks do not compress
+    /// into the file's, the smaller mips' colours (then every mip's) are rounded to coarser steps until they do. Returns
+    /// the colour steps used (largest mip, smaller mips).
+    /// </summary>
+    public static (int Top, int Smaller) ScaleTextureColours(string path, ulong hash, double red, double green, double blue, bool visibleOnly = true,
+        List<(long Offset, long Length)>? written = null)
+    {
+        var pack = Open(path);
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        if (entry.DxgiFormat is not (98 or 99))
+            throw new NotSupportedException("Only BC7 textures can be recoloured by their blocks.");
+        var texture = pack.ReadTexture(entry, $"0x{hash:X16}", out int firstLevel);
+        if (firstLevel != 0)
+            throw new NotSupportedException("The texture's largest mips are in blocks OpenSix does not decode (BCPack).");
+        int[] ladder = [1, 2, 3, 4, 6, 8, 12, 16];
+        string lastFailure = "";
+        for (int rung = 0; rung < 2 * ladder.Length - 1; rung++)
+        {
+            int smaller = ladder[Math.Min(rung, ladder.Length - 1)], top = rung >= ladder.Length ? ladder[rung - ladder.Length + 1] : 1;
+            var levels = new List<byte[]>();
+            for (int level = 0; level < texture.Levels; level++)
+            {
+                int width = Math.Max(1, texture.Width >> level), height = Math.Max(1, texture.Height >> level);
+                var blocks = texture.Data.AsSpan(texture.GetLevelOffset(level), texture.GetLevelSize(level)).ToArray();
+                var pixels = visibleOnly ? Imaging.BcDecoder.DecodeToBgra(texture, level) : null;
+                int wide = (width + 3) / 4, high = (height + 3) / 4;
+                for (int by = 0; by < high; by++)
+                    for (int bx = 0; bx < wide; bx++)
+                    {
+                        bool visible = pixels == null;
+                        for (int y = by * 4; !visible && y < Math.Min(height, by * 4 + 4); y++)
+                            for (int x = bx * 4; !visible && x < Math.Min(width, bx * 4 + 4); x++)
+                                visible = pixels![(y * width + x) * 4 + 3] > 0;
+                        if (visible)
+                            Imaging.Bc7Blocks.ScaleColours(blocks.AsSpan((by * wide + bx) * 16, 16), red, green, blue, level == 0 ? top : smaller);
+                    }
+                levels.Add(blocks);
+            }
+            try
+            {
+                ReplaceTextureBlocks(path, hash, levels, written);
+                return (top, smaller);
+            }
+            catch (Gta6TextureDoesNotFitException error)
+            {
+                lastFailure = error.Message;
+            }
+        }
+        throw new Gta6TextureDoesNotFitException($"The recoloured texture does not fit even with coarse colours: {lastFailure}");
+    }
+
+    // Each block of the file holding the pages first..end, with them replaced by data, as a zlib stream of the block's
+    // stored length (or the pages themselves for a stored block); the byte ranges of data in the blocks that do not fit.
+    static (List<(long Offset, byte[] Bytes)> Writes, List<(long First, long End)> Failed, string LastFailure) FitBlocks(
+        Gta6TexturePack pack, FileStream stream, int firstBlock, long first, long end, byte[] data)
+    {
+        var writes = new List<(long Offset, byte[] Bytes)>();
+        var failed = new List<(long First, long End)>();
+        string lastFailure = "";
+        for (int block = firstBlock; block < pack.blockPages.Length - 1 && pack.blockPages[block] < end; block++)
+        {
+            long blockFirst = pack.blockPages[block], blockEnd = pack.blockPages[block + 1];
+            long copyFirst = Math.Max(first, blockFirst), copyEnd = Math.Min(end, blockEnd);
+            var pages = pack.ReadBlock(stream, block);
+            data.AsSpan((int)((copyFirst - first) * PageSize), (int)((copyEnd - copyFirst) * PageSize))
+                .CopyTo(pages.AsSpan((int)((copyFirst - blockFirst) * PageSize)));
+            long stored = pack.blockOffsets[block + 1] - pack.blockOffsets[block] - pack.blockPadding[block];
+            if (pack.blockCodecs[block] == StoredCodec)
+            {
+                writes.Add((pack.blockOffsets[block], pages.AsSpan(0, (int)Math.Min(stored, pages.Length)).ToArray()));
+                continue;
+            }
+            var before = new byte[stored];
+            stream.Position = pack.blockOffsets[block];
+            stream.ReadExactly(before);
+            if (Archives.Rpf9.Rpf9Zlib.StreamOfLength(pages, stored, before) is { } fitted)
+                writes.Add((pack.blockOffsets[block], fitted));
+            else
+            {
+                failed.Add(((copyFirst - first) * PageSize, (copyEnd - first) * PageSize));
+                var deflated = new MemoryStream();
+                using (var zlib = new ZLibStream(deflated, CompressionLevel.SmallestSize, leaveOpen: true))
+                    zlib.Write(pages);
+                lastFailure = $"pages {blockFirst}-{blockEnd - 1}: {stored:N0} bytes stored, the new pages deflate to {deflated.Length:N0}";
+            }
+        }
+        return (writes, failed, lastFailure);
+    }
+
+    // Each encoded 4x4 block whose pixels (those inside the mip) are the ones the file's block decodes to takes the file's
+    // block's bytes.
+    static void KeepUnchangedBlocks(byte[] encoded, byte[] blocks, byte[] pixels, byte[] decoded, int width, int height, int unit)
+    {
+        int blocksWide = (width + 3) / 4, blocksHigh = (height + 3) / 4;
+        for (int by = 0; by < blocksHigh; by++)
+            for (int bx = 0; bx < blocksWide; bx++)
+            {
+                bool same = true;
+                for (int y = by * 4; same && y < Math.Min(height, by * 4 + 4); y++)
+                    same = pixels.AsSpan((y * width + bx * 4) * 4, (Math.Min(width, bx * 4 + 4) - bx * 4) * 4)
+                        .SequenceEqual(decoded.AsSpan((y * width + bx * 4) * 4, (Math.Min(width, bx * 4 + 4) - bx * 4) * 4));
+                if (same)
+                    blocks.AsSpan((by * blocksWide + bx) * unit, unit).CopyTo(encoded.AsSpan((by * blocksWide + bx) * unit));
+            }
+    }
+
+    // A 3x3 box blur of the pixels that differ from the original's; the others stay as they are.
+    static byte[] SoftenChanged(byte[] pixels, byte[] original, int width, int height)
+    {
+        var softened = Soften(pixels, width, height);
+        for (int i = 0; i < pixels.Length; i += 4)
+            if (pixels.AsSpan(i, 4).SequenceEqual(original.AsSpan(i, 4)))
+                pixels.AsSpan(i, 4).CopyTo(softened.AsSpan(i));
+        return softened;
+    }
+
+    // A 3x3 box blur of BGRA pixels.
+    static byte[] Soften(byte[] source, int width, int height)
+    {
+        var output = new byte[source.Length];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                for (int c = 0; c < 4; c++)
+                {
+                    int sum = 0, n = 0;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int sx = x + dx, sy = y + dy;
+                            if ((uint)sx < (uint)width && (uint)sy < (uint)height)
+                            {
+                                sum += source[(sy * width + sx) * 4 + c];
+                                n++;
+                            }
+                        }
+                    output[(y * width + x) * 4 + c] = (byte)((sum + n / 2) / n);
+                }
+        return output;
+    }
+
+    // Pixels repeated out to at least one 4x4 block.
+    static byte[] Pad(byte[] source, int width, int height)
+    {
+        if (width >= 4 && height >= 4)
+            return source;
+        int w = Math.Max(4, width), h = Math.Max(4, height);
+        var output = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                source.AsSpan((Math.Min(y, height - 1) * width + Math.Min(x, width - 1)) * 4, 4).CopyTo(output.AsSpan((y * w + x) * 4));
+        return output;
+    }
+
+    /// <summary>The blocks holding a texture's pages: first and end page, stored bytes, padding and codec.</summary>
+    public IReadOnlyList<(long FirstPage, long EndPage, long Stored, int Padding, int Codec)> BlocksOf(Gta6PackedTexture entry)
+    {
+        var layout = new Gta6SwizzleLayout(entry.Width, entry.Height, entry.Depth, entry.Levels, 8, compressed: true, entry.Dimension == 3, entry.Tiles64K);
+        long first = entry.Page, end = first + (layout.TotalSize + PageSize - 1) / PageSize;
+        int block = Array.BinarySearch(blockPages, first);
+        if (block < 0)
+            block = ~block - 1;
+        var result = new List<(long, long, long, int, int)>();
+        for (; block < blockPages.Length - 1 && blockPages[block] < end; block++)
+            result.Add((blockPages[block], blockPages[block + 1], blockOffsets[block + 1] - blockOffsets[block] - blockPadding[block], blockPadding[block], blockCodecs[block]));
+        return result;
+    }
+
+    static byte[] Halve(byte[] source, int width, int height)
+    {
+        int targetWidth = Math.Max(1, width / 2), targetHeight = Math.Max(1, height / 2);
+        var output = new byte[targetWidth * targetHeight * 4];
+        for (int y = 0; y < targetHeight; y++)
+            for (int x = 0; x < targetWidth; x++)
+                for (int c = 0; c < 4; c++)
+                {
+                    int sum = 0;
+                    for (int dy = 0; dy < 2; dy++)
+                        for (int dx = 0; dx < 2; dx++)
+                            sum += source[((Math.Min(height - 1, y * 2 + dy)) * width + Math.Min(width - 1, x * 2 + dx)) * 4 + c];
+                    output[(y * targetWidth + x) * 4 + c] = (byte)((sum + 2) / 4);
+                }
+        return output;
     }
 
     static bool LevelIsRead(Gta6SwizzleLayout layout, int level, int slices, bool volume, List<(long Start, long End)> unread)

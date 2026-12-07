@@ -186,7 +186,11 @@ internal static class Rpf9Zlib
     }
 
     /// <summary>The distance from a stream's start to the next 16-byte boundary after its Adler-32 trailer.</summary>
-    static long FindEnd(ArchivePayloadRead read, long streamStart, ChunkSource source, uint adler)
+    static long FindEnd(ArchivePayloadRead read, long streamStart, ChunkSource source, uint adler) =>
+        (FindExactEnd(read, streamStart, source, adler) + 15) & ~15L;
+
+    /// <summary>The distance from a stream's start to the end of its Adler-32 trailer: the stream's exact length.</summary>
+    static long FindExactEnd(ArchivePayloadRead read, long streamStart, ChunkSource source, uint adler)
     {
         long from = Math.Max(0, source.LastChunkStart - 3);
         var window = new byte[source.Delivered - from];
@@ -196,7 +200,169 @@ internal static class Rpf9Zlib
         int at = window.AsSpan().IndexOf(trailer);
         if (at < 0)
             throw new InvalidDataException("The end of a compressed block in the RPF9 entry was not found.");
-        return (from + at + 4 + 15) & ~15L;
+        return from + at + 4;
+    }
+
+    /// <summary>
+    /// The zlib streams of a stored chain that inflates to <paramref name="size"/> bytes: each one's start (from the start
+    /// of <paramref name="stored"/>), exact length (to the end of its Adler-32 trailer) and inflated size. Null when the
+    /// chain is not all zlib streams.
+    /// </summary>
+    internal static List<(long Start, long Length, long Inflated)>? Streams(byte[] stored, long size)
+    {
+        ArchivePayloadRead read = (at, buffer) => stored.AsSpan((int)at, buffer.Length).CopyTo(buffer);
+        var streams = new List<(long, long, long)>();
+        var buffer = new byte[64 * 1024];
+        long position = 0, produced = 0;
+        while (produced < size)
+        {
+            if (position + 2 > stored.Length || !IsHeader(stored.AsSpan((int)position, 2)))
+                return null;
+            var source = new ChunkSource(read, position, stored.Length - position);
+            uint adler = 1;
+            long inflated = 0;
+            using (var zlib = new ZLibStream(source, CompressionMode.Decompress, leaveOpen: true))
+            {
+                int count;
+                while ((count = zlib.Read(buffer)) > 0)
+                {
+                    adler = Adler32(adler, buffer.AsSpan(0, count));
+                    inflated += count;
+                }
+            }
+            long length = FindExactEnd(read, position, source, adler);
+            streams.Add((position, length, inflated));
+            produced += inflated;
+            position = (position + length + 15) & ~15L;
+        }
+        return produced == size ? streams : null;
+    }
+
+    /// <summary>
+    /// A zlib stream of exactly <paramref name="length"/> bytes that inflates to <paramref name="data"/>, or null when none is
+    /// found. The data comes first, deflated (trying each compression level until one leaves room) and sync-flushed, so it
+    /// ends on a byte boundary with no final block; the room left is filled with empty blocks (stored blocks of no bytes,
+    /// 5 bytes each, and fixed-Huffman blocks that hold only their end code, 10 bits), the last one final, then the
+    /// Adler-32, exactly <paramref name="length"/> bytes from the start. The header is <c>78 DA</c>, as
+    /// the game's streams have. Readers that inflate only the first bytes (to tell a file's type) still see data.
+    /// </summary>
+    /// <remarks>
+    /// Given the <paramref name="original"/> stream of the same length, keeps it when it already inflates to the data;
+    /// otherwise, when compressing the data afresh does not leave room (the game's compressor packs tighter than .NET's),
+    /// codes the data with the original's own matches wherever they still hold and its blocks
+    /// (<see cref="Rpf9Deflate.Recode"/>), which for data that changed in places comes out close to the original's size.
+    /// </remarks>
+    internal static byte[]? StreamOfLength(ReadOnlySpan<byte> data, long length, ReadOnlySpan<byte> original = default)
+    {
+        byte[] input = data.ToArray();
+        var parsed = original.Length == length && length > 6 && IsHeader(original) ? Rpf9Deflate.Parse(original[2..]) : null;
+        if (parsed != null && parsed.Output.Length != input.Length)
+            parsed = null;
+        if (parsed != null && parsed.Output.AsSpan().SequenceEqual(input))
+            return original.ToArray();
+        for (int level = 9; level >= 1; level--)
+        {
+            var deflated = new MemoryStream();
+            deflated.Write([0x78, 0xDA]);
+            byte[] body;
+            using (var deflate = new DeflateStream(deflated, new ZLibCompressionOptions { CompressionLevel = level }, leaveOpen: true))
+            {
+                deflate.Write(input);
+                deflate.Flush(); // a sync flush: byte-aligned, ending in an empty stored block, not final
+                body = deflated.ToArray(); // (before the stream is disposed, which would add a final block)
+            }
+            if (Fill(body, body.Length * 8L, input, length) is { } fresh && InflatesTo(fresh, input))
+                return fresh;
+        }
+        if (parsed == null)
+            return null;
+        var coded = Rpf9Deflate.Recode(parsed, input);
+        return Fill([0x78, 0xDA, .. coded.Bytes], 16 + coded.Bits, input, length) is { } recoded && InflatesTo(recoded, input)
+            ? recoded
+            : null;
+    }
+
+    static bool InflatesTo(byte[] stream, byte[] data)
+    {
+        try
+        {
+            using var inflate = new ZLibStream(new MemoryStream(stream, writable: false), CompressionMode.Decompress);
+            var output = new byte[data.Length + 1];
+            int read = 0, count;
+            while (read < output.Length && (count = inflate.Read(output, read, output.Length - read)) > 0)
+                read += count;
+            return read == data.Length && output.AsSpan(0, read).SequenceEqual(data);
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    // `body` (the zlib header, then `bits` bits of deflate blocks, none final), empty blocks ending with a final one
+    // filling the room, and the Adler-32 of the data: exactly `length` bytes, or null when there is no room.
+    static byte[]? Fill(byte[] body, long bits, byte[] input, long length)
+    {
+        if (length < 4 || Ending(bits, length - 4) is not { } ending)
+            return null;
+        var output = new byte[length];
+        body.AsSpan(0, (int)((bits + 7) / 8)).CopyTo(output);
+        long bit = bits;
+        // m fixed-Huffman blocks with only their end code: BFINAL 0, BTYPE 01 (low bit first), seven zero bits.
+        for (int i = 0; i < ending.FixedBefore; i++, bit += 10)
+            SetBit(output, bit + 1);
+        // j stored blocks of no bytes: BFINAL 0, BTYPE 00, padding to the byte, LEN 0000, NLEN FFFF.
+        for (long i = 0; i < ending.Stored; i++)
+            bit = WriteEmptyStored(output, bit);
+        for (int i = 0; i < ending.FixedAfter; i++, bit += 10)
+        {
+            if (i == ending.FixedAfter - 1 && !ending.FinalStored)
+                SetBit(output, bit);
+            SetBit(output, bit + 1);
+        }
+        if (ending.FinalStored)
+        {
+            SetBit(output, bit);
+            WriteEmptyStored(output, bit);
+        }
+        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan((int)length - 4), Adler32(1, input));
+        return output;
+    }
+
+    // Empty blocks from bit `bits` up to exactly byte `end`, the last one final: m fixed-Huffman blocks (10 bits each),
+    // j stored blocks of no bytes (3 bits, padding to the byte, then 4 bytes), then k fixed-Huffman blocks, the last one
+    // final, or a final stored block. Null when none fits (fewer than 2 bytes from a byte boundary).
+    static (int FixedBefore, long Stored, int FixedAfter, bool FinalStored)? Ending(long bits, long end)
+    {
+        static long Align(long bit) => (bit + 7) & ~7L;
+        for (int before = 0; before < 8; before++)
+            foreach (bool finalStored in new[] { false, true })
+                for (int after = finalStored ? 0 : 1; after < 9; after++)
+                {
+                    long Finish(long bit)
+                    {
+                        bit += 10L * after;
+                        return finalStored ? Align(bit + 3) + 32 : bit;
+                    }
+                    long start = bits + 10L * before;
+                    if (Align(Finish(start)) / 8 == end)
+                        return (before, 0, after, finalStored);
+                    long left = end - Align(Finish(Align(start + 3) + 32)) / 8;
+                    if (left >= 0 && left % 5 == 0)
+                        return (before, 1 + left / 5, after, finalStored);
+                }
+        return null;
+    }
+
+    static void SetBit(byte[] output, long bit) => output[bit / 8] |= (byte)(1 << (int)(bit % 8));
+
+    // A stored block of no bytes (BFINAL as already set, BTYPE 00, padding, LEN 0000, NLEN FFFF) at a bit; where it ends.
+    static long WriteEmptyStored(byte[] output, long bit)
+    {
+        long at = (bit + 3 + 7) / 8;
+        output[at + 2] = 0xFF;
+        output[at + 3] = 0xFF;
+        return (at + 4) * 8;
     }
 
     static uint Adler32(uint adler, ReadOnlySpan<byte> data)

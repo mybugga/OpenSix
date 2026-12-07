@@ -17,8 +17,15 @@ static const char* const g_names[] = {
     "GetFileVersionInfoW", "VerFindFileA", "VerFindFileW", "VerInstallFileA", "VerInstallFileW", "VerLanguageNameA",
     "VerLanguageNameW", "VerQueryValueA", "VerQueryValueW",
 };
+#elif defined(PROXY_XINPUT)
+// The named exports, then those xinput1_4.dll exports by ordinal only (the guide button and the like).
+static const char* const g_names[] = {
+    "XInputGetState", "XInputSetState", "XInputGetCapabilities", "XInputEnable", "XInputGetBatteryInformation",
+    "XInputGetKeystroke", "XInputGetAudioDeviceIds", MAKEINTRESOURCEA(100), MAKEINTRESOURCEA(101), MAKEINTRESOURCEA(102),
+    MAKEINTRESOURCEA(103), MAKEINTRESOURCEA(104), MAKEINTRESOURCEA(108), MAKEINTRESOURCEA(109),
+};
 #else
-#error "Define PROXY_DINPUT8 or PROXY_VERSION"
+#error "Define PROXY_DINPUT8, PROXY_VERSION or PROXY_XINPUT"
 #endif
 
 // Filled before anything can call an export; read by the jump stubs.
@@ -46,7 +53,11 @@ BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID)
         DisableThreadLibraryCalls(module);
         if (!LoadRealDll())
             return FALSE;
+#if defined(PROXY_XINPUT)
+        ModsAttach();
+#else
         AsiLoaderAttach();
+#endif
     }
     return TRUE;
 }

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
@@ -817,6 +818,415 @@ public class Rpf9ArchiveTests
 
     static Rpf9Archive OpenReal(string name) =>
         Rpf9Archive.Open(Path.Combine(Gta6Folder, name), RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys."));
+
+    [Gta6GameFact]
+    public void EncryptsTablesBackToTheGamesBytes()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        // Every schedule undoes its own decryption, for any block.
+        var random = new Random(9);
+        for (int schedule = 0; schedule < Rpf9Keys.ScheduleCount; schedule++)
+        {
+            var cipher = keys.Cipher(schedule);
+            byte[] block = new byte[16], encrypted = new byte[16], decrypted = new byte[16];
+            for (int i = 0; i < 200; i++)
+            {
+                random.NextBytes(block);
+                cipher.EncryptBlock(block, encrypted);
+                cipher.DecryptBlock(encrypted, decrypted);
+                Assert.Equal(block, decrypted);
+            }
+        }
+
+        // Each archive on disk: its decrypted table encrypts back to the bytes the game shipped.
+        var schedules = new HashSet<int>();
+        int checkedArchives = 0;
+        foreach (string path in Directory.EnumerateFiles(Gta6Folder, "*.rpf", SearchOption.AllDirectories))
+        {
+            using var archive = Rpf9Archive.Open(path, keys);
+            if (archive.KeySchedule < 0)
+                continue;
+            byte[] stored = new byte[archive.Header.PayloadStart - Rpf9Header.Size];
+            using (var input = File.OpenRead(path))
+            {
+                input.Position = Rpf9Header.Size;
+                input.ReadExactly(stored);
+            }
+            byte[] table = (byte[])stored.Clone();
+            var cipher = keys.Cipher(archive.KeySchedule);
+            cipher.DecryptCbc(table);
+            cipher.EncryptCbc(table);
+            Assert.True(stored.AsSpan().SequenceEqual(table), $"{Path.GetFileName(path)} encrypts to other bytes");
+            schedules.Add(archive.KeySchedule);
+            checkedArchives++;
+        }
+        Assert.True(checkedArchives >= 15, $"only {checkedArchives} archives checked");
+    }
+
+    /// <summary>Copies a game archive to a temporary file, for editing.</summary>
+    static string CopyReal(string name)
+    {
+        string copy = Path.Combine(Directory.CreateTempSubdirectory("opensix-rpf9-edit-").FullName, Path.GetFileName(name));
+        File.Copy(Path.Combine(Gta6Folder, name), copy);
+        return copy;
+    }
+
+    static Dictionary<int, string> Contents(Rpf9Archive archive, IEnumerable<Rpf9Entry>? entries = null) =>
+        (entries ?? archive.Entries).ToDictionary(entry => entry.Index, entry => Convert.ToHexString(SHA256.HashData(archive.Extract(entry))));
+
+    [Gta6GameFact]
+    public void ReplacesFilesInPlace()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        // Compressed files, and files whose payloads are encrypted (appdata0's are), are stored the way they were.
+        foreach (string name in new[] { @"pack\story000_bvh4\story000_bvh4.rpf", "appdata0.rpf" })
+        {
+            string copy = CopyReal(name);
+            try
+            {
+                Dictionary<int, string> before;
+                Rpf9Entry target;
+                byte[] content;
+                using (var archive = Rpf9Archive.Open(copy, keys))
+                {
+                    before = Contents(archive);
+                    target = archive.Entries[^1];
+                    // New text the size of the old, so the replaced entry can be told apart and still compresses.
+                    content = archive.Extract(target);
+                    content = [.. "OpenSix replaced this entry. "u8.ToArray().Concat(content).Take(content.Length + 29)];
+                }
+                Rpf9Archive.Edit(copy, keys, [new Rpf9EntryEdit([target.Index], Rpf9Replacement.FromBytes(content))]);
+
+                using var edited = Rpf9Archive.Open(copy, keys);
+                Assert.Equal(target.Compression, edited.Entries[target.Index].Compression);
+                Assert.Equal(target.IsEncrypted, edited.Entries[target.Index].IsEncrypted);
+                Assert.Equal(content, edited.Extract(edited.Entries[target.Index]));
+                var after = Contents(edited);
+                Assert.All(before.Where(pair => pair.Key != target.Index), pair => Assert.Equal(pair.Value, after[pair.Key]));
+            }
+            finally
+            {
+                Directory.Delete(Path.GetDirectoryName(copy)!, recursive: true);
+            }
+        }
+    }
+
+    [Gta6GameFact]
+    public void OverwritesEntryDataInPlace()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        // common.rpf is 6 MB with many unencrypted zlib-compressed file entries - easy to read back and compare in full.
+        string copy = CopyReal("common.rpf");
+        try
+        {
+            long originalLength;
+            byte[] originalBytes;
+            Dictionary<int, string> before;
+            Rpf9Entry target;
+            byte[] content;
+            using (var archive = Rpf9Archive.Open(copy, keys))
+            {
+                originalLength = archive.Length;
+                before = Contents(archive);
+                target = archive.Entries
+                    .Where(e => !e.IsResource && !e.IsEncrypted && e.Compression != Rpf9Compression.Unknown && e.Size > 0)
+                    .OrderBy(e => e.Size).First();
+                content = archive.Extract(target);
+                content[0] = unchecked((byte)(content[0] + 1));
+            }
+            originalBytes = File.ReadAllBytes(copy);
+
+            Rpf9Archive.EditInPlace(copy, keys, [new Rpf9EntryEdit([target.Index], Rpf9Replacement.FromBytes(content))]);
+
+            var editedBytes = File.ReadAllBytes(copy);
+            Assert.Equal(originalLength, editedBytes.LongLength);
+            // Every byte outside the entry's slot is untouched - table, trailer and all other entries.
+            long slotEnd = target.Offset + target.StoredSize;
+            Assert.Equal(originalBytes.AsSpan(0, (int)target.Offset).ToArray(), editedBytes.AsSpan(0, (int)target.Offset).ToArray());
+            Assert.Equal(originalBytes.AsSpan((int)slotEnd).ToArray(), editedBytes.AsSpan((int)slotEnd).ToArray());
+
+            using var edited = Rpf9Archive.Open(copy, keys);
+            Assert.Equal(content, edited.Extract(edited.Entries[target.Index]));
+            Assert.Equal(target.Size, edited.Entries[target.Index].Size);
+            Assert.Equal(target.StoredSize, edited.Entries[target.Index].StoredSize);
+            Assert.Equal(target.Offset, edited.Entries[target.Index].Offset);
+            var after = Contents(edited);
+            Assert.All(before.Where(pair => pair.Key != target.Index), pair => Assert.Equal(pair.Value, after[pair.Key]));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(copy)!, recursive: true);
+        }
+    }
+
+    [Gta6GameFact]
+    public void RefusesInPlaceEditWhenReplacementIsTooBig()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        string copy = CopyReal("common.rpf");
+        try
+        {
+            using var archive = Rpf9Archive.Open(copy, keys);
+            // Pick a compressed entry whose slot is clearly smaller than the uncompressed size, so random bytes
+            // (which won't compress) can't fit.
+            var target = archive.Entries.First(e =>
+                !e.IsResource && !e.IsEncrypted && e.Compression != Rpf9Compression.None && e.Size > e.StoredSize * 2);
+            var random = new Random(0x5E6D);
+            var junk = new byte[target.Size];
+            random.NextBytes(junk);
+            Assert.ThrowsAny<InvalidOperationException>(() =>
+                Rpf9Archive.EditInPlace(copy, keys, [new Rpf9EntryEdit([target.Index], Rpf9Replacement.FromBytes(junk))]));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(copy)!, recursive: true);
+        }
+    }
+
+    // A resource of a nested archive replaced in place: the texture dictionary is written back (its own contents, with one
+    // pixel changed) into its slot inside the nested archive, whose bytes go back into the nested archive's slot. Every byte
+    // outside the resource's slot stays as it was: the top-level table, trailer and the nested archive's table included.
+    [Gta6GameFact]
+    public void ReplacesNestedResourcesInPlace()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        string copy = CopyReal("textures.rpf");
+        try
+        {
+            Rpf9Entry nestedEntry, target;
+            byte[] content;
+            Dictionary<int, string> before;
+            using (var archive = Rpf9Archive.Open(copy, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+            {
+                nestedEntry = archive.Entries.First(entry => entry.Path.EndsWith("ui_startup_textures.rpf", StringComparison.OrdinalIgnoreCase));
+                using var nested = archive.OpenNested(nestedEntry);
+                before = Contents(nested);
+                // The smallest texture dictionary with pixel data (a graphics section, so two or three streams), given data of
+                // the same size (so the same page flags) that compresses into any stream: .NET's zlib packs the game's own
+                // data a little less tightly than the game's compressor did, so its own contents would not fit.
+                target = nested.Entries.Where(entry => entry.IsResource && !entry.IsEncrypted && (entry.ResourceFlags!.Value >> 32 & 0xFFFFFFF0) > 0)
+                    .OrderBy(entry => entry.Size).First();
+                content = new byte[target.Size];
+                for (int i = 0; i < content.Length; i += 4096)
+                    content[i] = (byte)(i / 4096 + 1);
+            }
+            var original = File.ReadAllBytes(copy);
+            Rpf9Archive.EditInPlace(copy, keys,
+                [new Rpf9EntryEdit([nestedEntry.Index, target.Index], Rpf9Replacement.FromResource(content, target.ResourceFlags!.Value, target.Flags))]);
+
+            var edited = File.ReadAllBytes(copy);
+            Assert.Equal(original.Length, edited.Length);
+            long slotStart = nestedEntry.Offset + target.Offset, slotEnd = slotStart + target.StoredSize;
+            Assert.True(original.AsSpan(0, (int)slotStart).SequenceEqual(edited.AsSpan(0, (int)slotStart)));
+            Assert.True(original.AsSpan((int)slotEnd).SequenceEqual(edited.AsSpan((int)slotEnd)));
+
+            using var reopened = Rpf9Archive.Open(copy, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+            using var editedNested = reopened.OpenNested(reopened.Entries[nestedEntry.Index]);
+            Assert.Equal(content, editedNested.Extract(editedNested.Entries[target.Index]));
+            // The game reads each stream where and as long as its own records say: every stream keeps its start and exact
+            // length, and inflates from exactly those bytes.
+            using (var originalArchive = Rpf9Archive.Open(Path.Combine(Gta6Folder, "textures.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+            using (var originalNested = originalArchive.OpenNested(originalArchive.Entries[nestedEntry.Index]))
+                Assert.Equal(originalNested.ResourceStreams(originalNested.Entries[target.Index]), editedNested.ResourceStreams(editedNested.Entries[target.Index]));
+            long slotData = nestedEntry.Offset + target.Offset;
+            foreach (var stream in editedNested.ResourceStreams(editedNested.Entries[target.Index]))
+            {
+                using var zlib = new System.IO.Compression.ZLibStream(new MemoryStream(edited, (int)(slotData + stream.Start), (int)stream.Length),
+                    System.IO.Compression.CompressionMode.Decompress);
+                var output = new MemoryStream();
+                zlib.CopyTo(output);
+                Assert.Equal(stream.Inflated, output.Length);
+            }
+            Assert.Equal((target.Offset, target.StoredSize, target.ResourceFlags), (editedNested.Entries[target.Index].Offset,
+                editedNested.Entries[target.Index].StoredSize, editedNested.Entries[target.Index].ResourceFlags));
+            var after = Contents(editedNested);
+            Assert.All(before.Where(pair => pair.Key != target.Index), pair => Assert.Equal(pair.Value, after[pair.Key]));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(copy)!, recursive: true);
+        }
+    }
+
+    // The game stores a resource as one zlib stream per memory chunk: Jason's T-shirt's 0xCB80-byte system section in one,
+    // its 0x57E70-byte graphics section as 0x50000 and 0x7E70; a head's 0x80000 graphics in one; a pair of shoes' 0x724B0
+    // as 0x70000 and 0x24B0.
+    [Theory]
+    [InlineData(0xCB80L, new long[] { 0xCB80 })]
+    [InlineData(0x57E70L, new long[] { 0x50000, 0x7E70 })]
+    [InlineData(0x80000L, new long[] { 0x80000 })]
+    [InlineData(0x724B0L, new long[] { 0x70000, 0x24B0 })]
+    [InlineData(0L, new long[0])]
+    public void SplitsResourceSectionsIntoTheGamesChunks(long size, long[] chunks) =>
+        Assert.Equal(chunks, Rpf9Archive.ResourceChunks(size));
+
+    // A zlib stream made to an exact length (empty blocks inside it fill the room) inflates from exactly that many bytes,
+    // ending with its Adler-32, for every length from the compressed size up; only room of 1 to 4 or 8 bytes over the best
+    // compression can't be filled, and another compression level is tried then.
+    [Fact]
+    public void MakesZlibStreamsOfAnExactLength()
+    {
+        var data = new byte[20000];
+        var random = new Random(3);
+        for (int i = 0; i < data.Length; i++)
+            data[i] = (byte)(random.Next(16) * (i % 7));
+        var smallest = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(smallest, new System.IO.Compression.ZLibCompressionOptions { CompressionLevel = 9 }, leaveOpen: true))
+            zlib.Write(data);
+        int made = 0;
+        var problems = new List<string>();
+        for (long length = smallest.Length; length < smallest.Length + 60; length++)
+        {
+            if (Rpf9Zlib.StreamOfLength(data, length) is not { } stream)
+            {
+                problems.Add($"{length - smallest.Length}: none");
+                continue;
+            }
+            made++;
+            try
+            {
+                using var inflater = new System.IO.Compression.ZLibStream(new MemoryStream(stream), System.IO.Compression.CompressionMode.Decompress);
+                var output = new MemoryStream();
+                inflater.CopyTo(output);
+                if (stream.LongLength != length || !output.ToArray().AsSpan().SequenceEqual(data))
+                    problems.Add($"{length - smallest.Length}: length {stream.LongLength}, inflated {output.Length}");
+                // The data comes first: a reader inflating only the first 2 KB (to tell the type, as OpenSix does) gets data.
+                Span<byte> head = stackalloc byte[16];
+                if (Rpf9Zlib.InflateHead(stream, Math.Min(2048, stream.Length), head) != 16 || !head.SequenceEqual(data.AsSpan(0, 16)))
+                    problems.Add($"{length - smallest.Length}: no data in the first bytes");
+            }
+            catch (InvalidDataException error)
+            {
+                problems.Add($"{length - smallest.Length}: {error.Message}");
+            }
+        }
+        Assert.True(made >= 50 && problems.All(problem => problem.EndsWith("none", StringComparison.Ordinal)),
+            $"{made} of 60 made; {string.Join("; ", problems)}");
+        Assert.Null(Rpf9Zlib.StreamOfLength(data, 100));
+    }
+
+    [Fact]
+    public void RecodesChangedDataWithTheOriginalStreamsMatches()
+    {
+        var data = new byte[40000];
+        var random = new Random(5);
+        for (int i = 0; i < data.Length; i++)
+            data[i] = (byte)(random.Next(24) * (i % 11));
+        var compressed = new MemoryStream();
+        using (var deflate = new System.IO.Compression.DeflateStream(compressed, System.IO.Compression.CompressionLevel.SmallestSize, leaveOpen: true))
+            deflate.Write(data);
+        var parsed = Rpf9Deflate.Parse(compressed.ToArray());
+        Assert.NotNull(parsed);
+        Assert.Equal(data, parsed.Output);
+
+        // A few scattered fields changed, as in a converted resource.
+        var changed = (byte[])data.Clone();
+        for (int at = 1000; at < changed.Length; at += 3001)
+            changed[at] ^= 0x5A;
+        foreach (var (input, slack) in new[] { (data, 1.01), (changed, 1.03) })
+        {
+            var recoded = Rpf9Deflate.Recode(parsed, input);
+            Assert.True(recoded.Bits < compressed.Length * 8 * slack, $"{recoded.Bits / 8} bytes against the original's {compressed.Length}");
+            // An empty final fixed-Huffman block after the last bit: BFINAL 1, BTYPE 01, then the 7-bit end code.
+            var bytes = new byte[recoded.Bytes.Length + 2];
+            recoded.Bytes.CopyTo(bytes, 0);
+            bytes[recoded.Bits / 8] |= (byte)(1 << (int)(recoded.Bits % 8));
+            bytes[(recoded.Bits + 1) / 8] |= (byte)(1 << (int)((recoded.Bits + 1) % 8));
+            var raw = new MemoryStream(bytes);
+            using var inflate = new System.IO.Compression.DeflateStream(raw, System.IO.Compression.CompressionMode.Decompress);
+            var output = new MemoryStream();
+            inflate.CopyTo(output);
+            Assert.Equal(input, output.ToArray());
+        }
+
+        // Given the original zlib stream, a stream of its exact length is made for the changed data; the unchanged data
+        // gives the original back.
+        var original = Rpf9Zlib.StreamOfLength(data, compressed.Length + 64)!;
+        Assert.Equal(original, Rpf9Zlib.StreamOfLength(data, original.Length, original));
+        var stream = Rpf9Zlib.StreamOfLength(changed, original.Length, original);
+        Assert.NotNull(stream);
+        using (var inflate = new System.IO.Compression.ZLibStream(new MemoryStream(stream), System.IO.Compression.CompressionMode.Decompress))
+        {
+            var output = new MemoryStream();
+            inflate.CopyTo(output);
+            Assert.Equal(changed, output.ToArray());
+        }
+    }
+
+    // A resource whose page flags differ from the entry's needs a table change, so it is refused in place.
+    [Gta6GameFact]
+    public void RefusesInPlaceResourcesWithOtherPageFlags()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        string copy = CopyReal("textures.rpf");
+        try
+        {
+            Rpf9Entry nestedEntry, target, other;
+            Rpf9Replacement replacement;
+            using (var archive = Rpf9Archive.Open(copy, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+            {
+                nestedEntry = archive.Entries.First(entry => entry.Path.EndsWith("ui_startup_textures.rpf", StringComparison.OrdinalIgnoreCase));
+                using var nested = archive.OpenNested(nestedEntry);
+                var resources = nested.Entries.Where(entry => entry.IsResource && !entry.IsEncrypted).OrderBy(entry => entry.Size).ToList();
+                target = resources[0];
+                other = resources.First(entry => entry.ResourceFlags != target.ResourceFlags);
+                replacement = nested.ReplacementFrom(other);
+            }
+            var original = File.ReadAllBytes(copy);
+            Assert.ThrowsAny<InvalidOperationException>(() =>
+                Rpf9Archive.EditInPlace(copy, keys, [new Rpf9EntryEdit([nestedEntry.Index, target.Index], replacement)]));
+            Assert.True(original.AsSpan().SequenceEqual(File.ReadAllBytes(copy)));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(copy)!, recursive: true);
+        }
+    }
+
+    [Gta6GameFact]
+    public void ReplacesResourcesInNestedArchives()
+    {
+        var keys = RealKeys.Value ?? throw new InvalidOperationException("No GTA VI keys.");
+        string copy = CopyReal("textures.rpf");
+        try
+        {
+            int nestedIndex;
+            Dictionary<int, string> before;
+            int target, source;
+            string sourceHash;
+            ulong sourceFlags;
+            Rpf9Replacement replacement;
+            using (var archive = Rpf9Archive.Open(copy, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+            {
+                var nestedEntry = archive.Entries.First(entry => entry.Path.EndsWith("ui_startup_textures.rpf", StringComparison.OrdinalIgnoreCase));
+                nestedIndex = nestedEntry.Index;
+                using var nested = archive.OpenNested(nestedEntry);
+                before = Contents(nested);
+                // The smallest texture dictionary gets the next smallest one's contents.
+                var resources = nested.Entries.Where(entry => entry.IsResource).OrderBy(entry => entry.Size).ToList();
+                target = resources[0].Index;
+                source = resources[1].Index;
+                sourceHash = before[source];
+                sourceFlags = resources[1].ResourceFlags!.Value;
+                replacement = nested.ReplacementFrom(resources[1]);
+            }
+            Rpf9Archive.Edit(copy, keys, [new Rpf9EntryEdit([nestedIndex, target], replacement)]);
+
+            using var edited = Rpf9Archive.Open(copy, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+            using var editedNested = edited.OpenNested(edited.Entries[nestedIndex]);
+            var after = Contents(editedNested);
+            Assert.Equal(sourceHash, after[target]);
+            Assert.Equal(sourceFlags, editedNested.Entries[target].ResourceFlags);
+            Assert.All(before.Where(pair => pair.Key != target), pair => Assert.Equal(pair.Value, after[pair.Key]));
+            // The texture dictionary still reads as one.
+            Assert.NotEmpty(OpenSix.Core.Formats.Gta6.Gta6TextureDictionary.Load(editedNested.Extract(editedNested.Entries[target]),
+                editedNested.Entries[target].ResourceFlags!.Value).Dictionary.Textures);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(copy)!, recursive: true);
+        }
+    }
 
     [Gta6ExecutableFact]
     public void FindsTheKeysInTheGameExecutable()

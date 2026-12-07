@@ -531,6 +531,10 @@ public sealed class Gta6PedMaterials
             uint kit = worn.GetValueOrDefault(Rpf9Names.Hash(parts[i].Name));
             for (int s = 0; s < parts[i].Shaders.Count && s < view.Shaders.Count; s++)
             {
+                // A diffuse texture the part embeds (a converted part's own) is what the game draws: it stays.
+                if (view.Shaders[s].Textures.TryGetValue(DrawableShader.DiffuseSampler, out var diffuse) &&
+                    parts[i].Model.EmbeddedTextures?.Textures.Any(texture => string.Equals(texture.Name, diffuse, StringComparison.OrdinalIgnoreCase)) == true)
+                    continue;
                 if (BaseColour(parts[i], s, database, maxSize, kit, allKits) is not { } colour)
                     continue;
                 var original = view.Shaders[s];
