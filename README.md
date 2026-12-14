@@ -62,7 +62,7 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 - **ASI Manager**: installs OpenSix's own open-source ASI loader (`dinput8.dll` for GTA V Legacy, `version.dll` for
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
 - **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a plugin for the
-  larp runner (`xinput1_4.dll`, in the download and as its own `OpenSix-ASI-Loader-GTA6` zip) that reads the `mods`
+  larp runner (`xinput1_4.dll`, in the download and as its own `OpenSix-GTA6-Mod-Loader` zip) that reads the `mods`
   folder, loads `*.asi` plugins from the game's `asi` folder and adds addon peds and vehicles, a GTA V to GTA VI model
   porter (**Tools > Port Model to GTA VI**, **Tools > Import GTA V Ped**) and a vehicle porter (beta, command line).
   Results in game are experimental.
@@ -83,9 +83,10 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 ## Download
 
 Every push to `main` is built by [GitHub Actions](https://github.com/mybugga/OpenSix/actions/workflows/build.yml).
-Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a zip. The ASI
+Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a zip. The game
 loaders are also there on their own: `OpenSix-ASI-Loader-GTAV-<version>.zip` (GTA V) and
-`OpenSix-ASI-Loader-GTA6-<version>.zip` (GTA VI through larp).
+`OpenSix-GTA6-Mod-Loader-<version>.zip` (GTA VI through larp: mods folder, ASI plugins, addon peds and
+vehicles).
 
 1. Download `OpenSix-<version>-win-x64.zip` from the latest release, or the `OpenSix-...-win-x64` artifact of the
    newest successful build on the Actions tab (you need to be signed in to GitHub to download artifacts).
@@ -143,14 +144,14 @@ src/OpenSix.Core        Formats, crypto and archive I/O (no UI)
 src/OpenSix.App         WPF desktop app
 src/OpenSix.Cli         Command-line tool
 tests/OpenSix.Core.Tests
-plugins/                C++ game plugins: ASI loaders, OpenSix.asi (mods folder), larp plugin, xmem.dll helper
+plugins/                C++ game plugins: GTA V ASI loader, OpenSix.asi (mods folder), GTA VI mod loader, xmem.dll
 docs/                   Feature checklist, release notes, licences and screenshots
 ```
 
 ### Releases
 
 Push a tag such as `v1.0.0`. The [Build workflow](.github/workflows/build.yml) builds the plugins and the app, runs the
-tests and publishes `OpenSix-1.0.0-win-x64.zip` and the two ASI loader zips as a GitHub release.
+tests and publishes `OpenSix-1.0.0-win-x64.zip` and the two loader zips as a GitHub release.
 
 ## Clean-room policy
 
