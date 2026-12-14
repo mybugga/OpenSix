@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
 </p>
 
-![OpenSix browsing GTA V's weapon models](docs/images/browser-gtav.png)
+![OpenSix browsing a GTA VI vehicle archive](docs/images/browser-gta6.png)
 
 ## What it is
 
@@ -33,12 +33,12 @@ keys: everything is read from your own copy of the game.
 
 | | |
 |---|---|
-| ![A GTA V car in the model viewer](docs/images/model-viewer.png) | ![A GTA V texture dictionary](docs/images/texture-viewer.png) |
-| Model viewer: fragments, drawables, LODs, skeletons and bounds | Texture viewer: preview, mip levels, export and replace |
-| ![handling.meta in the text viewer](docs/images/text-viewer.png) | ![An audio bank in the audio player](docs/images/audio-player.png) |
-| Text and metadata editor with folding and search | Audio player with WAV export |
-| ![A GTA V Enhanced car in the model viewer](docs/images/model-viewer-enhanced.png) | ![Browsing an Xbox Series archive](docs/images/browser-gta6.png) |
-| GTA V Enhanced resources | Read-only browsing of GTA VI (Xbox Series) archives |
+| ![A GTA VI car in the model viewer](docs/images/model-viewer-gta6.png) | ![Jason playing a melee clip in the animation previewer](docs/images/animation-previewer-gta6.png) |
+| Model viewer: a GTA VI car with its interior, LODs, skeleton and bounds | Animation previewer: GTA VI clips play on a matching, textured model |
+| ![GTA VI map blips in the texture viewer](docs/images/texture-viewer-gta6.png) | ![A GTA VI sound bank in the audio player](docs/images/audio-player-gta6.png) |
+| Texture viewer: list or grid, mip levels, export and replace | Audio player: GTA VI sound banks, with WAV export |
+| ![GTA VI metadata in the text viewer](docs/images/text-viewer-gta6.png) | ![The GTA VI mods and asi folders](docs/images/mods-folder-gta6.png) |
+| Text and metadata editor: GTA VI PSO as XML, with folding and search | Mods folder: edited copies, addon peds and vehicles, and ASI plugins, loaded by the OpenSix mod loader |
 
 ## Supported games
 
