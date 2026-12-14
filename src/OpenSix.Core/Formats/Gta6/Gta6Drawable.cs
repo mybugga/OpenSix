@@ -68,6 +68,8 @@ public sealed class Gta6Drawable
     /// </summary>
     public IReadOnlyDictionary<DrawableGeometry, Vector2[]> MaskTexCoords { get; private init; } =
         new Dictionary<DrawableGeometry, Vector2[]>(ReferenceEqualityComparer.Instance);
+    /// <summary>Where the texture dictionary the drawable's shader group embeds is in the resource; -1 when it has none.</summary>
+    public long EmbeddedTexturesAt { get; private init; } = -1;
     /// <summary>The collision bound a <c>.zdr</c> or <c>.zdd</c> drawable embeds (a composite, as in a <c>.zbn</c>); most have none.</summary>
     public CollisionBound? Bound { get; private init; }
     /// <summary>
@@ -118,7 +120,9 @@ public sealed class Gta6Drawable
 
         long skeletonAt = resource.Pointer(root[0x18..], optional: true);
         var skeleton = skeletonAt < 0 ? null : Gta6Skeleton.Read(resource, skeletonAt);
-        var (textures, shaders) = ReadShaderGroup(resource, resource.Pointer(root[0x10..], optional: true), name, issues);
+        long groupAt = resource.Pointer(root[0x10..], optional: true);
+        var (textures, shaders) = ReadShaderGroup(resource, groupAt, name, issues);
+        long embeddedAt = groupAt < 0 ? -1 : resource.Pointer(resource.Slice(groupAt, 0x20)[0x08..], optional: true);
 
         const int lodCount = 4;
         var skinBoneIds = new Dictionary<DrawableGeometry, uint[]>(ReferenceEqualityComparer.Instance);
@@ -154,7 +158,8 @@ public sealed class Gta6Drawable
         for (int lod = 0; lod < lodCount; lod++)
             model.Lods[lod].AddRange(lods[lod]);
         return new Gta6Drawable(name, dictionaryHash, model, skeleton, shaders, bounds, skinBoneIds, clusters, standIns)
-            { Bound = embeddedBound ? ReadBound(resource, offset, name, issues) : null, MaskTexCoords = maskTexCoords };
+            { Bound = embeddedBound ? ReadBound(resource, offset, name, issues) : null, MaskTexCoords = maskTexCoords,
+              EmbeddedTexturesAt = textures is { Textures.Count: > 0 } ? embeddedAt : -1 };
     }
 
     // A geometry whose cluster set has only streamed clusters: its own index buffer is then a coarse stand-in for them,

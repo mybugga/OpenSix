@@ -209,6 +209,9 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done.
       version.dll for Enhanced) and OpenSix.asi, which redirects archive loads to the "mods" folder by hooking the
       Windows file functions, so it does not depend on the game build **(new: also GTA V Enhanced)**
 - [x] ASI manager window (state detection, install/update/uninstall, "create mods folder" offer)
+- [x] GTA VI (larp) ASI loader: OpenSix's xinput1_4.dll beside larp.exe loads every `*.asi` in `<game>\asi` once larp
+      has mapped the game image (`larp-image-*`), with or without a mods folder; log in larp's `logs\opensix-asi.log`.
+      Installing mods support for GTA VI makes the `asi` folder **(new)**
 - [x] Package installer for `.oiv` packages, including formats 1.0 and 1.1 for GTA IV, EFLC and Max Payne 3,
       and formats 2.0–2.2 for GTA V. Legacy packages select a matching content section and use the game folder.
       The installer checks package sources before changing files and reports failures in its installation log. It restores

@@ -4,6 +4,7 @@
 
 #include "loader.h"
 
+#include <cstdint>
 #include <cwchar>
 
 #if defined(PROXY_DINPUT8)
@@ -46,6 +47,32 @@ static bool LoadRealDll()
     return true;
 }
 
+#if defined(PROXY_XINPUT)
+// Required for edited RPF9 archives whose TOC no longer matches the shipped trailer.
+//
+// The game engine ITSELF tolerates a mismatched trailer (verified 2026-12-09: with cdb attached
+// and sxd 0xe06d7363, a corrupted-trailer archive loads past every guard and reaches the account
+// picker). What kills the process without cdb is larp's own Rust wrapper: on a first-chance C++
+// exception that unwinds past a Rust frame, larp prints "fatal runtime error: Rust cannot catch
+// foreign exceptions" and aborts. That abort path is GATED on PEB->BeingDebugged == 0. With
+// BeingDebugged = 1 larp assumes a debugger will handle the exception and skips the abort; the
+// exception then propagates through SEH normally and the owning handler (D3D12Core, game engine,
+// etc.) catches it. Confirmed 2026-12-09: setting PEB+0x2 = 1 at DllMain lets a corrupted-trailer
+// archive load to the main menu, where without this patch larp died at ~38s every time.
+//
+// Side effects: anything in the process (game, larp, our plugin) that checks IsDebuggerPresent()
+// will see TRUE. The game has no observable behavior change; larp's foreign-exception path is
+// the one site that matters. Anti-debug checks that read PEB+0x2 (rare in single-player titles)
+// may change behavior; revisit if a feature breaks.
+static void SpoofDebuggerPresent()
+{
+    // x64: PEB pointer at [gs:0x60]. Avoid winternl.h / _TEB layout header.
+    BYTE* peb = reinterpret_cast<BYTE*>(__readgsqword(0x60));
+    if (peb)
+        peb[2] = 1;  // PEB+0x2 = BeingDebugged = TRUE
+}
+#endif
+
 BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH)
@@ -54,6 +81,7 @@ BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID)
         if (!LoadRealDll())
             return FALSE;
 #if defined(PROXY_XINPUT)
+        SpoofDebuggerPresent();
         ModsAttach();
 #else
         AsiLoaderAttach();

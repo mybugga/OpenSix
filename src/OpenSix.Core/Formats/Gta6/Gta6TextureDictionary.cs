@@ -95,6 +95,85 @@ public sealed class Gta6TextureDictionary
         return System.Text.Encoding.UTF8.GetString(end < 0 ? rest : rest[..end]);
     }
 
+    /// <summary>
+    /// Replaces a 2D texture's pixels in a texture dictionary resource, in place in <paramref name="data"/> (the resource's
+    /// inflated sections): <paramref name="bgra"/>, as large as the texture, is encoded in the texture's format with its mip
+    /// count and tiled into the texture's pixel data, so the resource keeps its layout and page flags. <paramref name="root"/>
+    /// is the dictionary's offset (0 for a texture dictionary; a drawable's for the textures it embeds).
+    /// </summary>
+    public static void ReplaceTexture(byte[] data, ulong resourceFlags, long root, string name, byte[] bgra, int width, int height)
+    {
+        var dictionary = new Gta6TextureDictionary(data, resourceFlags, root, readTextures: false);
+        dictionary.Replace(root, name, bgra, width, height);
+    }
+
+    /// <summary>
+    /// Replaces a texture a GTA VI drawable resource (<c>.zdr</c>, <c>.zdd</c>, <c>.zft</c>) embeds, in place in
+    /// <paramref name="data"/>, in every drawable of it that embeds a texture of that name (see <see cref="ReplaceTexture"/>);
+    /// gives how many were replaced.
+    /// </summary>
+    public static int ReplaceEmbeddedTexture(byte[] data, ulong resourceFlags, uint kind, string name, byte[] bgra, int width, int height)
+    {
+        var file = Gta6DrawableFile.Load(data, resourceFlags, kind);
+        int replaced = 0;
+        foreach (long at in file.Drawables.Where(d => d.EmbeddedTexturesAt >= 0 &&
+                     d.Model.EmbeddedTextures?.Textures.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)) == true)
+                     .Select(d => d.EmbeddedTexturesAt).Distinct())
+        {
+            ReplaceTexture(data, resourceFlags, at, name, bgra, width, height);
+            replaced++;
+        }
+        return replaced > 0 ? replaced : throw new InvalidDataException($"No drawable of the file embeds a texture {name}.");
+    }
+
+    Gta6TextureDictionary(byte[] data, ulong resourceFlags, long root, bool readTextures)
+    {
+        this.data = data;
+        systemSize = (long)(resourceFlags & 0xFFFFFFF0);
+        Issues = [];
+    }
+
+    void Replace(long root, string name, byte[] bgra, int width, int height)
+    {
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(Slice(root + 0x38, 2));
+        long list = Offset(BinaryPrimitives.ReadUInt64LittleEndian(Slice(root + 0x30, 8)));
+        for (int i = 0; i < count; i++)
+        {
+            long offset = Offset(BinaryPrimitives.ReadUInt64LittleEndian(Slice(list + i * 8, 8)));
+            var block = Slice(offset, TextureBlockSize);
+            if (!string.Equals(ReadName(Offset(BinaryPrimitives.ReadUInt64LittleEndian(block[0x30..]))), name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            int textureWidth = BinaryPrimitives.ReadUInt16LittleEndian(block[0x38..]);
+            int textureHeight = BinaryPrimitives.ReadUInt16LittleEndian(block[0x3A..]);
+            int depth = Math.Max(1, (int)BinaryPrimitives.ReadUInt16LittleEndian(block[0x3C..]));
+            byte dimension = block[0x3E], dxgi = block[0x3F], swizzle = block[0x40];
+            int levels = Math.Max(1, (int)block[0x42]);
+            int elementSize = BinaryPrimitives.ReadUInt16LittleEndian(block[0x0C..]);
+            if (dimension != 1 || depth != 1)
+                throw new NotSupportedException($"{name} is a cube map, volume or array; only plain 2D textures are replaced.");
+            if (swizzle != StandardSwizzle)
+                throw new NotSupportedException($"{name} uses swizzle mode {swizzle}, which OpenSix does not write.");
+            if (textureWidth != width || textureHeight != height)
+                throw new ArgumentException($"{name} is {textureWidth}x{textureHeight}, not {width}x{height}.");
+            if (dxgi is 95 or 96)
+                throw new NotSupportedException($"{name} is in BC6H, which OpenSix does not encode.");
+            var format = TextureDictionary.FromDxgi(dxgi, name);
+            var encoded = Imaging.TextureEncoder.Encode(name, width, height, bgra, format, levels);
+            int unit = encoded.IsBlockCompressed ? encoded.BlockSize : encoded.BytesPerPixel;
+            if (unit != elementSize)
+                throw new InvalidDataException($"{name} stores {elementSize}-byte elements for a {unit}-byte format.");
+            var layout = new Gta6SwizzleLayout(width, height, 1, levels, unit, encoded.IsBlockCompressed, volume: false);
+            long pixelsAt = Offset(BinaryPrimitives.ReadUInt64LittleEndian(block[0x18..]));
+            if (pixelsAt < 0 || pixelsAt > data.Length - layout.TotalSize)
+                throw new InvalidDataException($"{name}'s pixel data lies outside the resource.");
+            var pixels = data.AsSpan((int)pixelsAt, (int)layout.TotalSize);
+            for (int level = 0; level < levels; level++)
+                layout.Write(encoded.Data.AsSpan(encoded.GetLevelOffset(level), encoded.GetLevelSize(level)), level, 0, pixels);
+            return;
+        }
+        throw new InvalidDataException($"The texture {name} is not in the dictionary.");
+    }
+
     /// <summary>The name given to a texture known only by the joaat hash of its name.</summary>
     internal static string HashName(uint hash) => $"0x{hash:X8}";
 

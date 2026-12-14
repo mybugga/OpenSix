@@ -133,8 +133,14 @@ public sealed class Rpf9FileNode(Rpf9ArchiveNode owner, Rpf9Entry entry, Browser
     public override long? StoredSize => entry.Compression != Rpf9Compression.None ? entry.StoredSize : null;
     public override string Attributes => FileTypes.FormatAttributes(false, null, entry.Compression != Rpf9Compression.None, false);
 
-    public override byte[] Extract() => owner.Archive.Extract(entry);
-    internal override Stream OpenFile() => owner.Archive.OpenFile(entry);
+    /// <summary>
+    /// The contents an entry has outside its archive's table, when it has them: a GTA VI edit the game is pointed at when it
+    /// runs (the table still points at the old contents), so later edits and viewers start from the new ones.
+    /// </summary>
+    internal static Func<Rpf9FileNode, byte[]?>? EditedContents { get; set; }
+
+    public override byte[] Extract() => EditedContents?.Invoke(this) ?? owner.Archive.Extract(entry);
+    internal override Stream OpenFile() => EditedContents?.Invoke(this) is { } edited ? new MemoryStream(edited, writable: false) : owner.Archive.OpenFile(entry);
 
     /// <summary>A resource's system section (at most <paramref name="limit"/> bytes), without inflating its graphics section.</summary>
     internal byte[] ReadSystemData(int limit) => owner.Archive.ReadResourceSystemData(entry, limit);

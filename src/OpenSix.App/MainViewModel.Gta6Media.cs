@@ -67,7 +67,7 @@ public partial class MainViewModel
         try
         {
             var textures = Gta6TextureDictionary.Load(file.Extract(), flags);
-            new TextureViewerWindow(node.Name, textures.Dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: textures.Issues)
+            new TextureViewerWindow(node.Name, textures.Dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: textures.Issues, replaceInGame: Gta6DictionaryReplace(file))
                 { Owner = Application.Current.MainWindow }.Show();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
@@ -213,7 +213,7 @@ public partial class MainViewModel
         {
             var (dictionary, issues, count) = await Task.Run(() => ReadGta6TexturePack(path, names));
             StatusMessage = count > Gta6TexturePackShown ? $"{name} holds {count:N0} textures; the texture viewer shows the first {Gta6TexturePackShown:N0}." : "";
-            new TextureViewerWindow(name, dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: issues)
+            new TextureViewerWindow(name, dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: issues, replaceInGame: Gta6TexturePackReplace(path))
                 { Owner = Application.Current.MainWindow }.Show();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -337,7 +337,7 @@ public partial class MainViewModel
             if (audio.Tracks.Count == 0)
                 StatusMessage = $"{node.Name} has no sampled audio tracks.";
             else
-                OpenAudioViewer(node.Name, audio, Application.Current.MainWindow);
+                OpenAudioViewer(node.Name, audio, Application.Current.MainWindow, replaceSound: Gta6SoundReplace(node));
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {

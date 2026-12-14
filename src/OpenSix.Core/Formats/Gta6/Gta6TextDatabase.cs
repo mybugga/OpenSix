@@ -48,6 +48,147 @@ public sealed class Gta6TextDatabase
         return new Gta6TextDatabase(result);
     }
 
+    /// <summary>
+    /// A text database (inflated resource data) with <paramref name="labels"/> added (or, for labels it has, their text
+    /// replaced), in place of nothing it holds: the entries (16 bytes, a string pointer at +8) and their text go in two new
+    /// blocks after the data, the block table (with them) after those, all in the spare room of the system section, and
+    /// each label in a free slot of the map. The map is the game's swiss table keyed by the label itself: its group is
+    /// (label &gt;&gt; 7) mod the group count (then the next groups in turn), its control byte label &amp; 0x7F (global.zldbmt:
+    /// 36,819 of 36,888 labels sit in their first group). Pointers are a block index and an offset in it (offset &lt;&lt; 20).
+    /// </summary>
+    public static byte[] AddLabels(byte[] data, ulong flags, IReadOnlyDictionary<uint, string> labels)
+    {
+        var pso = Gta6Pso.LoadResource(data, flags);
+        if (TryRead(pso) == null)
+            throw new InvalidDataException("The resource is not a text database.");
+        var output = (byte[])data.Clone();
+        var resource = new Gta6Resource(data, flags);
+        long systemSize = resource.SystemSize;
+        var header = data.AsSpan(0, 0x60);
+        int structCount = BinaryPrimitives.ReadUInt16LittleEndian(header[0x48..]), enumCount = BinaryPrimitives.ReadUInt16LittleEndian(header[0x4A..]);
+        int blockCount = BinaryPrimitives.ReadUInt16LittleEndian(header[0x4C..]);
+
+        // The end of everything the data holds.
+        long end = 0x60;
+        void Extend(long at, long length) => end = Math.Max(end, at + length);
+        long structs = resource.Pointer(header[0x28..], optional: true), enums = resource.Pointer(header[0x30..], optional: true);
+        long table = resource.Pointer(header[0x38..]);
+        if (structs >= 0)
+            for (int i = 0; i < structCount; i++)
+            {
+                Extend(structs + i * 32, 32);
+                int members = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan((int)(structs + i * 32 + 30)));
+                if (members > 0)
+                    Extend(resource.Pointer(data.AsSpan((int)(structs + i * 32 + 16), 8)), members * 16L);
+            }
+        if (enums >= 0)
+            for (int i = 0; i < enumCount; i++)
+            {
+                Extend(enums + i * 24, 24);
+                long values = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)(enums + i * 24 + 16)));
+                if (values > 0)
+                    Extend(resource.Pointer(data.AsSpan((int)(enums + i * 24 + 8), 8)), values * 16);
+            }
+        Extend(table, blockCount * 16L);
+        foreach (var block in pso.Blocks)
+            Extend(block.Offset, block.Length);
+
+        var root = pso.Struct(pso.Blocks[pso.RootIndex - 1].TypeHash)!;
+        var map = root.Members[0];
+        long mapAt = pso.Blocks[pso.RootIndex - 1].Offset + map.Offset;
+        uint groups = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)mapAt)), count = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)mapAt + 4));
+        var storage = pso.Resolve(BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan((int)mapAt + 8))) ?? throw new InvalidDataException("The text database's map has no data.");
+        var group = pso.Struct(pso.Blocks[storage.Block - 1].TypeHash)!;
+        var (control, slots) = (group.Members[0], group.Members[1]);
+        var slot = Gta6Pso.Element(slots);
+        int stride = pso.SizeOf(slot);
+        var pair = pso.Struct(slot.Extra)!;
+        if (map.Owner.Entries[(int)(map.Extra >> 16)].Type != Gta6PsoType.Pointer)
+            throw new NotSupportedException("Only text databases whose labels point to entries can take new labels.");
+        // The entry and text types, from a label the map has.
+        var (_, used) = pso.SwissTableSlots(BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan((int)mapAt + 8)), groups);
+        if (used.Count == 0)
+            throw new NotSupportedException("An empty text database can't take new labels yet.");
+        var sample = pso.Resolve(BinaryPrimitives.ReadUInt64LittleEndian(pso.Block(used[0].Block)[(used[0].Offset + pair.Members[1].Offset)..]))
+            ?? throw new InvalidDataException("A label of the text database points nowhere.");
+        uint entryType = pso.Blocks[sample.Block - 1].TypeHash;
+        var entryInfo = pso.Struct(entryType) ?? throw new InvalidDataException("The text database's entry type is unknown.");
+        var textMember = entryInfo.Members.First(m => m.Type == Gta6PsoType.StringPointer);
+        var sampleText = pso.Resolve(BinaryPrimitives.ReadUInt64LittleEndian(pso.Block(sample.Block)[(sample.Offset + textMember.Offset)..]))
+            ?? throw new InvalidDataException("A text database entry has no text.");
+        uint charsType = pso.Blocks[sampleText.Block - 1].TypeHash;
+
+        // New blocks: the entries, then the text, then the block table.
+        var ordered = labels.ToList();
+        long entriesAt = (end + 15) & ~15L;
+        long textAt = (entriesAt + ordered.Count * (long)entryInfo.Size + 15) & ~15L;
+        var text = new List<byte>();
+        var textOffsets = new List<int>();
+        foreach (var (_, value) in ordered)
+        {
+            textOffsets.Add(text.Count);
+            text.AddRange(Encoding.UTF8.GetBytes(value));
+            text.Add(0);
+        }
+        long tableAt = (textAt + text.Count + 15) & ~15L;
+        long newEnd = tableAt + (blockCount + 2) * 16L;
+        if (newEnd > systemSize)
+            throw new NotSupportedException($"The text database has 0x{systemSize - end:X} bytes to spare; the new labels need 0x{newEnd - end:X}.");
+        int entriesBlock = blockCount + 1, textBlock = blockCount + 2;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            long entry = entriesAt + i * (long)entryInfo.Size;
+            Array.Clear(output, (int)entry, entryInfo.Size);
+            BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan((int)(entry + textMember.Offset)), (ulong)textOffsets[i] << 20 | (uint)textBlock);
+        }
+        text.ToArray().CopyTo(output, textAt);
+        data.AsSpan((int)table, blockCount * 16).CopyTo(output.AsSpan((int)tableAt));
+        void Record(int index, uint type, long at, long length)
+        {
+            var record = output.AsSpan((int)(tableAt + index * 16L), 16);
+            BinaryPrimitives.WriteUInt32LittleEndian(record, type);
+            BinaryPrimitives.WriteUInt32LittleEndian(record[4..], (uint)length);
+            BinaryPrimitives.WriteUInt64LittleEndian(record[8..], 0x5000_0000UL | (ulong)at);
+        }
+        Record(blockCount, entryType, entriesAt, ordered.Count * (long)entryInfo.Size);
+        Record(blockCount + 1, charsType, textAt, text.Count);
+        BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan(0x38), 0x5000_0000UL | (ulong)tableAt);
+        BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(0x4C), (ushort)(blockCount + 2));
+
+        // Each label in its slot: its own when the map has it, else the first free one from its group on.
+        long groupsAt = pso.Blocks[storage.Block - 1].Offset + storage.Offset;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            uint label = ordered[i].Key;
+            ulong pointer = (ulong)(i * entryInfo.Size) << 20 | (uint)entriesBlock;
+            long place = -1;
+            for (uint step = 0; step < groups && place < 0; step++)
+            {
+                long at = groupsAt + (long)((label >> 7) % groups + step) % groups * group.Size;
+                for (int j = 0; j < 16 && place < 0; j++)
+                {
+                    byte c = output[at + control.Offset + j];
+                    long slotAt = at + slots.Offset + j * stride;
+                    if ((c & 0x80) == 0 && BinaryPrimitives.ReadUInt32LittleEndian(output.AsSpan((int)(slotAt + pair.Members[0].Offset))) == label)
+                        place = slotAt;
+                }
+                for (int j = 0; j < 16 && place < 0; j++)
+                    if (output[at + control.Offset + j] == 0x80)
+                    {
+                        output[at + control.Offset + j] = (byte)(label & 0x7F);
+                        place = at + slots.Offset + j * stride;
+                        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan((int)(place + pair.Members[0].Offset)), label);
+                        count++;
+                    }
+            }
+            if (place < 0)
+                throw new InvalidDataException("The text database's map is full.");
+            BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan((int)(place + pair.Members[1].Offset)), pointer);
+        }
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan((int)mapAt + 4), count);
+        return output;
+    }
+
     static bool IsString(Gta6PsoMember member) =>
         member.Type is Gta6PsoType.StringPointer or Gta6PsoType.AtString or Gta6PsoType.StringMember;
 

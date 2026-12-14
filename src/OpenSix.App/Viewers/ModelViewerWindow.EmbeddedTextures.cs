@@ -9,6 +9,12 @@ namespace OpenSix.App.Viewers;
 
 public partial class ModelViewerWindow
 {
+    /// <summary>
+    /// For a game whose embedded textures are written at once (GTA VI, in Edit mode): the Embedded textures window offers
+    /// Replace, which calls this with the texture and the chosen image (see <see cref="TextureViewerWindow"/>'s replaceInGame).
+    /// </summary>
+    internal Func<Texture, string, Task<Texture?>>? ReplaceEmbeddedInGame { get; set; }
+
     internal void EnableEmbeddedTextureReplacement(string fileName, byte[] modelBytes, Func<bool> canEdit,
         Func<byte[]?> readCurrent, Func<byte[], string?> saveBack)
     {
@@ -120,8 +126,8 @@ public partial class ModelViewerWindow
         view.Click += (_, _) =>
         {
             if (SelectedTextures() is { Textures.Count: > 0 } dictionary)
-                new TextureViewerWindow(fileName, dictionary, null, settings, readOnlyGame: "Embedded textures", embeddedTextures: true)
-                    { Owner = this }.Show();
+                new TextureViewerWindow(fileName, dictionary, null, settings, readOnlyGame: "Embedded textures", embeddedTextures: true,
+                    replaceInGame: ReplaceEmbeddedInGame) { Owner = this }.Show();
         };
         export.Click += (_, _) =>
         {

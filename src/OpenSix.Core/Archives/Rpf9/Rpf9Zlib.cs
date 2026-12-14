@@ -208,16 +208,37 @@ internal static class Rpf9Zlib
     /// of <paramref name="stored"/>), exact length (to the end of its Adler-32 trailer) and inflated size. Null when the
     /// chain is not all zlib streams.
     /// </summary>
-    internal static List<(long Start, long Length, long Inflated)>? Streams(byte[] stored, long size)
+    internal static List<(long Start, long Length, long Inflated)>? Streams(byte[] stored, long size) =>
+        Chunks(stored, size) is { } chunks && chunks.All(chunk => chunk.Compressed)
+            ? [.. chunks.Select(chunk => (chunk.Start, chunk.Length, chunk.Inflated))]
+            : null;
+
+    /// <summary>
+    /// The chunks of a stored chain that inflates to <paramref name="size"/> bytes, as <see cref="Decode"/> reads them:
+    /// zlib streams (start, exact length, inflated size) and chunks stored as they are (64 KB of the output, or the
+    /// rest, where compressing did not pay, e.g. the encrypted tail of a .psin). Null when the chain does not decode
+    /// to that size.
+    /// </summary>
+    internal static List<(long Start, long Length, long Inflated, bool Compressed)>? Chunks(byte[] stored, long size)
     {
         ArchivePayloadRead read = (at, buffer) => stored.AsSpan((int)at, buffer.Length).CopyTo(buffer);
-        var streams = new List<(long, long, long)>();
+        var streams = new List<(long, long, long, bool)>();
         var buffer = new byte[64 * 1024];
         long position = 0, produced = 0;
         while (produced < size)
         {
-            if (position + 2 > stored.Length || !IsHeader(stored.AsSpan((int)position, 2)))
+            if (position + 2 > stored.Length)
                 return null;
+            if (!IsHeader(stored.AsSpan((int)position, 2)))
+            {
+                long raw = Math.Min(OutputChunkSize, size - produced);
+                if (position + raw > stored.Length)
+                    return null;
+                streams.Add((position, raw, raw, false));
+                produced += raw;
+                position = (position + raw + 15) & ~15L;
+                continue;
+            }
             var source = new ChunkSource(read, position, stored.Length - position);
             uint adler = 1;
             long inflated = 0;
@@ -231,7 +252,7 @@ internal static class Rpf9Zlib
                 }
             }
             long length = FindExactEnd(read, position, source, adler);
-            streams.Add((position, length, inflated));
+            streams.Add((position, length, inflated, true));
             produced += inflated;
             position = (position + length + 15) & ~15L;
         }

@@ -30,14 +30,92 @@ public sealed class ModsFolder(string gameRoot)
     /// <summary>The game folder holds GTA V Enhanced (GTA5_Enhanced.exe) rather than Legacy.</summary>
     public bool IsEnhanced => File.Exists(Path.Combine(GameRoot, "GTA5_Enhanced.exe"));
 
-    /// <summary>A mods plugin is present in the game folder (OpenIV checks only for OpenIV.asi; OpenSix.asi counts too).</summary>
-    public bool IsPluginInstalled => LoadedByRunner || ModsPluginFiles.Any(f => File.Exists(Path.Combine(GameRoot, f)));
+    /// <summary>
+    /// A mods plugin is present (OpenIV checks only for OpenIV.asi; OpenSix.asi counts too). For a game a runner starts
+    /// (GTA VI), OpenSix's plugin beside the runner: <see cref="IsRunnerPluginInstalled"/>.
+    /// </summary>
+    public bool IsPluginInstalled => LoadedByRunner ? IsRunnerPluginInstalled : ModsPluginFiles.Any(f => File.Exists(Path.Combine(GameRoot, f)));
 
     /// <summary>
-    /// The game is run by a program that reads the mods folder itself, so no plugin goes in the game folder: GTA VI, run
-    /// on PC through Darner, opens <c>mods\&lt;path&gt;</c> in place of any file of its package that has a copy there.
+    /// The game is run by another program, and the plugin that makes it read the mods folder goes beside that program, not
+    /// in the game folder: GTA VI, run on PC by larp, with OpenSix's <see cref="RunnerPluginFile"/> beside larp.exe. It
+    /// opens <c>mods\&lt;path&gt;</c> in place of any file of the game's package that has a copy there, and applies the
+    /// redirects and additions OpenSix writes (<c>mods\opensix-redirects.txt</c>).
     /// </summary>
     public bool LoadedByRunner { get; init; }
+
+    /// <summary>OpenSix's plugin for larp: it stands in for the system's XInput DLL, which larp.exe loads from its own folder.</summary>
+    public const string RunnerPluginFile = "xinput1_4.dll";
+
+    /// <summary>Where the runner's program is (larp's <c>bin</c> folder, with larp.exe), when known.</summary>
+    public string? RunnerFolder { get; set; }
+
+    /// <summary>OpenSix's plugin is beside the runner (another program's <see cref="RunnerPluginFile"/> doesn't count).</summary>
+    public bool IsRunnerPluginInstalled => RunnerFolder != null && IsOpenSixRunnerPlugin(Path.Combine(RunnerFolder, RunnerPluginFile));
+
+    /// <summary>Whether a file is OpenSix's larp plugin: it names the manifest it reads (<c>opensix-redirects.txt</c>, UTF-16).</summary>
+    public static bool IsOpenSixRunnerPlugin(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length > 64 << 20)
+                return false;
+            var marker = System.Text.Encoding.Unicode.GetBytes("opensix-redirects.txt");
+            return File.ReadAllBytes(path).AsSpan().IndexOf(marker) >= 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Where OpenSix's runner plugin loads *.asi plugins from (<c>&lt;game&gt;\asi</c>), once the runner has mapped the game.
+    /// Without this folder it loads none.
+    /// </summary>
+    public string RunnerAsiFolder => Path.Combine(GameRoot, "asi");
+
+    /// <summary>
+    /// Puts OpenSix's plugin (<paramref name="plugin"/>) beside the runner, and makes the mods folder and the
+    /// <see cref="RunnerAsiFolder"/>. Another program's <see cref="RunnerPluginFile"/> there is kept as
+    /// <c>xinput1_4.dll.opensix-backup</c> (once). Fails while the runner is running (the file is in use).
+    /// </summary>
+    public void InstallRunnerPlugin(string plugin)
+    {
+        if (RunnerFolder == null)
+            throw new InvalidOperationException("The runner's folder is not known.");
+        string target = Path.Combine(RunnerFolder, RunnerPluginFile);
+        if (File.Exists(target) && !IsOpenSixRunnerPlugin(target))
+        {
+            string backup = target + ".opensix-backup";
+            if (!File.Exists(backup))
+                File.Copy(target, backup);
+        }
+        File.Copy(plugin, target, overwrite: true);
+        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(RunnerAsiFolder);
+    }
+
+    /// <summary>The folder of a running larp.exe, if one runs: the runner, found without asking.</summary>
+    public static string? FindRunningRunner()
+    {
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("larp"))
+        {
+            try
+            {
+                if (process.MainModule?.FileName is { } exe)
+                    return Path.GetDirectoryName(exe);
+            }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+        return null;
+    }
 
     public bool IsAsiLoaderInstalled => File.Exists(Path.Combine(GameRoot, AsiLoaderFile));
 
@@ -135,10 +213,11 @@ public sealed class ModsFolder(string gameRoot)
 
     /// <summary>
     /// Editing a game archive outside the mods folder is blocked only when the user opted in to "edit only in mods",
-    /// a mods plugin is installed, and the archive is an RPF in the game folder but not in mods.
+    /// a mods plugin is installed (for a game a runner starts, GTA VI, whether or not it is), and the archive is in the
+    /// game folder but not in mods.
     /// </summary>
     public bool IsEditAllowed(string archiveLocation, bool notifyOutsideMods, bool editOnlyInMods) =>
-        !(IsPluginInstalled && notifyOutsideMods && editOnlyInMods && IsInGame(archiveLocation) && !IsInMods(archiveLocation));
+        !((LoadedByRunner || IsPluginInstalled) && notifyOutsideMods && editOnlyInMods && IsInGame(archiveLocation) && !IsInMods(archiveLocation));
 
     /// <summary>
     /// The mods copy of update.rpf is outdated when the [VERSION_NUMBER] in common\data\version.txt differs from the

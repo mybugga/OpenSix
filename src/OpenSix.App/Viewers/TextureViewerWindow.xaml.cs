@@ -46,6 +46,7 @@ public partial class TextureViewerWindow : Window
     readonly Func<byte[], string?>? saveBack;
     readonly AppSettings settings;
     readonly string? readOnlyGame;
+    readonly Func<Texture, string, Task<Texture?>>? replaceInGame;
     readonly bool embeddedTextures;
     readonly Func<byte[]> serialize;
     readonly Action<Texture>? validateTexture;
@@ -61,12 +62,19 @@ public partial class TextureViewerWindow : Window
     bool changingPreviewChoices;
 
     /// <param name="saveBack">Writes the saved dictionary to where it came from and returns an error message or null.</param>
+    /// <param name="replaceInGame">
+    /// With <paramref name="readOnlyGame"/>: the viewer offers Replace only, and a texture is written at once by this (the
+    /// texture and the chosen image file), which gives the texture to show in its place, or null when nothing was written
+    /// (it tells the user why itself). For GTA VI, whose files are changed only as copies in the "mods" folder.
+    /// </param>
     public TextureViewerWindow(string fileName, TextureDictionary dictionary, Func<byte[], string?>? saveBack, AppSettings settings,
         string? readOnlyGame = null, IReadOnlyList<string>? issues = null, Func<byte[]>? serialize = null,
         IReadOnlyList<TextureFormat>? editorFormats = null, Action<Texture>? validateTexture = null,
-        Func<Texture, bool>? canReplaceEmbedded = null, bool embeddedTextures = false, bool allowLegacyDdsVolumesAndCubemaps = false)
+        Func<Texture, bool>? canReplaceEmbedded = null, bool embeddedTextures = false, bool allowLegacyDdsVolumesAndCubemaps = false,
+        Func<Texture, string, Task<Texture?>>? replaceInGame = null)
     {
         this.readOnlyGame = readOnlyGame;
+        this.replaceInGame = replaceInGame;
         InitializeComponent();
         this.embeddedTextures = embeddedTextures;
         WindowDimensions.Apply(this, embeddedTextures ? settings.EmbeddedTextureEditorWidth : settings.TextureEditorWidth,
@@ -104,6 +112,13 @@ public partial class TextureViewerWindow : Window
             foreach (var control in editControls)
                 control.Visibility = Visibility.Collapsed;
             CancelButton.Content = "Close";
+            if (replaceInGame != null)
+            {
+                TextureActions.Visibility = Visibility.Visible;
+                foreach (var control in new UIElement[] { PropertiesButton, RenameButton, RemoveButton })
+                    control.Visibility = Visibility.Collapsed;
+                ReplaceButton.ToolTip = "Replace this texture with an image of the same size (written to the copy in the \"mods\" folder).";
+            }
         }
         else if (canReplaceEmbedded != null)
         {

@@ -61,9 +61,11 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   plugin while the originals stay untouched.
 - **ASI Manager**: installs OpenSix's own open-source ASI loader (`dinput8.dll` for GTA V Legacy, `version.dll` for
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
-- **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a mods redirect
-  plugin for the larp runner (`plugins/gta6-larp/xinput1_4.dll` in the download), and a GTA V to GTA VI model converter
-  with **Tools > Import GTA V Ped**. Results in game are experimental.
+- **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a plugin for the
+  larp runner (`xinput1_4.dll`, in the download and as its own `OpenSix-ASI-Loader-GTA6` zip) that reads the `mods`
+  folder, loads `*.asi` plugins from the game's `asi` folder and adds addon peds and vehicles, a GTA V to GTA VI model
+  porter (**Tools > Port Model to GTA VI**, **Tools > Import GTA V Ped**) and a vehicle porter (beta, command line).
+  Results in game are experimental.
 - **Package installer** for `.oiv` packages (format 2.x for GTA V, 1.x for GTA IV, EFLC and Max Payne 3), with
   pre-flight checks and an installation log.
 - **Viewers and editors**
@@ -81,7 +83,9 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 ## Download
 
 Every push to `main` is built by [GitHub Actions](https://github.com/mybugga/OpenSix/actions/workflows/build.yml).
-Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a zip.
+Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a zip. The ASI
+loaders are also there on their own: `OpenSix-ASI-Loader-GTAV-<version>.zip` (GTA V) and
+`OpenSix-ASI-Loader-GTA6-<version>.zip` (GTA VI through larp).
 
 1. Download `OpenSix-<version>-win-x64.zip` from the latest release, or the `OpenSix-...-win-x64` artifact of the
    newest successful build on the Actions tab (you need to be signed in to GitHub to download artifacts).
@@ -139,14 +143,14 @@ src/OpenSix.Core        Formats, crypto and archive I/O (no UI)
 src/OpenSix.App         WPF desktop app
 src/OpenSix.Cli         Command-line tool
 tests/OpenSix.Core.Tests
-plugins/                C++ game plugins: ASI loader, OpenSix.asi (mods folder), larp mods redirect, xmem.dll helper
+plugins/                C++ game plugins: ASI loaders, OpenSix.asi (mods folder), larp plugin, xmem.dll helper
 docs/                   Feature checklist, release notes, licences and screenshots
 ```
 
 ### Releases
 
 Push a tag such as `v1.0.0`. The [Build workflow](.github/workflows/build.yml) builds the plugins and the app, runs the
-tests and publishes `OpenSix-1.0.0-win-x64.zip` as a GitHub release.
+tests and publishes `OpenSix-1.0.0-win-x64.zip` and the two ASI loader zips as a GitHub release.
 
 ## Clean-room policy
 

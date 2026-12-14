@@ -198,49 +198,66 @@ public static class TextureEncoder
 
     static byte Average(long sum, long weight) => (byte)((sum + weight / 2) / weight);
 
+    // Rows of blocks are independent: large textures (vehicle atlases of 8192 pixels) are encoded on every core.
     static void EncodeBlocks(ReadOnlySpan<byte> pixels, int width, int height, TextureFormat format, Span<byte> output)
     {
         int blockSize = format is TextureFormat.DXT1 or TextureFormat.ATI1 ? 8 : 16;
-        Span<Vector4> block = stackalloc Vector4[16];
-        for (int by = 0, offset = 0; by < height; by += 4)
-            for (int bx = 0; bx < width; bx += 4, offset += blockSize)
-            {
-                for (int y = 0; y < 4; y++)
-                    for (int x = 0; x < 4; x++)
-                    {
-                        int p = (Math.Min(by + y, height - 1) * width + Math.Min(bx + x, width - 1)) * 4;
-                        block[y * 4 + x] = new Vector4(pixels[p], pixels[p + 1], pixels[p + 2], pixels[p + 3]);
-                    }
+        int rowBytes = (width + 3) / 4 * blockSize, rows = (height + 3) / 4;
+        if (rows * rowBytes < 1 << 20)
+        {
+            for (int row = 0; row < rows; row++)
+                EncodeBlockRow(pixels, width, height, format, row, output.Slice(row * rowBytes, rowBytes));
+            return;
+        }
+        var source = pixels.ToArray();
+        var target = new byte[rows * rowBytes];
+        Parallel.For(0, rows, row => EncodeBlockRow(source, width, height, format, row, target.AsSpan(row * rowBytes, rowBytes)));
+        target.CopyTo(output);
+    }
 
-                var encoded = output.Slice(offset, blockSize);
-                switch (format)
+    static void EncodeBlockRow(ReadOnlySpan<byte> pixels, int width, int height, TextureFormat format, int row, Span<byte> output)
+    {
+        int blockSize = format is TextureFormat.DXT1 or TextureFormat.ATI1 ? 8 : 16;
+        Span<Vector4> block = stackalloc Vector4[16];
+        int by = row * 4;
+        for (int bx = 0, offset = 0; bx < width; bx += 4, offset += blockSize)
+        {
+            for (int y = 0; y < 4; y++)
+                for (int x = 0; x < 4; x++)
                 {
-                    case TextureFormat.DXT1:
-                        EncodeColorBlock(block, encoded, allowTransparency: true);
-                        break;
-                    case TextureFormat.DXT3:
-                        ulong alpha = 0;
-                        for (int i = 0; i < 16; i++)
-                            alpha |= (ulong)Scale((int)block[i].W, 15) << (i * 4);
-                        BinaryPrimitives.WriteUInt64LittleEndian(encoded, alpha);
-                        EncodeColorBlock(block, encoded[8..], allowTransparency: false);
-                        break;
-                    case TextureFormat.DXT5:
-                        EncodeChannelBlock(block, 3, encoded);
-                        EncodeColorBlock(block, encoded[8..], allowTransparency: false);
-                        break;
-                    case TextureFormat.ATI1:
-                        EncodeChannelBlock(block, 2, encoded);
-                        break;
-                    case TextureFormat.ATI2:
-                        EncodeChannelBlock(block, 2, encoded);
-                        EncodeChannelBlock(block, 1, encoded[8..]);
-                        break;
-                    case TextureFormat.BC7:
-                        EncodeBc7Block(block, encoded);
-                        break;
+                    int p = (Math.Min(by + y, height - 1) * width + Math.Min(bx + x, width - 1)) * 4;
+                    block[y * 4 + x] = new Vector4(pixels[p], pixels[p + 1], pixels[p + 2], pixels[p + 3]);
                 }
+
+            var encoded = output.Slice(offset, blockSize);
+            switch (format)
+            {
+                case TextureFormat.DXT1:
+                    EncodeColorBlock(block, encoded, allowTransparency: true);
+                    break;
+                case TextureFormat.DXT3:
+                    ulong alpha = 0;
+                    for (int i = 0; i < 16; i++)
+                        alpha |= (ulong)Scale((int)block[i].W, 15) << (i * 4);
+                    BinaryPrimitives.WriteUInt64LittleEndian(encoded, alpha);
+                    EncodeColorBlock(block, encoded[8..], allowTransparency: false);
+                    break;
+                case TextureFormat.DXT5:
+                    EncodeChannelBlock(block, 3, encoded);
+                    EncodeColorBlock(block, encoded[8..], allowTransparency: false);
+                    break;
+                case TextureFormat.ATI1:
+                    EncodeChannelBlock(block, 2, encoded);
+                    break;
+                case TextureFormat.ATI2:
+                    EncodeChannelBlock(block, 2, encoded);
+                    EncodeChannelBlock(block, 1, encoded[8..]);
+                    break;
+                case TextureFormat.BC7:
+                    EncodeBc7Block(block, encoded);
+                    break;
             }
+        }
     }
 
     static void EncodeColorBlock(ReadOnlySpan<Vector4> block, Span<byte> output, bool allowTransparency)

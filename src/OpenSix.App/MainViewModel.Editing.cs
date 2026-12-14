@@ -70,7 +70,7 @@ public sealed partial class MainViewModel
 
     public bool IsReadMode => !IsEditMode;
 
-    bool SupportsEditMode => Game is null or { IsGtaV: true } or { UsesLegacyArchives: true } or { IsRdr2: true };
+    bool SupportsEditMode => Game is null or { IsGtaV: true } or { UsesLegacyArchives: true } or { IsRdr2: true } or { Kind: GameKind.GtaVi };
 
     /// <summary>RDR2's archives stay read-only as in OpenIV; its Edit mode only changes files in folders.</summary>
     bool EditsOnlyFolders => Game is { IsRdr2: true };
@@ -165,8 +165,11 @@ public sealed partial class MainViewModel
         (node is not FlatArchiveFolderNode || LegacyArchiveAt(Current)?.LoadedFormat != LegacyArchiveFormat.Img3);
 
     bool IsEditAllowed(BrowserNode location) =>
-        !IsArchiveLocation(location) || Mods == null
+        !(IsArchiveLocation(location) || Mods is { LoadedByRunner: true }) || Mods == null
         || Mods.IsEditAllowed(location.DisplayPath, settings.EditingOutOfModsFolderNotification, settings.AllowEditModeOnlyInModsFolder);
+
+    /// <summary>The user chose to edit only in the "mods" folder (Options): the game's own archives stay read-only.</summary>
+    bool EditOnlyInMods => settings.EditingOutOfModsFolderNotification && settings.AllowEditModeOnlyInModsFolder;
 
     /// <summary>The archive file on disk that contains a node (the outermost archive), or null.</summary>
     static ArchiveNode? TopArchive(BrowserNode? node) =>

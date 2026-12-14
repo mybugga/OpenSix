@@ -49,6 +49,40 @@ public class ModsFolderTests
     }
 
     [Fact]
+    public void GameFilesOfARunnerGameAreEditableUnlessEditOnlyInMods()
+    {
+        // GTA VI: the mods copy is recommended, not required; "edit only in mods" blocks the game's own files even before the
+        // runner's plugin is installed.
+        var game = MakeGame();
+        var mods = new ModsFolder(game) { LoadedByRunner = true };
+        var original = Path.Combine(game, "x64e.rpf");
+        Assert.True(mods.IsEditAllowed(original, notifyOutsideMods: true, editOnlyInMods: false));
+        Assert.True(mods.IsEditAllowed(original, false, true));
+        Assert.False(mods.IsEditAllowed(original, true, true));
+        Assert.True(mods.IsEditAllowed(Path.Combine(game, "mods", "x64e.rpf"), true, true));
+    }
+
+    [Fact]
+    public void RunnerPluginInstallMakesTheModsAndAsiFoldersAndKeepsAnotherXInput()
+    {
+        var game = MakeGame();
+        var runner = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        File.WriteAllBytes(Path.Combine(runner, ModsFolder.RunnerPluginFile), [1, 2, 3]);
+        var plugin = Path.Combine(runner, "plugin.dll");
+        File.WriteAllBytes(plugin, Encoding.Unicode.GetBytes("opensix-redirects.txt"));
+        var mods = new ModsFolder(game) { LoadedByRunner = true, RunnerFolder = runner };
+        Assert.False(mods.IsPluginInstalled);
+
+        mods.InstallRunnerPlugin(plugin);
+
+        Assert.True(mods.IsPluginInstalled);
+        Assert.True(Directory.Exists(mods.Root));
+        Assert.Equal(Path.Combine(game, "asi"), mods.RunnerAsiFolder);
+        Assert.True(Directory.Exists(mods.RunnerAsiFolder));
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(Path.Combine(runner, ModsFolder.RunnerPluginFile + ".opensix-backup")));
+    }
+
+    [Fact]
     public void CopyNeverOverwritesAndUpdateRpfVersionsCompare()
     {
         var game = MakeGame();

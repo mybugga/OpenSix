@@ -52,9 +52,9 @@ opensix_plugin(opensix_asi OpenSix .asi)
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
 add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def loader/loader.rc
-    larp/larp_mods.cpp opensix_asi/mods_redirect.cpp)
+    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp)
 target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll")
-target_link_libraries(larp_xinput PRIVATE minhook)
+target_link_libraries(larp_xinput PRIVATE minhook psapi)
 set_target_properties(larp_xinput PROPERTIES
     OUTPUT_NAME xinput1_4
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../artifacts/plugins/gta6-larp"
@@ -78,3 +78,7 @@ target_link_libraries(xmem PRIVATE kernel32)
 set_target_properties(xmem PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../artifacts/native"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/debug")
+
+# Test plugin for the larp ASI loader: says when it loads and whether the game image was there.
+add_library(test_asi SHARED tests/test_asi.cpp)
+set_target_properties(test_asi PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")

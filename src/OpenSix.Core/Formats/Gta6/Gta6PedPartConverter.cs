@@ -68,6 +68,12 @@ public sealed class Gta6PedPartOptions
     /// own further off, so the new garment bends as the old one did.
     /// </summary>
     public bool TransferWeights { get; init; } = true;
+    /// <summary>
+    /// Give every vertex the template's most common value for the vertex elements the source lacks (colours, extra texture
+    /// coordinates), not its nearest vertex's: the nearest vertex carries the template's own marks (masks, decals) onto
+    /// a part shaped differently (a dark patch on a forearm).
+    /// </summary>
+    public bool UniformTemplateElements { get; init; }
 }
 
 /// <summary>A converted part is larger than the sections or slot it has to fit.</summary>
@@ -340,7 +346,7 @@ public static partial class Gta6PedPartConverter
                     }
                 }
                 var positions = used.Select(vertex => mesh.Positions[vertex]).ToArray();
-                var raw = TransferFromTemplate(resource, layout, positions, geometryOffsets, templateLayouts, templateGeometries);
+                var raw = TransferFromTemplate(resource, layout, positions, geometryOffsets, templateLayouts, templateGeometries, options.UniformTemplateElements);
                 var encoded = Gta6GeometryWriter.Encode(layout, new Gta6GeometryWriter.Mesh
                 {
                     Positions = positions,
@@ -494,18 +500,35 @@ public static partial class Gta6PedPartConverter
 
     // A geometry (0x50): +08 vertex buffer {+08 size / 4; +18 data; +40 declaration}, +2C u16 bone count, +40 index buffer
     // descriptor {+00 index buffer {+08 size / 4; +18 data}; +08 u16 meshlets; +0A u16 triangles; +0C references << 8}.
-    static void PatchGeometry(Gta6Resource resource, byte[] patch, List<(byte[], Action<long>)> appended, List<(byte[], Action<long>)> graphics,
+    const int VertexBufferCopy = 0x50;
+
+    internal static void PatchGeometry(Gta6Resource resource, byte[] patch, List<(byte[], Action<long>)> appended, List<(byte[], Action<long>)> graphics,
         Dictionary<long, int> declarationUses, long geometry, Gta6GeometryWriter.Encoded encoded, int boneCount)
     {
         BinaryPrimitives.WriteUInt16LittleEndian(patch.AsSpan((int)geometry + 0x2C), (ushort)boneCount);
         long vertexBuffer = resource.PointerAt(geometry + 0x08);
-        BinaryPrimitives.WriteUInt32LittleEndian(patch.AsSpan((int)vertexBuffer + 0x08), (uint)(encoded.Vertices.Length / 4));
-        graphics.Add((encoded.Vertices, at => BinaryPrimitives.WriteUInt64LittleEndian(patch.AsSpan((int)vertexBuffer + 0x18), 0x6000_0000UL | (ulong)at)));
+        // The geometry keeps a copy of its vertex buffer's header at +50 (size +58, data +68, declaration +90: the same 0x48
+        // bytes in every geometry of the game's vehicles), which some of the game's passes read. Left as the template's, it
+        // pointed them at the template's old vertex data with the new indices: parts of a ported vehicle flickered, vanished
+        // and came back as the camera moved (sierra25, 2026-12-13). It follows the header.
+        long[] headers = resource.Slice(geometry + VertexBufferCopy, 0x48).SequenceEqual(resource.Slice(vertexBuffer, 0x48))
+            ? [vertexBuffer, geometry + VertexBufferCopy] : [vertexBuffer];
+        foreach (long header in headers)
+            BinaryPrimitives.WriteUInt32LittleEndian(patch.AsSpan((int)header + 0x08), (uint)(encoded.Vertices.Length / 4));
+        graphics.Add((encoded.Vertices, at =>
+        {
+            foreach (long header in headers)
+                BinaryPrimitives.WriteUInt64LittleEndian(patch.AsSpan((int)header + 0x18), 0x6000_0000UL | (ulong)at);
+        }));
         long declaration = resource.PointerAt(vertexBuffer + 0x40);
         if (declarationUses[declaration] == 1)
             encoded.Declaration.CopyTo(patch, declaration);
         else
-            appended.Add((encoded.Declaration, at => BinaryPrimitives.WriteUInt64LittleEndian(patch.AsSpan((int)vertexBuffer + 0x40), 0x5000_0000UL | (ulong)at)));
+            appended.Add((encoded.Declaration, at =>
+            {
+                foreach (long header in headers)
+                    BinaryPrimitives.WriteUInt64LittleEndian(patch.AsSpan((int)header + 0x40), 0x5000_0000UL | (ulong)at);
+            }));
 
         long descriptor = resource.PointerAt(geometry + 0x40);
         long indexBuffer = resource.PointerAt(descriptor);
@@ -608,7 +631,7 @@ public static partial class Gta6PedPartConverter
     }
 
     // The shader group (+10) embeds a texture dictionary at +08 when that dictionary has textures (+38 count).
-    static bool HasEmbeddedTextures(Gta6Resource resource, long drawable)
+    internal static bool HasEmbeddedTextures(Gta6Resource resource, long drawable)
     {
         long group = resource.PointerAt(drawable + 0x10);
         long dictionary = group < 0 ? -1 : resource.PointerAt(group + 0x08);
@@ -617,8 +640,8 @@ public static partial class Gta6PedPartConverter
 
     // Each new vertex takes the elements the writer does not compute from the template's nearest vertex whose geometry has
     // the element in the same format.
-    static Dictionary<int, byte[]> TransferFromTemplate(Gta6Resource resource, Gta6GeometryWriter.Layout layout, Vector3[] positions,
-        long[] geometryOffsets, Gta6GeometryWriter.Layout[] templateLayouts, List<DrawableGeometry> templateGeometries)
+    internal static Dictionary<int, byte[]> TransferFromTemplate(Gta6Resource resource, Gta6GeometryWriter.Layout layout, Vector3[] positions,
+        long[] geometryOffsets, Gta6GeometryWriter.Layout[] templateLayouts, List<DrawableGeometry> templateGeometries, bool uniform = false)
     {
         var raw = new Dictionary<int, byte[]>();
         var wanted = layout.Elements.Where(element => !Gta6GeometryWriter.IsComputed(element)).ToList();
@@ -636,8 +659,8 @@ public static partial class Gta6PedPartConverter
             for (int v = 0; v < templatePositions.Length; v++)
                 points.Add((templatePositions[v], i, v));
         }
-        var grid = new NearestGrid(points.Select(point => point.Position).ToArray());
-        var nearest = positions.Select(grid.Nearest).ToArray();
+        // Each vertex's nearest template vertex (not needed when every vertex takes the common value).
+        var nearest = uniform ? [] : positions.Select(new NearestGrid(points.Select(point => point.Position).ToArray()).Nearest).ToArray();
 
         var streams = new Dictionary<int, (ReadOnlyMemory<byte> Data, Dictionary<int, int> Offsets)>();
         foreach (int i in candidates)
@@ -651,6 +674,23 @@ public static partial class Gta6PedPartConverter
         foreach (var element in wanted)
         {
             var bytes = new byte[element.Stride * positions.Length];
+            if (uniform)
+            {
+                // The value most of the template's vertices have.
+                var counts = new Dictionary<string, (int Count, byte[] Value)>();
+                foreach (var (_, geometry, vertex) in points)
+                {
+                    var (data, offsets) = streams[geometry];
+                    var value = data.Span.Slice(offsets[element.Slot] + vertex * element.Stride, element.Stride).ToArray();
+                    string key = System.Convert.ToHexString(value);
+                    counts[key] = (counts.GetValueOrDefault(key).Count + 1, value);
+                }
+                var common = counts.Values.MaxBy(entry => entry.Count).Value;
+                for (int v = 0; v < positions.Length; v++)
+                    common.CopyTo(bytes, v * element.Stride);
+                raw[element.Slot] = bytes;
+                continue;
+            }
             for (int v = 0; v < positions.Length; v++)
             {
                 var (_, geometry, vertex) = points[nearest[v]];
@@ -1035,13 +1075,13 @@ public static partial class Gta6PedPartConverter
         return result;
     }
 
-    static void Pad(List<byte> data, int alignment)
+    internal static void Pad(List<byte> data, int alignment)
     {
         while (data.Count % alignment != 0)
             data.Add(0);
     }
 
-    static void WriteVector(Span<byte> destination, Vector3 value)
+    internal static void WriteVector(Span<byte> destination, Vector3 value)
     {
         BinaryPrimitives.WriteSingleLittleEndian(destination, value.X);
         BinaryPrimitives.WriteSingleLittleEndian(destination[4..], value.Y);
@@ -1049,14 +1089,14 @@ public static partial class Gta6PedPartConverter
     }
 
     // A bounds corner as the game stores it: x, y, z, and x again.
-    static void WriteBox(Span<byte> destination, Vector3 value)
+    internal static void WriteBox(Span<byte> destination, Vector3 value)
     {
         WriteVector(destination, value);
         BinaryPrimitives.WriteSingleLittleEndian(destination[12..], value.X);
     }
 
     /// <summary>Nearest-point lookup over a fixed set of points, with a uniform grid.</summary>
-    sealed class NearestGrid
+    internal sealed class NearestGrid
     {
         readonly Vector3[] points;
         readonly Dictionary<(int, int, int), List<int>> cells = [];
@@ -1087,11 +1127,14 @@ public static partial class Gta6PedPartConverter
             float bestDistance = float.MaxValue;
             for (int ring = 0; ring < 4096; ring++)
             {
+                // Only the ring's shell: inside its x/y edges, just its top and bottom cells.
                 for (int x = cx - ring; x <= cx + ring; x++)
                     for (int y = cy - ring; y <= cy + ring; y++)
-                        for (int z = cz - ring; z <= cz + ring; z++)
+                    {
+                        bool edge = Math.Abs(x - cx) == ring || Math.Abs(y - cy) == ring;
+                        for (int z = cz - ring; z <= cz + ring; z += edge || ring == 0 ? 1 : 2 * ring)
                         {
-                            if (Math.Max(Math.Abs(x - cx), Math.Max(Math.Abs(y - cy), Math.Abs(z - cz))) != ring || !cells.TryGetValue((x, y, z), out var list))
+                            if (!cells.TryGetValue((x, y, z), out var list))
                                 continue;
                             foreach (int i in list)
                             {
@@ -1100,6 +1143,7 @@ public static partial class Gta6PedPartConverter
                                     (best, bestDistance) = (i, distance);
                             }
                         }
+                    }
                 // Anything in a further ring is at least ring * size away.
                 if (best >= 0 && MathF.Sqrt(bestDistance) <= ring * size)
                     break;

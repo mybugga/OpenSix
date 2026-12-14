@@ -30,6 +30,10 @@ internal readonly struct Gta6PsoNode
 
     public bool Exists => pso != null && (structure != null || member != null);
 
+    /// <summary>The member this node is a value of (null for a structure node), and where its bytes are.</summary>
+    public Gta6PsoMember? Member => member;
+    public (int Block, int Offset) Location => (block, at);
+
     /// <summary>The structure this node is, or null for a container or single value.</summary>
     public Gta6PsoStruct? Structure => structure;
 

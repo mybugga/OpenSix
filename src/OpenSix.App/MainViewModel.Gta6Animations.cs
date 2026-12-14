@@ -681,6 +681,8 @@ public sealed partial class MainViewModel
             }
         }
         var viewer = new ModelViewerWindow(node.Name, file, settings, databaseTextures) { Owner = Application.Current.MainWindow };
+        if (node is Rpf9FileNode model)
+            viewer.ReplaceEmbeddedInGame = Gta6EmbeddedReplace(model);
         if (file.Kind == Gta6DrawableFile.FragmentKind)
             ConfigureGta6VehicleAnimation(node, viewer);
         viewer.ConfigureAnimationLoading(owner => PickGta6Animation(owner, node));

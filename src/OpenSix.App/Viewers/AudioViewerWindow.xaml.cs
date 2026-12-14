@@ -45,7 +45,7 @@ public partial class AudioViewerWindow : Window
     static string FormatLength(double seconds) => TimeSpan.FromSeconds(Math.Floor(seconds)).ToString(@"m\:ss", CultureInfo.InvariantCulture);
 
     readonly AppSettings settings;
-    readonly AwcContainer audio;
+    AwcContainer audio;
     readonly Action<string>? exportOpenFormats;
     readonly MediaPlayer player = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -62,13 +62,16 @@ public partial class AudioViewerWindow : Window
     bool updatingPosition;
 
     public AudioViewerWindow(string fileName, AwcContainer audio, AppSettings settings, IReadOnlyList<AudioSearchTrack>? matches = null,
-        Action<string>? exportOpenFormats = null)
+        Action<string>? exportOpenFormats = null, Func<uint, string, Task<AwcContainer?>>? replaceSound = null)
     {
         InitializeComponent();
         this.settings = settings;
         this.audio = audio;
         this.fileName = fileName;
         this.exportOpenFormats = exportOpenFormats;
+        this.replaceSound = replaceSound;
+        ReplaceSoundButton.Visibility = ReplaceSoundItem.Visibility = ReplaceSoundSeparator.Visibility =
+            replaceSound == null ? Visibility.Collapsed : Visibility.Visible;
         ExportOpenFormatsButton.Visibility = exportOpenFormats == null ? Visibility.Collapsed : Visibility.Visible;
         ExportOpenFormatsSeparator.Visibility = ExportOpenFormatsButton.Visibility;
         if (matches != null)
@@ -533,6 +536,7 @@ public partial class AudioViewerWindow : Window
         ExportAllStereo.IsEnabled = ExportAllMono.IsEnabled = available && audio.CanPlayCombined;
         ExportStereo.IsEnabled = ExportMono.IsEnabled = ExportAllStereo.IsEnabled;
         ExportOpenFormatsButton.IsEnabled = available && exportOpenFormats != null;
+        ReplaceSoundButton.IsEnabled = ReplaceSoundItem.IsEnabled = available && replaceSound != null && choice is { TrackIndex: int, Midi: null };
         StopButton.IsEnabled = !closed && (preparing || playbackFile != null);
     }
 

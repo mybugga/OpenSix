@@ -151,7 +151,11 @@ public sealed record Gta6TargetHead(string Archive, string Name, ulong FaceTextu
 {
     public IReadOnlyList<string> MeshEntries => [Name + ".zdd", Name + "+hi.zdd", Name + "+lo.zdd"];
     public IReadOnlyList<string> IdentityEntries => [Name + ".zfid", Name + "_lod.zfid", Name + "_lod2.zfid", Name + "_lod3.zfid"];
-    public string EyesEntry => Name + "_eyes+hi.zdd";
+    // The player heads are named "..._m" and the eyes "..._m_eyes+hi"; cutscene heads are named "..._m_full" and the eyes
+    // "..._m_eyes_full+hi", with "_eyes" inserted before "_full".
+    public string EyesEntry => Name.EndsWith("_full", StringComparison.Ordinal)
+        ? Name[..^"_full".Length] + "_eyes_full+hi.zdd"
+        : Name + "_eyes+hi.zdd";
 }
 
 /// <summary>One row of an import plan: what the source gives and which entries of the target it replaces.</summary>

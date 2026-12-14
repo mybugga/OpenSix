@@ -19,6 +19,11 @@ public partial class TextureViewerWindow
 
     async void Replace_Click(object sender, RoutedEventArgs e)
     {
+        if (replaceInGame != null)
+        {
+            await ReplaceInGame();
+            return;
+        }
         if (readOnlyGame != null || importingTextures || Current is not { Texture: var original } ||
             (canReplaceEmbedded != null && (TextureList.SelectedItems.Count != 1 || !canReplaceEmbedded(original))))
             return;
@@ -31,6 +36,35 @@ public partial class TextureViewerWindow
         };
         if (dialog.ShowDialog(this) == true)
             await ReplaceTextureFileAsync(original, dialog.FileName);
+    }
+
+    // A game's own texture, written at once by the caller (GTA VI: to the copy in the "mods" folder).
+    async Task ReplaceInGame()
+    {
+        if (importingTextures || Current is not { Texture: var original } || replaceInGame == null)
+            return;
+        var dialog = new OpenFileDialog
+        {
+            Title = $"Replace {original.Name}",
+            Filter = "Images (*.png;*.dds;*.tga;*.bmp;*.jpg;*.jpeg)|*.png;*.dds;*.tga;*.bmp;*.jpg;*.jpeg",
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+        importingTextures = true;
+        try
+        {
+            if (await replaceInGame(original, dialog.FileName) is { } updated)
+            {
+                int index = dictionary.Textures.IndexOf(original);
+                if (index >= 0)
+                    dictionary.Textures[index] = updated;
+                Reload(updated.Name);
+            }
+        }
+        finally
+        {
+            importingTextures = false;
+        }
     }
 
     async Task ReplaceTextureFileAsync(Texture original, string path)

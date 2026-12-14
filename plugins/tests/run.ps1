@@ -80,6 +80,21 @@ Check "larp log lists the redirect" ((Get-Content "$work\larp\logs\opensix-mods.
 Remove-Item -Recurse -Force "$game\mods", "$work\larp\logs\opensix-mods.log"
 $output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
 Check "larp without a mods folder reads the originals" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system' -and -not (Test-Path "$work\larp\logs\opensix-mods.log"))
+Check "larp without an asi folder loads no plugins" (-not (Test-Path "$work\larp\logs\opensix-asi.log"))
+
+# ASI plugins in <game>\asi load once the game image is mapped, with no "mods" folder needed.
+$testAsi = Join-Path $repo "artifacts\plugins-build\test\test_asi.dll"
+New-Item -ItemType Directory -Force "$game\asi" | Out-Null
+Copy-Item $testAsi "$game\asi\test.asi"
+Copy-Item $testAsi "$work\larp\bin\larp-image-test.dll"
+$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+Write-Host "--- larp ASI loader"
+Write-Host $output.Trim()
+$asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw
+Write-Host $asiLog.Trim()
+Check "larp loads asi plugins after the game image" ($output -match 'asi test.asi \(image: yes\)')
+Check "larp asi log lists the plugin" ($asiLog -match 'larp-image-test.dll' -and $asiLog -match 'Loaded ".*\\asi\\test.asi"')
+Check "larp with asi plugins still reaches the system" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
 Remove-Item -Recurse -Force $work
 
 if ($failures -gt 0) { Write-Host "$failures failed"; exit 1 }

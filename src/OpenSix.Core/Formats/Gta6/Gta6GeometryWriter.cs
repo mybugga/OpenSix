@@ -9,7 +9,7 @@ namespace OpenSix.Core.Formats.Gta6;
 /// positions packed into 64 bits), and triangles split into meshlets of at most 128 vertices and 128 triangles. The
 /// reverse of <see cref="Gta6DrawableGeometry"/>.
 /// </summary>
-static class Gta6GeometryWriter
+public static class Gta6GeometryWriter
 {
     public const int SlotCount = 52;
     public const int PositionSlot = 0, NormalSlot = 4, WeightSlot = 16, IndexSlot = 20, TexCoordSlot = 28;
@@ -90,18 +90,21 @@ static class Gta6GeometryWriter
         if (count is < 1 or > 65536)
             throw new InvalidOperationException($"A GTA VI geometry holds 1 to 65,536 vertices, not {count:N0}.");
 
-        // Streams follow the header in slot order, back to back.
+        // Streams follow the header in slot order.
         var declaration = (byte[])layout.Declaration.Clone();
         var offsets = new Dictionary<int, int>();
         int at = StreamHeaderSize;
         for (int slot = 0; slot < SlotCount; slot++)
             BinaryPrimitives.WriteUInt32LittleEndian(declaration.AsSpan(slot * 4), StreamHeaderSize);
+        // Each stream starts on a 4-byte boundary (as the game's do after 1- and 2-byte blend indices).
         foreach (var element in layout.Elements)
         {
+            at = (at + 3) & ~3;
             offsets[element.Slot] = at;
             BinaryPrimitives.WriteUInt32LittleEndian(declaration.AsSpan(element.Slot * 4), (uint)at);
             at += element.Stride * count;
         }
+        at = (at + 3) & ~3;
         uint declared = BinaryPrimitives.ReadUInt32LittleEndian(declaration.AsSpan(DeclarationCount));
         BinaryPrimitives.WriteUInt32LittleEndian(declaration.AsSpan(DeclarationCount), (uint)count << 10 | (declared & 0x3FF));
         var data = new byte[at];

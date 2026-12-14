@@ -435,6 +435,64 @@ public sealed class Gta6Pso
         return sections;
     }
 
+    /// <summary>
+    /// A copy of a PSO file (PSIN first) with <paramref name="removed"/> bytes at <paramref name="at"/> in block
+    /// <paramref name="block"/> replaced by <paramref name="inserted"/>: the block's size in the PSIN table, the PSIN size,
+    /// the blocks after it (moved, as blocks lie one after another, each 16-byte aligned) and the CHKS chunk follow.
+    /// Pointers (block index and offset) into other blocks stay valid; <paramref name="pointers"/> gives the file offsets of
+    /// 64-bit pointers into this block past the change, which move with it.
+    /// </summary>
+    public static byte[] SpliceBlock(byte[] file, int block, int at, int removed, ReadOnlySpan<byte> inserted, IEnumerable<int>? pointers = null)
+    {
+        var pso = Load(file);
+        if (!file.AsSpan(0, 4).SequenceEqual("PSIN"u8))
+            throw new NotSupportedException("Only PSO files that start with PSIN can be resized.");
+        var info = pso.Blocks[block - 1];
+        if (at < 0 || removed < 0 || at + removed > info.Length)
+            throw new ArgumentOutOfRangeException(nameof(at));
+        int newLength = info.Length - removed + inserted.Length;
+        int oldPadded = (info.Length + 15) & ~15, newPadded = (newLength + 15) & ~15, delta = newPadded - oldPadded;
+        var output = new byte[file.Length + delta];
+        file.AsSpan(0, info.Offset + at).CopyTo(output);
+        inserted.CopyTo(output.AsSpan(info.Offset + at));
+        file.AsSpan(info.Offset + at + removed, info.Length - at - removed).CopyTo(output.AsSpan(info.Offset + at + inserted.Length));
+        file.AsSpan(info.Offset + oldPadded).CopyTo(output.AsSpan(info.Offset + newPadded));
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(8 + (block - 1) * 16 + 4), (uint)newLength);
+        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(4), (uint)(BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(4)) + delta));
+        int shift = inserted.Length - removed;
+        foreach (int place in pointers ?? [])
+        {
+            int moved = place >= info.Offset + oldPadded ? place + delta : place >= info.Offset + at + removed ? place + shift : place;
+            ulong pointer = BinaryPrimitives.ReadUInt64LittleEndian(output.AsSpan(moved));
+            if ((int)(pointer & 0xFFFFF) == block && (long)((pointer & ~(1UL << 63)) >> 20) >= at + removed)
+                BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan(moved), pointer + ((ulong)(long)shift << 20));
+        }
+        UpdateChecksum(output);
+        if (Load(output).ChecksumValid != true)
+            throw new InvalidDataException("The resized PSO file's checksum does not verify.");
+        return output;
+    }
+
+    /// <summary>Recomputes a PSO file's CHKS chunk (its size and checksum) after its data was edited; no-op without one.</summary>
+    public static void UpdateChecksum(byte[] data)
+    {
+        if (!Chunks(data).TryGetValue("CHKS", out var chunk))
+            return;
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(chunk.Start + 8), (uint)data.Length);
+        uint hash = ChecksumSeed;
+        for (int i = 0; i < data.Length; i++)
+        {
+            int value = i >= chunk.Start + 8 && i < chunk.Start + 16 ? 0 : (sbyte)data[i];
+            hash += (uint)value;
+            hash += hash << 10;
+            hash ^= hash >> 6;
+        }
+        hash += hash << 3;
+        hash ^= hash >> 11;
+        hash += hash << 15;
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(chunk.Start + 12), hash);
+    }
+
     // CHKS {u32 file size, u32 checksum} (big-endian): one-at-a-time hash of the whole file over signed bytes, seeded,
     // with those 8 bytes taken as zero.
     bool IsChecksumValid(int chunk)

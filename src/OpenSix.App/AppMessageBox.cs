@@ -34,6 +34,20 @@ public static class AppMessageBox
     public static MessageBoxResult Show(Window? owner, string text, string caption, MessageBoxButton button) =>
         Show(owner, text, caption, button, MessageBoxImage.None);
 
+    /// <summary>
+    /// A message with a check box under it (such as "Don't ask again"), in the app's own window in either appearance (Windows'
+    /// message box has no check box). <paramref name="isChecked"/> says whether it was ticked.
+    /// </summary>
+    public static MessageBoxResult Show(string text, string caption, MessageBoxButton button, MessageBoxImage image, string checkBoxText,
+        out bool isChecked)
+    {
+        var owner = Application.Current?.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive) ?? Application.Current?.MainWindow;
+        var window = new DarkMessageWindow(owner, text, caption, button, image, MessageBoxResult.None, checkBoxText);
+        var result = window.Ask();
+        isChecked = window.IsChecked;
+        return result;
+    }
+
     public static MessageBoxResult Show(Window? owner, string text, string caption, MessageBoxButton button, MessageBoxImage image,
         MessageBoxResult defaultResult = MessageBoxResult.None)
     {
@@ -50,9 +64,12 @@ public static class AppMessageBox
     sealed class DarkMessageWindow : Window
     {
         MessageBoxResult result;
+        readonly CheckBox? check;
+
+        public bool IsChecked => check?.IsChecked == true;
 
         public DarkMessageWindow(Window? owner, string text, string caption, MessageBoxButton button, MessageBoxImage image,
-            MessageBoxResult defaultResult)
+            MessageBoxResult defaultResult, string? checkBoxText = null)
         {
             if (owner is { IsVisible: true })
                 Owner = owner;
@@ -86,7 +103,18 @@ public static class AppMessageBox
                 DockPanel.SetDock(icon, Dock.Left);
                 body.Children.Add(icon);
             }
-            body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            var message = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            if (checkBoxText != null)
+            {
+                check = new CheckBox { Content = checkBoxText, Margin = new Thickness(0, 14, 0, 0) };
+                check.SetResourceReference(ForegroundProperty, "AppTextBrush");
+                var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                stack.Children.Add(message);
+                stack.Children.Add(check);
+                body.Children.Add(stack);
+            }
+            else
+                body.Children.Add(message);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             var choices = button switch

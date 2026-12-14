@@ -1,5 +1,7 @@
 # Builds OpenSix on GitHub: the C++ game plugins (CMake + MSVC), then the .NET app, runs the unit tests and uploads the
-# app as a build artifact. Pushing a tag such as v1.2.0 also publishes a GitHub release with the zipped app.
+# app as a build artifact, and each ASI loader as its own download (GTA V: dinput8.dll / version.dll and OpenSix.asi;
+# GTA VI: xinput1_4.dll for beside larp.exe). Pushing a tag such as v1.2.0 also publishes a GitHub release with the
+# zipped app and the two zipped loaders.
 name: Build
 
 on:
@@ -90,6 +92,47 @@ jobs:
           path: artifacts/publish/OpenSix
           if-no-files-found: error
 
+      - name: Stage the ASI loaders
+        shell: pwsh
+        run: |
+          $gtav = "artifacts/asi-loaders/OpenSix-ASI-Loader-GTAV"
+          $gta6 = "artifacts/asi-loaders/OpenSix-ASI-Loader-GTA6"
+          New-Item -ItemType Directory -Force $gtav, $gta6 | Out-Null
+          Copy-Item artifacts/plugins/gtav/dinput8.dll, artifacts/plugins/gtav/version.dll, artifacts/plugins/gtav/OpenSix.asi $gtav
+          Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll $gta6
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.md $gtav
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.md $gta6
+          @(
+            "OpenSix ASI loader for GTA V",
+            "",
+            "Copy into the GTA V game folder (beside GTA5.exe / GTA5_Enhanced.exe):",
+            "  GTA V Legacy:   dinput8.dll",
+            "  GTA V Enhanced: version.dll",
+            "Every *.asi in the game folder and in its asi subfolder is loaded; the log is asiloader.log.",
+            "OpenSix.asi (optional) makes the game prefer the archives in the game's ""mods"" folder."
+          ) | Set-Content "$gtav/README.txt"
+          @(
+            "OpenSix ASI loader and mods support for GTA VI (larp)",
+            "",
+            "Copy xinput1_4.dll beside larp.exe (larp's bin folder).",
+            "In the GTA VI game folder (larp's game_dir):",
+            "  asi\   every *.asi here loads once larp has mapped the game; log: larp's logs\opensix-asi.log",
+            "  mods\  files here are read in place of the game's own; log: larp's logs\opensix-mods.log",
+            "Each folder is optional: without it, that part does nothing."
+          ) | Set-Content "$gta6/README.txt"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenSix-ASI-Loader-GTAV-${{ steps.version.outputs.version }}
+          path: artifacts/asi-loaders/OpenSix-ASI-Loader-GTAV
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenSix-ASI-Loader-GTA6-${{ steps.version.outputs.version }}
+          path: artifacts/asi-loaders/OpenSix-ASI-Loader-GTA6
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -109,9 +152,22 @@ jobs:
           name: OpenSix-${{ needs.build.outputs.version }}-win-x64
           path: OpenSix
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenSix-ASI-Loader-GTAV-${{ needs.build.outputs.version }}
+          path: OpenSix-ASI-Loader-GTAV
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenSix-ASI-Loader-GTA6-${{ needs.build.outputs.version }}
+          path: OpenSix-ASI-Loader-GTA6
+
       - name: Zip
         shell: pwsh
-        run: Compress-Archive -Path OpenSix/* -DestinationPath "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip"
+        run: |
+          Compress-Archive -Path OpenSix/* -DestinationPath "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip"
+          Compress-Archive -Path OpenSix-ASI-Loader-GTAV/* -DestinationPath "OpenSix-ASI-Loader-GTAV-${{ needs.build.outputs.version }}.zip"
+          Compress-Archive -Path OpenSix-ASI-Loader-GTA6/* -DestinationPath "OpenSix-ASI-Loader-GTA6-${{ needs.build.outputs.version }}.zip"
 
       - uses: actions/checkout@v7
         with:
@@ -127,4 +183,5 @@ jobs:
           $notes = "source/docs/release-notes/${{ github.ref_name }}.md"
           $notesArgs = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
           gh release create "${{ github.ref_name }}" "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip" `
+            "OpenSix-ASI-Loader-GTAV-${{ needs.build.outputs.version }}.zip" "OpenSix-ASI-Loader-GTA6-${{ needs.build.outputs.version }}.zip" `
             --repo "${{ github.repository }}" --title "OpenSix ${{ needs.build.outputs.version }}" @notesArgs

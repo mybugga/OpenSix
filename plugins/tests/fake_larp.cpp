@@ -20,6 +20,19 @@ static std::string FirstLine(HANDLE file)
 
 int wmain(int argc, wchar_t** argv)
 {
+    // With larp-image-test.dll beside it, maps that as larp maps the game image, a moment after start-up, then gives the
+    // ASI loader time to load asi\test.asi.
+    wchar_t image[MAX_PATH];
+    DWORD length = GetModuleFileNameW(nullptr, image, ARRAYSIZE(image));
+    wchar_t* slash = wcsrchr(image, L'\\');
+    if (length && slash && wcscpy_s(slash + 1, ARRAYSIZE(image) - (slash + 1 - image), L"larp-image-test.dll") == 0 &&
+        GetFileAttributesW(image) != INVALID_FILE_ATTRIBUTES)
+    {
+        Sleep(300);
+        LoadLibraryW(image);
+        for (int i = 0; i < 100 && !GetModuleHandleW(L"test.asi"); i++)
+            Sleep(50);
+    }
     for (int i = 1; i < argc; i++)
     {
         HANDLE file = CreateFile2(argv[i], GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, nullptr);

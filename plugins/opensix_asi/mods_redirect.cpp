@@ -25,8 +25,11 @@ FILE* g_log;
 std::mutex g_logLock;
 std::set<std::wstring> g_logged;
 
-void LogV(const wchar_t* format, va_list args)
-{
+// noexcept: these logging paths acquire std::mutex, which throws std::system_error
+// when the OS mutex op fails. A throw escaping out of our hook into game code aborts
+// larp via the Rust wrapper, so logging must swallow every exception.
+void LogV(const wchar_t* format, va_list args) noexcept
+try {
     if (!g_log)
         return;
     SYSTEMTIME t;
@@ -37,15 +40,15 @@ void LogV(const wchar_t* format, va_list args)
     vfwprintf(g_log, format, args);
     fputwc(L'\n', g_log);
     fflush(g_log);
-}
+} catch (...) { /* swallow — logging must never affect the game */ }
 
-void Log(const wchar_t* format, ...)
-{
+void Log(const wchar_t* format, ...) noexcept
+try {
     va_list args;
     va_start(args, format);
     LogV(format, args);
     va_end(args);
-}
+} catch (...) { /* swallow */ }
 
 // Originals (trampolines) of the hooked functions.
 decltype(&CreateFileW) g_CreateFileW;
@@ -67,8 +70,8 @@ FILE* g_traceLog;
 std::mutex g_traceLock;
 std::unordered_map<HANDLE, std::wstring> g_tracedHandles;  // handle -> opened path
 
-void TraceLogV(const wchar_t* format, va_list args)
-{
+void TraceLogV(const wchar_t* format, va_list args) noexcept
+try {
     if (!g_traceLog)
         return;
     SYSTEMTIME t;
@@ -78,15 +81,15 @@ void TraceLogV(const wchar_t* format, va_list args)
     vfwprintf(g_traceLog, format, args);
     fputwc(L'\n', g_traceLog);
     fflush(g_traceLog);
-}
+} catch (...) { /* swallow */ }
 
-void TraceLog(const wchar_t* format, ...)
-{
+void TraceLog(const wchar_t* format, ...) noexcept
+try {
     va_list args;
     va_start(args, format);
     TraceLogV(format, args);
     va_end(args);
-}
+} catch (...) { /* swallow */ }
 
 // Lowercase ASCII substring match (archive paths are ASCII; path separators are compared literally).
 bool ContainsCI(const wchar_t* path, const std::wstring& needle)
@@ -111,32 +114,33 @@ bool ContainsCI(const wchar_t* path, const std::wstring& needle)
 }
 
 // Remembers an opened handle when its path matches the trace filter.
-void TraceCreate(HANDLE handle, const wchar_t* path)
-{
+// noexcept: a C++ throw escaping into game code aborts larp via the Rust wrapper.
+void TraceCreate(HANDLE handle, const wchar_t* path) noexcept
+try {
     if (!g_trace || handle == INVALID_HANDLE_VALUE || !ContainsCI(path, g_traceFragment))
         return;
     std::lock_guard lock(g_traceLock);
     g_tracedHandles[handle] = path ? path : L"";
     TraceLog(L"open  handle=%p path=%s", handle, path ? path : L"(null)");
-}
+} catch (...) { /* swallow — tracing must never affect the game */ }
 
 // Returns the opened path for a handle we are tracing, or empty string if not tracked.
-std::wstring TracedPath(HANDLE handle)
-{
+std::wstring TracedPath(HANDLE handle) noexcept
+try {
     std::lock_guard lock(g_traceLock);
     auto it = g_tracedHandles.find(handle);
     return it == g_tracedHandles.end() ? std::wstring() : it->second;
-}
+} catch (...) { return std::wstring(); }
 
-void TraceForget(HANDLE handle)
-{
+void TraceForget(HANDLE handle) noexcept
+try {
     std::lock_guard lock(g_traceLock);
     g_tracedHandles.erase(handle);
-}
+} catch (...) { /* swallow */ }
 
 // Returns a 0-terminated hex preview of up to 32 bytes read.
-std::wstring Preview(const void* data, DWORD read)
-{
+std::wstring Preview(const void* data, DWORD read) noexcept
+try {
     static const wchar_t hex[] = L"0123456789ABCDEF";
     DWORD n = read < 32 ? read : 32;
     std::wstring s;
@@ -149,7 +153,7 @@ std::wstring Preview(const void* data, DWORD read)
         s.push_back(hex[b & 0xF]);
     }
     return s;
-}
+} catch (...) { return std::wstring(); }
 
 bool ContainsRpf(const wchar_t* path)
 {
@@ -160,8 +164,10 @@ bool ContainsRpf(const wchar_t* path)
 }
 
 // The mods copy to use instead of path, if any.
-bool Redirect(const wchar_t* path, std::wstring& target)
-{
+// noexcept: any STL exception here would otherwise propagate up through larp's
+// Rust-wrapped Windows call sites and abort the process.
+bool Redirect(const wchar_t* path, std::wstring& target) noexcept
+try {
     if (!path || (g_archivesOnly && !ContainsRpf(path)))
         return false;
     wchar_t full[1024];
@@ -192,17 +198,17 @@ bool Redirect(const wchar_t* path, std::wstring& target)
     Log(L"mods\\%s", relative);
     target = std::move(candidate);
     return true;
-}
+} catch (...) { return false; }
 
-bool Redirect(const char* path, std::wstring& target)
-{
+bool Redirect(const char* path, std::wstring& target) noexcept
+try {
     if (!path)
         return false;
     wchar_t wide[1024];
     if (!MultiByteToWideChar(CP_ACP, 0, path, -1, wide, ARRAYSIZE(wide)))
         return false;
     return Redirect(wide, target);
-}
+} catch (...) { return false; }
 
 // Only plain reads are redirected; anything that could change a file goes to the original.
 bool IsReadOnlyOpen(DWORD access, DWORD disposition)

@@ -82,8 +82,15 @@ public partial class OptionsWindow : Window
         }
         else
         {
-            bool plugin = mods.IsPluginInstalled;
+            // GTA VI's "edit only in mods" doesn't wait for its plugin (the copy is offered with it, installing it then).
+            bool plugin = mods.IsPluginInstalled || mods.LoadedByRunner;
             ModsNote.Visibility = plugin ? Visibility.Collapsed : Visibility.Visible;
+            if (mods.LoadedByRunner)
+            {
+                Gta6EditTargetPanel.Visibility = Visibility.Visible;
+                Gta6EditTarget.SelectedValue = Enum.IsDefined(settings.Gta6EditTarget) ? settings.Gta6EditTarget : Services.Gta6EditTarget.Ask;
+                Gta6EditTarget.SelectionChanged += (_, _) => Save();
+            }
             NotifyOutsideMods.IsChecked = settings.EditingOutOfModsFolderNotification;
             OnlyInMods.IsChecked = settings.AllowEditModeOnlyInModsFolder;
             NotifyOutsideMods.IsEnabled = plugin;
@@ -149,6 +156,8 @@ public partial class OptionsWindow : Window
             settings.EditingOutOfModsFolderNotification = NotifyOutsideMods.IsChecked == true;
             OnlyInMods.IsEnabled = NotifyOutsideMods.IsEnabled && settings.EditingOutOfModsFolderNotification;
             settings.AllowEditModeOnlyInModsFolder = OnlyInMods.IsChecked == true;
+            if (Gta6EditTargetPanel.Visibility == Visibility.Visible && Gta6EditTarget.SelectedValue is Services.Gta6EditTarget target)
+                settings.Gta6EditTarget = target;
         }
         settings.Save();
     }

@@ -131,7 +131,11 @@ public sealed partial class MainViewModel
     {
         updateRpfOutdated = false;
         Mods = game.IsGtaV && game.Platform.Length > 0 ? new ModsFolder(game.Folder)
-            : game.Kind == GameKind.GtaVi ? new ModsFolder(game.Folder) { LoadedByRunner = true }
+            : game.Kind == GameKind.GtaVi ? new ModsFolder(game.Folder)
+            {
+                LoadedByRunner = true,
+                RunnerFolder = settings.Gta6RunnerFolder is { Length: > 0 } saved && Directory.Exists(saved) ? saved : ModsFolder.FindRunningRunner(),
+            }
             : null;
         _ = RefreshUpdateRpfStateAsync();
     }
@@ -175,6 +179,32 @@ public sealed partial class MainViewModel
             return;
         var location = Current?.DisplayPath;
         bool inGame = location != null && (Mods.IsInGame(location) || string.Equals(location, Mods.GameRoot, StringComparison.OrdinalIgnoreCase));
+
+        // GTA VI: edits are best made to copies in the "mods" folder, which larp loads through OpenSix's plugin (also needed
+        // for replacements bigger than what they replace): offered here as soon as Edit mode is on in the game folder.
+        if (Mods.LoadedByRunner)
+        {
+            if (IsEditMode && inGame && !Mods.IsPluginInstalled)
+                Notifications.Add(new Notification(
+                    "Install mods support for GTA VI",
+                    "With OpenSix's mods support (xinput1_4.dll beside larp.exe) your edits can go to copies in the \"mods\" folder, which " +
+                    "larp loads instead, so the game's own files stay as they are. It is also needed for a replacement bigger than the file it replaces.",
+                    WarnOrange, new NotificationAction("Install mods support", () => _ = InstallGta6ModsSupport())));
+            else if (IsEditMode && IsGta6ArchiveLocation(Current) && !Mods.IsInMods(location!))
+            {
+                var target = Current!;
+                Notifications.Add(new Notification(
+                    "The \"mods\" folder",
+                    Mods.HasTwin(location!)
+                        ? "This archive has a copy in the \"mods\" folder, which the game loads instead: edit the copy."
+                        : "This is one of GTA VI's own archives. Edit a copy of it in the \"mods\" folder to keep the game's files as they are.",
+                    InfoBlue,
+                    new NotificationAction("Change \"mods\" folder settings", () => ShowOptions(modsPage: true)),
+                    new NotificationAction(Mods.HasTwin(location!) ? "Show in \"mods\" folder" : "Copy to \"mods\" folder",
+                        () => NavigateToModsFolder(target, null))));
+            }
+            return;
+        }
 
         if (IsEditMode && inGame && (!Mods.IsAsiLoaderInstalled || !Mods.IsPluginInstalled))
             Notifications.Add(new Notification(
@@ -289,14 +319,18 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Opens the mods-folder twin of a location, copying its top-level archive first when needed.</summary>
-    async void NavigateToModsFolder(BrowserNode location, string? select)
+    async void NavigateToModsFolder(BrowserNode location, string? select) => await OpenModsTwin(location, select);
+
+    /// <summary>As <see cref="NavigateToModsFolder"/>; true once the twin is shown.</summary>
+    async Task<bool> OpenModsTwin(BrowserNode location, string? select)
     {
         if (Mods?.SplitArchiveLocation(location.DisplayPath) is not { } split)
-            return;
+            return false;
         var twinTop = Path.Combine(Mods.Root, split.TopLevelRelative);
         if (!File.Exists(twinTop) && !await CopyToModsWithProgress(split.TopLevelRelative))
-            return;
+            return false;
         ShowTwin(Mods.TwinOf(location.DisplayPath)!, twinTop, select);
+        return true;
     }
 
     void ShowTwin(string twin, string twinTop, string? select)
@@ -388,6 +422,56 @@ public sealed partial class MainViewModel
             Initialize(selected, rememberGameFolder: true);
         CommandManager.InvalidateRequerySuggested();
         UpdateNotifications();
+    }
+
+    static bool IsGta6ArchiveLocation(BrowserNode? node) => node != null && node.Ancestors().Prepend(node).OfType<Rpf9ArchiveNode>().Any();
+
+    /// <summary>
+    /// Installs OpenSix's plugin beside larp.exe (asked for once when larp isn't running) and makes the "mods" folder, so
+    /// the game loads the copies OpenSix edits. True when it is installed afterwards.
+    /// </summary>
+    async Task<bool> InstallGta6ModsSupport()
+    {
+        if (Mods is not { LoadedByRunner: true } mods)
+            return false;
+        if (mods.IsPluginInstalled)
+            return true;
+        if (mods.RunnerFolder == null || !File.Exists(Path.Combine(mods.RunnerFolder, "larp.exe")))
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Where is larp.exe? (the program that runs GTA VI)",
+                Filter = "larp (larp.exe)|larp.exe|Programs (*.exe)|*.exe",
+            };
+            if (dialog.ShowDialog() != true)
+                return false;
+            mods.RunnerFolder = Path.GetDirectoryName(dialog.FileName);
+        }
+        string plugin = Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
+        if (!File.Exists(plugin))
+        {
+            AppMessageBox.Show($"This build of OpenSix doesn't include its GTA VI plugin ({plugin}).", "OpenSix - Error",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+        try
+        {
+            await Task.Run(() => mods.InstallRunnerPlugin(plugin));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AppMessageBox.Show("The plugin could not be installed" + (ModsFolder.FindRunningRunner() != null ? " while the game runs: close it and try again." : ".") +
+                $"\n\n{e.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+        settings.Gta6RunnerFolder = mods.RunnerFolder;
+        settings.Save();
+        UpdateNotifications();
+        CommandManager.InvalidateRequerySuggested();
+        AppMessageBox.Show($"Mods support is installed in {mods.RunnerFolder}.\n\nThe game loads the copies in {mods.Root} instead of its own " +
+            $"files from the next time it starts, and the *.asi plugins in {mods.RunnerAsiFolder}.", "OpenSix",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+        return true;
     }
 
     void ShowAdminHelp()

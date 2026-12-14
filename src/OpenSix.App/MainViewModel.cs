@@ -62,6 +62,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(AppSettings settings)
     {
         this.settings = settings;
+        Browsing.Rpf9FileNode.EditedContents = Gta6EditedContents;
         Roots.CollectionChanged += (_, _) => MarkOpenedSection();
         GoBackCommand = new RelayCommand(GoBack, () => back.Count > 0);
         GoForwardCommand = new RelayCommand(GoForward, () => forward.Count > 0);
@@ -121,6 +122,7 @@ public sealed partial class MainViewModel : ObservableObject
         DefragmentCommand = new RelayCommand(ShowDefragmenter, () => SupportsEditMode && !EditsOnlyFolders && !IsBusy);
         PackageInstallerCommand = new RelayCommand(ChoosePackage, () => CanOpenPackage(Game));
         ImportPedCommand = new RelayCommand(ShowPedImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        PortModelCommand = new RelayCommand(ShowModelPorter, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         LearnNamesCommand = new RelayCommand(LearnNames, () => Game is { IsGtaV: true } && !IsBusy);
         BuildGta6NameListsCommand = new RelayCommand(() => StartGta6NameLists(rebuild: true), CanBuildGta6NameLists);
         ArchivePropertiesCommand = new RelayCommand(ShowArchiveProperties, () => InnermostArchive(Current) != null);
@@ -137,6 +139,7 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand DefragmentCommand { get; }
     public ICommand PackageInstallerCommand { get; }
     public ICommand ImportPedCommand { get; }
+    public ICommand PortModelCommand { get; }
     public ICommand LearnNamesCommand { get; }
     public ICommand ArchivePropertiesCommand { get; }
 
@@ -791,11 +794,12 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     internal void OpenAudioViewer(string fileName, Core.Formats.Gtav.AwcContainer audio, Window? owner,
-        IReadOnlyList<AudioSearchTrack>? matches = null, Action<string>? exportOpenFormats = null)
+        IReadOnlyList<AudioSearchTrack>? matches = null, Action<string>? exportOpenFormats = null,
+        Func<uint, string, Task<Core.Formats.Gtav.AwcContainer?>>? replaceSound = null)
     {
         if (Game is { IsGtaV: true } or { Kind: GameKind.GtaVConsole } && FiveAudioNames() is { } names)
             audio = names.UseIn(audio);
-        new Viewers.AudioViewerWindow(fileName, audio, settings, matches, exportOpenFormats) { Owner = owner }.Show();
+        new Viewers.AudioViewerWindow(fileName, audio, settings, matches, exportOpenFormats, replaceSound) { Owner = owner }.Show();
     }
 
     Core.Formats.MaxPayne3.MaxPayneCollisionMaterials? gtaVMaterials;

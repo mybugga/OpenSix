@@ -29,6 +29,56 @@ static class Gta6Cli
                                                           Undo every GTA V ped import: restore the original bytes of
                                                           every slot it wrote and remove copies that are then the same.
 
+        opensix gta6 add-ped <new-name> --like <donor-model> [--mods <game>\mods] [--game <game>]
+                                                          Add a ped model beside the stock ones (none is renamed): the
+                                                          new name spawns as the donor, with the donor's kit, skeleton
+                                                          and parts. Edits mods\packs.rpf in place (copied from the
+                                                          game's packs.rpf the first time). Up to 19 peds fit.
+
+        opensix gta6 build-parts <model.glb> --map <mesh>=<gta6 part>,... --out <dir> [--textures <ytd dir>] [--retarget off]
+                                                          Build custom part entries from a skinned glTF (GTA V bone
+                                                          names, as converter/ fits them): every entry of each mapped
+                                                          GTA VI part, any size, with the mesh's colour texture.
+        opensix gta6 install-parts <dir> [--mods <game>\mods] [--game <game>]
+                                                          Append the built parts to mods\packs.rpf and have the larp
+                                                          plugin redirect the replaced entries to them.
+        opensix gta6 add-textures <dir> [--game <game>]   Add the built parts' colour textures to the ped texture
+                                                          databases as new textures (copies under mods; re-running
+                                                          replaces them).
+        opensix gta6 register-textures <dir> [--game <game>]
+                                                          List them in the parts' texture registries
+                                                          (metaped_textures_<x>), which the game requires.
+        opensix gta6 install-kit <dir> --like <donor> [--game <game>]
+                                                          Point the donor's kit at them (albedo; the legacy peds'
+                                                          normal and material maps).
+
+        Model porter (the same as OpenSix's Tools > Port Model to GTA VI):
+        opensix gta6 port <options.json> [--pack <out.o6ped>] [--install] [--work <dir>] [--blender <blender.exe>]
+                                                          Port a model as an addon ped: import it in Blender, fit it to
+                                                          GTA VI's skeleton, build its parts and textures into a pack
+                                                          file (one per model, like a dlc.rpf) and, with --install, put
+                                                          it into the mods folder. Options: see Gta6PortOptions (old
+                                                          converter configs load too).
+        opensix gta6 port-auto <file|folder|dlc.rpf>... [--install yes] [--dry yes]
+                                                          Find the GTA V peds (or packs) in what is given, choose their
+                                                          settings and port them (--dry: only print the settings).
+        opensix gta6 pack-install <file.o6ped>...         Install model packs (each replaces one of the same name), rebuilding once.
+        opensix gta6 pack-uninstall <name>                Take a model pack out (the last one out leaves mods as it was).
+        opensix gta6 pack-list                            The model packs installed in the mods folder.
+        opensix gta6 pack-rebuild                         Rebuild what the installed packs add (after a game update).
+        opensix gta6 blender-check [--blender <exe>]      Find Blender and check Sollumz and PyMateria.
+        opensix gta6 blender-install-sollumz <zip> [--blender <exe>]
+                                                          Install the Sollumz add-on into Blender from its release zip.
+
+        Vehicle porter (BETA: results vary by model):
+        opensix gta6 vehicle-port <model.yft|folder> [--name <name>] [--donor <gta6 vehicle>] [--work <dir>]
+                                  [--display-name <text>] [--make <text>] [--install yes] [--blender <exe>]
+                                                          Port a GTA V vehicle as a GTA VI addon on the best-fitting
+                                                          donor (or --donor): its body in the donor's bodies, its own
+                                                          textures, hinges, lamps and names, into a vehicle pack.
+        opensix gta6 vehicle-install <file.o6veh>         Install a vehicle pack (the game must be closed).
+        opensix gta6 vehicle-uninstall <name>             Take a vehicle pack out.
+
         <entry> is either an entry index (printed by `ls`) or the entry's path inside the archive. For a path, the
         entry must have one (not every entry is named in the archive).
 
@@ -56,6 +106,206 @@ static class Gta6Cli
                 return ImportPed(args[2], options, keys);
             case "uninstall-ped" when args.Count == 2:
                 return UninstallPed(options);
+            case "add-ped" when args.Count == 3 && options.ContainsKey("like"):
+                return AddPed(args[2], options["like"], options, keys);
+            case "export-ped" when args.Count is 2 or 3 && options.ContainsKey("out"):
+                return ExportPed(args.Count == 3 ? args[2] : null, options, keys);
+            case "build-parts" when args.Count == 3 && options.ContainsKey("out") && options.ContainsKey("map"):
+                return BuildParts(args[2], options, keys);
+            case "port" when args.Count == 3:
+                return Port(args[2], options, keys);
+            case "name-hash" when args.Count >= 3:
+                foreach (string text in args.Skip(2))
+                    Console.WriteLine($"{Rpf9Names.Hash(text):X16} {text}");
+                return 0;
+            case "vehicle-port" when args.Count == 3:
+                return VehiclePort(args[2], options, keys);
+            case "vehicle-install" when args.Count == 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Install(args[2], Folders(options).Game, Folders(options).Mods, keys,
+                    options.GetValueOrDefault("donor-redirect") is { } redirect ? redirect.Equals("yes", StringComparison.OrdinalIgnoreCase) : null));
+            case "vehicle-uninstall" when args.Count == 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys));
+            case "port-auto" when args.Count >= 3:
+                return PortAuto(args.Skip(2).ToList(), options, keys);
+            case "pack-install" when args.Count >= 3:
+                return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Install(args.Skip(2).ToList(), game, mods, keys, new ConsoleProgress()));
+            case "pack-uninstall" when args.Count == 3:
+                return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Uninstall(args[2], game, mods, keys, new ConsoleProgress()));
+            case "pack-rebuild" when args.Count == 2:
+                return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Rebuild(game, mods, keys, new ConsoleProgress()));
+            case "pack-list" when args.Count == 2:
+            {
+                var (_, mods) = Folders(options);
+                var state = OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Load(mods);
+                foreach (var pack in state.Packs)
+                    Console.WriteLine($"{pack.Name,-24} based on {pack.Donor,-24} {pack.File}");
+                Console.WriteLine($"{state.Packs.Count} pack(s) installed.");
+                return 0;
+            }
+            case "blender-check" when args.Count == 2:
+            {
+                string blender = BlenderPath(options);
+                var status = OpenSix.Core.Tools.BlenderRunner.ProbeAsync(blender).GetAwaiter().GetResult();
+                Console.WriteLine($"Blender:   {status.ExecutablePath} {status.Version ?? "(did not start)"} {(status.VersionOk ? "ok" : $"needs {OpenSix.Core.Tools.BlenderStatus.Minimum}+")}");
+                Console.WriteLine($"Sollumz:   {status.Sollumz ?? "not installed/enabled (blender-install-sollumz <zip>; " + OpenSix.Core.Tools.BlenderRunner.SollumzReleases + ")"}");
+                Console.WriteLine($"PyMateria: {(status.PyMateria ? "ok" : "missing: in Blender, Edit > Preferences > Add-ons > Sollumz, install the optional dependency")}");
+                if (status.Problem != null)
+                    Console.WriteLine($"Problem:   {status.Problem}");
+                return status.Ready ? 0 : 1;
+            }
+            case "blender-install-sollumz" when args.Count == 3:
+                foreach (string line in OpenSix.Core.Tools.BlenderRunner.InstallSollumzAsync(BlenderPath(options), args[2]).GetAwaiter().GetResult())
+                    Console.WriteLine(line);
+                return 0;
+            case "install-kit" when args.Count == 3 && options.ContainsKey("like"):
+                return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Gta6AddonParts.InstallKit(game, Path.Combine(mods, "packs.rpf"), keys, options["like"], args[2],
+                    ownNormals: options.GetValueOrDefault("normals") == "own"));
+            case "kit-albedo-test" when args.Count == 4 && options.ContainsKey("parts"):
+                return KitAlbedoTest(args[2], args[3], options, keys);
+            case "packs-extract" when args.Count == 4:
+            {
+                var (game, _) = Folders(options);
+                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+                var entry = packs.Entries.First(e => string.Equals(e.Path, args[2], StringComparison.OrdinalIgnoreCase));
+                File.WriteAllBytes(args[3], packs.Extract(entry));
+                Console.WriteLine($"{entry.Path}: {entry.Size:N0} bytes, compression {entry.Compression}");
+                return 0;
+            }
+            case "pso-slots" when args.Count == 4:
+                foreach (var (g, j, c, k) in OpenSix.Core.Formats.Gta6.Gta6TextureRegistry.Slots(File.ReadAllBytes(args[2]), uint.Parse(args[3], NumberStyles.HexNumber)))
+                    Console.WriteLine($"{g} {j} {c:X2} {k:X16}");
+                return 0;
+            case "pso-maps" when args.Count == 3:
+                foreach (string line in OpenSix.Core.Formats.Gta6.Gta6TextureRegistry.Describe(File.ReadAllBytes(args[2])))
+                    Console.WriteLine(line);
+                return 0;
+            case "kit-textures" when args.Count >= 3:
+            {
+                var (game, _) = Folders(options);
+                var materials = OpenSix.Core.Formats.Gta6.Gta6PedMaterials.Load(game, keys);
+                foreach (string part in args.Skip(2))
+                    foreach (var (albedo, normal, material) in materials.KitTextures(part))
+                        Console.WriteLine($"{part}: albedo {albedo:X16} normal {normal:X16} material {material:X16}");
+                return 0;
+            }
+            case "ydd-tex" when args.Count == 5:
+            {
+                // An embedded texture of a .ydd as raw BGRA, and its channel means.
+                var drawable = OpenSix.Core.Formats.Gtav.Drawable.LoadAll(File.ReadAllBytes(args[2]), Path.GetFileName(args[2]))[0];
+                var texture = drawable.EmbeddedTextures!.Textures.First(t => string.Equals(t.Name, args[3], StringComparison.OrdinalIgnoreCase));
+                var bgra = OpenSix.Core.Imaging.BcDecoder.DecodeToBgra(texture, 0);
+                File.WriteAllBytes(args[4], bgra);
+                double[] mean = new double[4];
+                for (int i = 0; i < bgra.Length; i++)
+                    mean[i % 4] += bgra[i];
+                Console.WriteLine($"{texture.Name} {texture.Width}x{texture.Height} {texture.Format}: mean B {mean[0] / (bgra.Length / 4):F0} G {mean[1] / (bgra.Length / 4):F0} R {mean[2] / (bgra.Length / 4):F0} A {mean[3] / (bgra.Length / 4):F0}");
+                return 0;
+            }
+            case "ytd-raw" when args.Count == 4:
+            {
+                var texture = OpenSix.Core.Formats.Gtav.TextureDictionary.Load(File.ReadAllBytes(args[2])).Textures[0];
+                File.WriteAllBytes(args[3], OpenSix.Core.Imaging.BcDecoder.DecodeToBgra(texture, 0));
+                Console.WriteLine($"{texture.Name} {texture.Width} {texture.Height} {texture.Format}");
+                return 0;
+            }
+            case "ytd-list" when args.Count >= 3:
+                foreach (string file in args.Skip(2))
+                    try
+                    {
+                        var dictionary = OpenSix.Core.Formats.Gtav.TextureDictionary.Load(File.ReadAllBytes(file));
+                        Console.WriteLine($"{Path.GetFileName(file)}: {string.Join(", ", dictionary.Textures.Select(t => $"{t.Name} {t.Width}x{t.Height}"))}");
+                    }
+                    catch (Exception error) { Console.WriteLine($"{Path.GetFileName(file)}: {error.Message}"); }
+                return 0;
+            case "packs-place" when args.Count == 3:
+            {
+                var (game, _) = Folders(options);
+                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+                ulong hash = Rpf9Names.Hash(args[2]);
+                var entry = packs.Entries.First(e => e.NameHash == hash && !e.IsArchive);
+                var place = packs.TablePlace(entry);
+                Console.WriteLine($"record {Convert.ToHexString(packs.DecryptedTable().AsSpan(place.RecordAt, 24))} row {Convert.ToHexString(place.Row)}");
+                for (int i = 0; i < place.Items.Length; i += 8)
+                    Console.WriteLine($"  item {i / 8}: {Convert.ToHexString(place.Items.AsSpan(i, 8))}");
+                return 0;
+            }
+            case "kits-find" when args.Count >= 3:
+            {
+                // Which ped kit files (.zkit, in character_kits_streamed) hold each 64-bit value.
+                var (game, _) = Folders(options);
+                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+                var kitsEntry = packs.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash("packs/base/data/character_kits_streamed"));
+                using var kits = packs.OpenNested(kitsEntry);
+                var values = args.Skip(2).Select(h => BitConverter.GetBytes(ulong.Parse(h, NumberStyles.HexNumber))).ToList();
+                foreach (var entry in kits.Entries.Where(e => e.IsResource))
+                {
+                    byte[] data;
+                    try { data = kits.Extract(entry); } catch (Exception) { continue; }
+                    foreach (var value in values)
+                        for (int at = data.AsSpan().IndexOf(value), from = 0; at >= 0; from += at + 8, at = data.AsSpan(from).IndexOf(value))
+                        {
+                            int place = from + at;
+                            Console.WriteLine($"{BitConverter.ToUInt64(value):X16} in {entry.Path ?? $"0x{entry.NameHash:X16}"} at 0x{place:X}:");
+                            for (int k = -4; k < 12; k++)
+                                if (place + k * 8 >= 0 && place + k * 8 + 8 <= data.Length)
+                                    Console.WriteLine($"    {k * 8,4}: {BitConverter.ToUInt64(data, place + k * 8):X16}");
+                        }
+                }
+                return 0;
+            }
+            case "packs-find" when args.Count >= 4:
+                return PacksFind(args[2], args.Skip(3).Select(h => ulong.Parse(h, NumberStyles.HexNumber)).ToList(), options, keys);
+            case "ttpf-alias" when args.Count == 5:
+                OpenSix.Core.Formats.Gta6.Gta6TexturePack.Alias(args[2], ulong.Parse(args[3], NumberStyles.HexNumber), ulong.Parse(args[4], NumberStyles.HexNumber));
+                Console.WriteLine("aliased");
+                return 0;
+            case "tex-find" when args.Count == 4:
+            {
+                var (game, _) = Folders(options);
+                var database = new OpenSix.Core.Formats.Gta6.Gta6TextureDatabase(game);
+                ulong hash = ulong.Parse(args[2], NumberStyles.HexNumber);
+                if (database.Find(hash) is not var (pack, entry))
+                {
+                    Console.WriteLine("not in any texture database");
+                    return 1;
+                }
+                var texture = pack.ReadTexture(entry, "t", out int first);
+                File.WriteAllBytes(args[3], OpenSix.Core.Imaging.BcDecoder.DecodeToBgra(texture, 0));
+                Console.WriteLine($"{pack.Path}: {texture.Width}x{texture.Height} format {entry.DxgiFormat} levels {entry.Levels} (first read {first})");
+                return 0;
+            }
+            case "ttpf-read" when args.Count == 5:
+                return TtpfRead(args[2], ulong.Parse(args[3], NumberStyles.HexNumber), args[4]);
+            case "register-textures" when args.Count == 3:
+                return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Gta6AddonParts.RegisterTextures(game, Path.Combine(mods, "packs.rpf"), keys, args[2]));
+            case "add-textures" when args.Count == 3:
+                return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Gta6AddonParts.AddTextures(game, mods, args[2]));
+            case "unpaint-parts" when args.Count == 2:
+                return AddonLines(options, OpenSix.Core.Formats.Gta6.Gta6AddonParts.Unpaint);
+            case "paint-parts" when args.Count == 3 && options.ContainsKey("like"):
+                return PaintParts(args[2], options, keys);
+            case "install-parts" when args.Count == 3:
+                return InstallParts(args[2], options, keys);
+            case "part-info" when args.Count >= 3:
+                return PartInfo(args.Skip(2).ToList(), options, keys);
+            case "vehicle-info" when args.Count >= 4:
+                return VehicleInfo(args[2], args.Skip(3).ToList(), options, keys);
+            case "vehicle-donors" when args.Count == 3:
+                return VehicleDonors(args[2], options, keys);
+            case "vehicle-registry" when args.Count >= 5:
+            {
+                // vehicle-registry <in.psin> <out.psin> <name>=<donor>...: the class registry with addon records added.
+                var log = new List<string>();
+                var pairs = args.Skip(4).Select(a => a.Split('=')).Select(p => (p[0], p[1])).ToList();
+                File.WriteAllBytes(args[3], OpenSix.Core.Formats.Gta6.Port.Gta6VehicleRegistry.AddVehicles(File.ReadAllBytes(args[2]), pairs, log));
+                return PrintLog(log);
+            }
+            case "vehicle-body" when args.Count == 6:
+                return VehicleBody(args[2], args[3], args[4], args[5], options, keys);
+            case "ped-outfits" when args.Count >= 3:
+                return PedOutfits(args.Skip(2).ToList(), options, keys);
+            case "redirect-copy" when args.Count == 5:
+                return RedirectCopy(int.Parse(args[2], CultureInfo.InvariantCulture), args[3], args[4], options, keys);
             default:
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -186,6 +436,458 @@ static class Gta6Cli
         foreach (string line in result.Log)
             Console.WriteLine(line);
         Console.WriteLine($"Done in {result.Elapsed.TotalSeconds:F1} s.");
+        return 0;
+    }
+
+    static int AddPed(string name, string donor, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        string packs = Path.Combine(mods, "packs.rpf");
+        if (!File.Exists(packs))
+        {
+            Directory.CreateDirectory(mods);
+            Console.WriteLine($"Copying packs.rpf into {mods}...");
+            File.Copy(Path.Combine(game, "packs.rpf"), packs);
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonPeds.AddPed(packs, keys, name, donor))
+            Console.WriteLine(line);
+        Console.WriteLine($"Done in {clock.Elapsed.TotalSeconds:F1} s.");
+        return 0;
+    }
+
+    // A GTA VI ped (its skeleton, parts and skin weights) as binary glTF, for Blender: the default man (Jason) or woman
+    // (--female), or a ped model dressed by its kits (--body names its body fragment, ambient_malebody by default).
+    static int ExportPed(string? model, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        bool female = options.ContainsKey("female");
+        var names = OpenSix.Core.Formats.Gta6.Gta6BoneNames.TryLoad(OpenSix.Core.Formats.Gta6.Gta6BoneNames.DefaultFile);
+        var ped = model == null
+            ? OpenSix.Core.Formats.Gta6.Gta6PedAssembly.LoadDefault(game, keys, female, names)
+            : OpenSix.Core.Formats.Gta6.Gta6PedAssembly.LoadDressed(game, keys, model,
+                options.GetValueOrDefault("body", female ? "ambient_femalebody" : "ambient_malebody"), names: names);
+        OpenSix.Core.Formats.Gltf.GltfSkinnedWriter.Write(options["out"], ped.ViewSkeleton, ped.Drawables, ped.Parts);
+        Console.WriteLine($"{ped.Name}: {ped.ViewSkeleton.Bones.Count} bones, {ped.Drawables.Count} parts ({string.Join(", ", ped.Parts)}) -> {options["out"]}");
+        foreach (string issue in ped.Issues)
+            Console.WriteLine("  note: " + issue);
+        return 0;
+    }
+
+    // Custom parts from a skinned glTF (converter/): --map mesh=target,... each mesh built into every entry of the GTA VI
+    // part it replaces, colour textures from the .ytd files of --textures.
+    static int BuildParts(string gltf, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        var map = options["map"].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(pair => pair.Split('=', 2)).Select(pair => new OpenSix.Core.Formats.Gta6.Gta6AddonPartMap(pair[0], pair[1])).ToList();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonParts.Build(gltf, map, options.GetValueOrDefault("textures"), game, keys,
+            options["out"], retarget: options.GetValueOrDefault("retarget", "on") != "off",
+            variants: options.TryGetValue("variants", out var v) ? v.Split(',').Select(p => p.Split('=')).ToDictionary(p => p[0], p => p[1]) : null,
+            layers: options.TryGetValue("layers", out var l) ? l.Split(',').Select(p => p.Split('='))
+                .ToDictionary(p => p[0], p => p[1].Split('+').Select(int.Parse).ToArray()) : null))
+            Console.WriteLine(line);
+        Console.WriteLine($"Done in {clock.Elapsed.TotalSeconds:F1} s.");
+        return 0;
+    }
+
+    // Test: the model's kit with the albedo of each --parts part=0|embedded replaced, redirected.
+    static int KitAlbedoTest(string model, string built, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        var parts = options["parts"].Split(',').Select(p => p.Split('=')).ToDictionary(p => p[0], p => p[1]);
+        foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonParts.KitAlbedoTest(game, Path.Combine(mods, "packs.rpf"), keys, model, parts, built,
+            options.TryGetValue("normal", out var n) ? ulong.Parse(n, NumberStyles.HexNumber) : null,
+            options.TryGetValue("material", out var m) ? ulong.Parse(m, NumberStyles.HexNumber) : null))
+            Console.WriteLine(line);
+        return 0;
+    }
+
+    // Which plain files of packs.rpf whose path starts with <prefix> hold each 64-bit value (little-endian), and where.
+    static int PacksFind(string prefix, List<ulong> values, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        foreach (var entry in packs.Entries.Where(e => !e.IsArchive && e.Path != null && e.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            byte[] data = packs.Extract(entry);
+            foreach (ulong value in values)
+            {
+                var pattern = BitConverter.GetBytes(value);
+                var hits = new List<int>();
+                for (int at = data.AsSpan().IndexOf(pattern), from = 0; at >= 0; from += at + 1, at = data.AsSpan(from).IndexOf(pattern))
+                    hits.Add(from + at);
+                if (hits.Count > 0)
+                    Console.WriteLine($"{value:X16} in {entry.Path} ({data.Length:N0} bytes) at {string.Join(", ", hits.Select(h => $"0x{h:X}"))}");
+            }
+        }
+        return 0;
+    }
+
+    // Decodes one texture of a texture database to raw BGRA (<out>.bgra, width/height printed): a read-back check.
+    static int TtpfRead(string file, ulong hash, string output)
+    {
+        var pack = OpenSix.Core.Formats.Gta6.Gta6TexturePack.Open(file);
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException("not found");
+        var texture = pack.ReadTexture(entry, "check", out int first);
+        File.WriteAllBytes(output, OpenSix.Core.Imaging.BcDecoder.DecodeToBgra(texture, 0));
+        Console.WriteLine($"{texture.Width} {texture.Height} first {first} format {entry.DxgiFormat} page {entry.Page}");
+        return 0;
+    }
+
+    static string BlenderPath(Dictionary<string, string> options) =>
+        options.GetValueOrDefault("blender") ?? OpenSix.Core.Tools.BlenderRunner.Find().FirstOrDefault()
+        ?? throw new FileNotFoundException("Blender was not found: install it or pass --blender <blender.exe>.");
+
+    static int PrintLog(IReadOnlyList<string> log)
+    {
+        foreach (string line in log)
+            Console.WriteLine(line);
+        return 0;
+    }
+
+    const string VehicleBeta = "The vehicle porter is in beta: some models come out with flickering detail (cab, underbody, " +
+        "dash), wrong lamp colours, the game's own wheels and the donor's name.";
+
+    // The vehicle porter: a GTA V vehicle (.yft or its folder) to a GTA VI vehicle pack, on the best-fitting donor (or
+    // --donor), optionally installed.
+    static int VehiclePort(string source, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        Console.WriteLine(VehicleBeta);
+        var (game, mods) = Folders(options);
+        string model = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePort.FindModel(source);
+        string name = options.GetValueOrDefault("name") ?? Path.GetFileNameWithoutExtension(model).Replace("_hi", "", StringComparison.OrdinalIgnoreCase);
+        string work = options.GetValueOrDefault("work") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "vehicles", name);
+        string pack = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePort.PortAsync(source, name, game, keys, BlenderPath(options), work,
+            options.GetValueOrDefault("donor"), Console.WriteLine, displayName: options.GetValueOrDefault("display-name"),
+            makeName: options.GetValueOrDefault("make")).GetAwaiter().GetResult();
+        if (options.GetValueOrDefault("install") is "yes" or "true")
+            PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Install(pack, game, mods, keys));
+        return 0;
+    }
+
+    // The model porter: import, fit, build the pack, optionally install.
+    static int Port(string optionsPath, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        var port = OpenSix.Core.Formats.Gta6.Port.Gta6PortOptions.Load(optionsPath);
+        string work = options.GetValueOrDefault("work") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "work", port.Name);
+        string pack = options.GetValueOrDefault("pack") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(optionsPath))!, port.Name + OpenSix.Core.Formats.Gta6.Port.Gta6ModelPack.Extension);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var lines = OpenSix.Core.Formats.Gta6.Port.Gta6ModelPort.PortAsync(port, game, keys, work, BlenderPath(options), pack,
+            options.ContainsKey("install") ? mods : null, line =>
+            {
+                if (line.StartsWith("FIT", StringComparison.Ordinal) || line.StartsWith("textures:", StringComparison.Ordinal) ||
+                    line.StartsWith("imported", StringComparison.Ordinal) || line.Contains("Error", StringComparison.Ordinal) || line.Contains("Traceback", StringComparison.Ordinal))
+                    Console.WriteLine("  blender: " + line);
+            }, new ConsoleProgress()).GetAwaiter().GetResult();
+        Console.Error.WriteLine();
+        foreach (string line in lines)
+            Console.WriteLine(line);
+        Console.WriteLine($"Done in {clock.Elapsed.TotalSeconds:F0} s: {pack}");
+        return 0;
+    }
+
+    // Drag-and-drop porting from the command line: whatever is given is detected, set up and ported.
+    static int PortAuto(List<string> paths, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        string work = Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "work", "_dropped");
+        var gtav = OpenSix.Core.Crypto.GtaVKeys.TryLoadFromDirectory(OpenSix.Core.Crypto.GtaVKeys.DefaultDirectory, out var found) ? found : null;
+        var prepared = OpenSix.Core.Formats.Gta6.Port.Gta6PortSource.Prepare(paths.Select(Path.GetFullPath).ToList(), work, gtav);
+        foreach (string note in prepared.Notes)
+            Console.WriteLine(note);
+        if (prepared.Kind == OpenSix.Core.Formats.Gta6.Port.Gta6PortSourceKind.Packs)
+        {
+            foreach (string pack in prepared.Files)
+                foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Install(pack, game, mods, keys, new ConsoleProgress()))
+                    Console.WriteLine(line);
+            return 0;
+        }
+        if (prepared.Kind != OpenSix.Core.Formats.Gta6.Port.Gta6PortSourceKind.Peds)
+            return 1;
+        // One ped that fails doesn't stop the others; each is reported at the end.
+        var results = new List<string>();
+        foreach (var ped in prepared.Peds)
+        {
+            var installed = OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Load(mods).Packs;
+            var port = OpenSix.Core.Formats.Gta6.Port.Gta6PortSource.Suggest(ped, game, keys, installed);
+            string file = Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "work", port.Name, port.Name + ".json");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            port.Save(file);
+            Console.WriteLine($"{ped.Name}: model {port.Name}, {port.Body}, based on {port.Donor}{(port.Scale != 1 ? $", size {port.Scale:0.##}" : "")}{(ped.Dictionary != null ? $", single-file ({ped.Dictionary})" : "")}");
+            foreach (var part in port.Parts)
+                Console.WriteLine($"  {(part.Enabled ? "+" : "-")} {part.Drawable} {part.Variant}{(part.Layers is { } l ? $" layers {string.Join(",", l)}" : "")} -> {string.Join(", ", part.Targets)}");
+            Console.WriteLine($"  settings: {file}");
+            if (options.ContainsKey("dry"))
+                continue;
+            try
+            {
+                Port(file, options, keys);
+                results.Add($"{port.Name}: ported");
+            }
+            catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or NotSupportedException
+                or KeyNotFoundException or FormatException)
+            {
+                Console.WriteLine($"{port.Name}: failed: {error.Message}");
+                results.Add($"{port.Name}: FAILED ({error.Message})");
+            }
+        }
+        foreach (string result in results)
+            Console.WriteLine(result);
+        return results.Any(r => r.Contains("FAILED", StringComparison.Ordinal)) ? 1 : 0;
+    }
+
+    static int AddonLines(Dictionary<string, string> options, Func<string, string, IReadOnlyList<string>> action)
+    {
+        var (game, mods) = Folders(options);
+        foreach (string line in action(game, mods))
+            Console.WriteLine(line);
+        return 0;
+    }
+
+    // Paints the built parts' colour textures over the albedos the donor's kit gives those parts.
+    static int PaintParts(string built, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonParts.Paint(game, mods, keys, options["like"], built))
+            Console.WriteLine(line);
+        return 0;
+    }
+
+    // Appends parts built by build-parts to mods\packs.rpf and saves their run-time redirects.
+    static int InstallParts(string built, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        string packs = Path.Combine(mods, "packs.rpf");
+        if (!File.Exists(packs))
+        {
+            Directory.CreateDirectory(mods);
+            File.Copy(Path.Combine(game, "packs.rpf"), packs);
+        }
+        foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonParts.Install(packs, keys, built))
+            Console.WriteLine(line);
+        return 0;
+    }
+
+    // A part's geometry bounds, skeleton and skin bones (to see how a slot places its mesh).
+    static int PartInfo(List<string> parts, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        var body = OpenSix.Core.Formats.Gta6.Gta6PedAssembly.LoadBodySkeleton(game, keys, "ambient_malebody");
+        foreach (string name in parts)
+        {
+            if (OpenSix.Core.Formats.Gta6.Gta6PedAssembly.ExtractPart(game, keys, name) is not var (data, flags, kind))
+            {
+                Console.WriteLine($"{name}: not found");
+                continue;
+            }
+            var drawable = OpenSix.Core.Formats.Gta6.Gta6DrawableFile.Load(data, flags, kind).Drawables[0];
+            Console.WriteLine($"{name}: skeleton {drawable.Skeleton?.Bones.Count ?? 0} bones");
+            foreach (var bone in drawable.Skeleton?.Bones ?? [])
+                Console.WriteLine($"  own bone {bone.Id:X8} {bone.Name} parent {bone.Parent}");
+            for (int lod = 0; lod < 1; lod++)
+                foreach (var geometry in drawable.Model.Lods[lod])
+                {
+                    var p = geometry.Positions();
+                    var lo = p.Aggregate(new System.Numerics.Vector3(float.MaxValue), System.Numerics.Vector3.Min);
+                    var hi = p.Aggregate(new System.Numerics.Vector3(float.MinValue), System.Numerics.Vector3.Max);
+                    var ids = drawable.SkinBoneIds.GetValueOrDefault(geometry) ?? [];
+                    Console.WriteLine($"  LOD {lod}: {geometry.VertexCount} vertices, {lo} .. {hi}, rigid {geometry.RigidBoneIndex}, bones " +
+                        string.Join(" ", ids.Take(12).Select(id => body.IndexOf(id) is >= 0 and var i ? body.Bones[i].Name : $"{id:X8}")));
+                }
+        }
+        return 0;
+    }
+
+    // A vehicle's fragments (`levels.rpf/levels/americas/vehicles/vehicles_<class>.rpf/<name>.zft`): skeleton, shaders,
+    // the textures it names, and each LOD's geometries (to pick a template for a vehicle port).
+    // GTA VI vehicles ranked by how close their wheels, seat and steering wheel are to a model's (export_vehicle.py's stem).
+    static int VehicleDonors(string partsStem, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        var model = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(partsStem);
+        foreach (var (bone, _) in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.MatchedBones)
+            Console.WriteLine($"model {bone}: {(model.TryGetValue(bone, out var p) ? $"{p.X:F2} {p.Y:F2} {p.Z:F2}" : "-")}");
+        var classes = options.GetValueOrDefault("classes")?.Split(',');
+        var ranked = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.Rank(levels, model, classes, new Progress<string>(c => Console.Error.WriteLine($"... {c}")));
+        foreach (var donor in ranked.Take(int.Parse(options.GetValueOrDefault("top", "20"), CultureInfo.InvariantCulture)))
+            Console.WriteLine($"{donor.Score,6:F2} {donor.Class,-16} {donor.Name,-24} stretch x{donor.Fit.Scale.X:F2} y{donor.Fit.Scale.Y:F2} moved {donor.Fit.Offset.Y:F2} {donor.Fit.Offset.Z:F2}  " + string.Join("  ", donor.Bones.Select(b => $"{b.Key} {b.Value.X:F2} {b.Value.Y:F2} {b.Value.Z:F2}")));
+        Console.WriteLine($"({ranked.Count} vehicles)");
+        return 0;
+    }
+
+    // A donor vehicle body entry with a GTA V vehicle's parts (export_vehicle.py's stem) in place of its geometry, written
+    // as <out>.bin (inflated resource) and <out>.txt (its page flags and kind), then read back.
+    static int VehicleBody(string vehicleClass, string donorEntry, string partsStem, string output, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        var nested = levels.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash($"levels/americas/vehicles/vehicles_{vehicleClass}"));
+        using var archive = levels.OpenNested(nested);
+        var entry = archive.Entries.First(e => e.NameHash == Rpf9Names.Hash(donorEntry) && e.IsResource);
+        var parts = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePart.Load(partsStem);
+        var audit = options.ContainsKey("audit") ? new List<string>() : null;
+        var stem = partsStem;
+        var textures = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePart.LoadAtlas(stem) is { } atlas
+            ? new OpenSix.Core.Formats.Gta6.Port.Gta6VehicleTextures(Path.GetFileName(stem), atlas.Bgra, atlas.Width, atlas.Height) : null;
+        var result = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.Build(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF, parts,
+            textures: textures, modelBones: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(stem), audit: audit);
+        if (audit != null)
+            File.WriteAllLines(options["audit"], audit);
+        foreach (string note in result.Notes)
+            Console.WriteLine(note);
+        File.WriteAllBytes(output + ".bin", result.Data);
+        File.WriteAllText(output + ".txt", $"{result.Flags:X16} {entry.Flags & 0xFF}");
+        var check = OpenSix.Core.Formats.Gta6.Gta6DrawableFile.Load(result.Data, result.Flags, entry.Flags & 0xFF);
+        foreach (string issue in check.Issues)
+            Console.WriteLine($"read back: {issue}");
+        var drawable = check.Drawables[0];
+        for (int lod = 0; lod < 4; lod++)
+            if (drawable.Model.Lods[lod].Count > 0)
+                Console.WriteLine($"read back LOD {lod}: {drawable.Model.Lods[lod].Count} geometries, {drawable.Model.Lods[lod].Sum(g => g.VertexCount):N0} vertices, " +
+                    $"{drawable.Model.Lods[lod].Sum(g => g.Indices.Length / 3):N0} triangles; shaders {string.Join(" ", drawable.Model.Lods[lod].Select(g => g.ShaderIndex))}");
+        Console.WriteLine($"flags {result.Flags:X16}, {result.Data.Length:N0} bytes");
+        if (options.GetValueOrDefault("obj") is { } obj)
+        {
+            // A preview: the most detailed level, one object per geometry named after its shader.
+            using var writer = new StreamWriter(obj);
+            int based = 1, n = 0;
+            foreach (var geometry in drawable.Model.Lods.First(lod => lod.Count > 0))
+            {
+                writer.WriteLine($"o g{n++}_shader{geometry.ShaderIndex}");
+                var positions = geometry.Positions();
+                foreach (var p in positions)
+                    writer.WriteLine(FormattableString.Invariant($"v {p.X} {p.Y} {p.Z}"));
+                for (int i = 0; i + 2 < geometry.Indices.Length; i += 3)
+                    writer.WriteLine($"f {geometry.Indices[i] + based} {geometry.Indices[i + 1] + based} {geometry.Indices[i + 2] + based}");
+                based += positions.Length;
+            }
+        }
+        if (options.ContainsKey("streams"))
+        {
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeStreams(archive.Extract(entry), entry.ResourceFlags!.Value))
+                Console.WriteLine(line);
+        if (options.ContainsKey("models"))
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeModels(archive.Extract(entry), entry.ResourceFlags!.Value))
+                Console.WriteLine(line);
+        if (options.ContainsKey("roles"))
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeShaders(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF))
+                Console.WriteLine(line);
+        if (options.GetValueOrDefault("values") is { } valuesSlot)
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeVertexValues(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF, int.Parse(valuesSlot)))
+                Console.WriteLine(line);
+        if (options.GetValueOrDefault("shader") is { } shaderText)
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeShader(archive.Extract(entry), entry.ResourceFlags!.Value, int.Parse(shaderText)))
+                Console.WriteLine(line);
+        if (options.ContainsKey("pagemap"))
+        {
+            Console.WriteLine($"donor flags {entry.ResourceFlags:X16} page map " + OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribePageMap(archive.Extract(entry), entry.ResourceFlags!.Value));
+            Console.WriteLine($"built flags {result.Flags:X16} page map " + OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribePageMap(result.Data, result.Flags));
+        }
+        }
+        return 0;
+    }
+
+    static int VehicleInfo(string vehicleClass, List<string> names, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        ulong archiveHash = Rpf9Names.Hash($"levels/americas/vehicles/vehicles_{vehicleClass}");
+        var nested = levels.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == archiveHash)
+            ?? throw new InvalidDataException($"levels.rpf has no vehicles_{vehicleClass} archive.");
+        using var archive = levels.OpenNested(nested);
+        Console.WriteLine($"vehicles_{vehicleClass}: at 0x{nested.Offset:X} in levels.rpf (file {new FileInfo(Path.Combine(game, "levels.rpf")).Length:X}), {nested.Size:N0} bytes, id {archive.Header.ArchiveId:X16}");
+        bool bones = options.ContainsKey("bones");
+        if (options.GetValueOrDefault("list") is { } filter)
+        {
+            foreach (var e in archive.Entries.Where(e => (e.Path ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase)))
+                Console.WriteLine($"{e.Index,5} {(e.IsResource ? $"res kind {e.Flags & 0xFF} {e.ResourceFlags:X16} items {archive.TablePlace(e).Items.Length / 8} {(options.ContainsKey("items") ? Convert.ToHexString(archive.TablePlace(e).Items) + " stored " + e.StoredSize.ToString("N0") : "")}" : "file"),-12} {e.Size,12:N0}  {e.Path}");
+            Console.WriteLine($"({archive.Entries.Count} entries, {archive.Entries.Count(e => e.Path == null)} unnamed)");
+            return 0;
+        }
+        foreach (string name in names)
+        {
+            ulong hash = Rpf9Names.Hash(name);
+            var entry = archive.Entries.FirstOrDefault(e => e.NameHash == hash && e.IsResource && OpenSix.Core.Formats.Gta6.Gta6DrawableFile.IsDrawableKind(e.Flags));
+            if (entry == null)
+            {
+                Console.WriteLine($"{name}: not found");
+                continue;
+            }
+            var file = OpenSix.Core.Formats.Gta6.Gta6DrawableFile.Load(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags);
+            Console.WriteLine($"{name}: kind {entry.Flags & 0xFF}, {file.Drawables.Count} drawable(s)");
+            foreach (var drawable in file.Drawables)
+            {
+                var skeleton = drawable.Skeleton;
+                Console.WriteLine($" drawable {drawable.Name}: {skeleton?.Bones.Count ?? 0} bones, {drawable.Shaders.Count} shaders, " +
+                    $"{drawable.DatabaseTextures.Count} database textures, bound {(drawable.Bound != null ? "yes" : "no")}");
+                if (skeleton != null)
+                    foreach (var bone in skeleton.Bones.Where(b => bones || !b.Name.StartsWith("0x")))
+                        Console.WriteLine($"  bone {bone.Index,3} {bone.Name,-28} parent {bone.Parent,3} at {bone.Translation.X:F3} {bone.Translation.Y:F3} {bone.Translation.Z:F3}");
+                for (int s = 0; s < drawable.Shaders.Count; s++)
+                {
+                    Console.WriteLine($"  shader {s,2} {drawable.Shaders[s].NameHash:X8} textures {drawable.Shaders[s].Textures.Count}");
+                    if (options.ContainsKey("params"))
+                    {
+                        var known = new[] { "DiffuseTex", "BumpTex", "SpecularTex", "DetailTex", "DirtTex", "DamageTex", "NormalTex", "MaterialTex", "AlbedoTex", "EmissiveTex", "MaskTex", "TintPaletteTex", "PaintTex", "DecalTex", "LiveryTex", "OcclusionTex", "ColorTex", "ColourTex" }
+                            .ToDictionary(n => OpenSix.Core.Hashing.GtaHash.Joaat(n), n => n);
+                        var viewed = drawable.Model.Shaders[s].Textures;
+                        foreach (var (param, texHash) in drawable.Shaders[s].Textures)
+                            Console.WriteLine($"     {param:X8} {(known.TryGetValue(param, out var n) ? n : ""),-14} {texHash:X8} {viewed.GetValueOrDefault(param == OpenSix.Core.Formats.Gta6.Gta6Shader.DiffuseTexture ? OpenSix.Core.Formats.Gtav.DrawableShader.DiffuseSampler : param)}");
+                    }
+                }
+                foreach (var (texture, textureHash) in drawable.DatabaseTextures.Take(40))
+                    Console.WriteLine($"  texture {textureHash:X16} {texture}");
+                for (int lod = 0; lod < drawable.Model.Lods.Length; lod++)
+                {
+                    var geometries = drawable.Model.Lods[lod];
+                    if (geometries.Count == 0)
+                        continue;
+                    Console.WriteLine($"  LOD {lod}: {geometries.Count} geometries, {geometries.Sum(g => g.VertexCount)} vertices, {geometries.Sum(g => g.Indices.Length) / 3} triangles");
+                    foreach (var geometry in geometries.Take(lod == 0 ? 60 : 0))
+                        Console.WriteLine($"    shader {geometry.ShaderIndex,2} {geometry.VertexCount,6} verts {geometry.Indices.Length / 3,6} tris stride {geometry.Stride} " +
+                            $"rigid {geometry.RigidBoneIndex?.ToString() ?? "-"} skin {(drawable.SkinBoneIds.GetValueOrDefault(geometry)?.Length ?? 0)}");
+                }
+            }
+        }
+        return 0;
+    }
+
+    // Each model's outfit count and the parts its default outfit wears (to pick a donor for a custom ped).
+    static int PedOutfits(List<string> models, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, _) = Folders(options);
+        foreach (string model in models)
+        {
+            try
+            {
+                var outfits = OpenSix.Core.Formats.Gta6.Gta6PedAssembly.Outfits(game, keys, model);
+                var ped = OpenSix.Core.Formats.Gta6.Gta6PedAssembly.LoadDressed(game, keys, model, options.GetValueOrDefault("body", "ambient_malebody"));
+                Console.WriteLine($"{model}: {outfits.Count} outfit(s); default wears {string.Join(", ", ped.Parts)}");
+                if (options.ContainsKey("kits"))
+                    foreach (var part in OpenSix.Core.Formats.Gta6.Gta6PedAssembly.OutfitParts(game, keys, model))
+                        Console.WriteLine($"  kit {part.Kit:X8} drawable {part.Drawable:X16} albedo {part.Albedo:X16} normal {part.Normal:X16} material {part.Material:X16}");
+            }
+            catch (Exception error) when (error is InvalidDataException or NotSupportedException or InvalidOperationException)
+            {
+                Console.WriteLine($"{model}: {error.Message}");
+            }
+        }
+        return 0;
+    }
+
+    // Test of run-time redirects: <target> (an entry of nested archive <nested> of mods\packs.rpf) is read from an
+    // appended copy of <source>'s data once the larp plugin patches the mounted table.
+    static int RedirectCopy(int nested, string target, string source, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (_, mods) = Folders(options);
+        string packs = Path.Combine(mods, "packs.rpf");
+        var redirect = Rpf9Redirect.CopyTest(packs, keys, nested, target, source);
+        Rpf9Redirect.Save(mods, [redirect]);
+        Console.WriteLine($"{target} -> appended copy of {source}: {redirect.ToLine()}");
         return 0;
     }
 

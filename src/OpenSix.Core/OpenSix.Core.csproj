@@ -17,6 +17,7 @@
     <PackageReference Include="PCRE.NET" Version="1.6.1" />
     <InternalsVisibleTo Include="OpenSix.Core.Tests" />
     <EmbeddedResource Include="Formats\Meta\WellKnownNames.txt" LogicalName="OpenSix.WellKnownNames.txt" />
+    <EmbeddedResource Include="Tools\Blender\*.py" LogicalName="OpenSix.Blender.%(Filename)%(Extension)" />
     <!-- Stand-in for the Xbox GDK's xmem.dll, so the user's Bink2Scarlett.dll loads on Windows. The plugins CMake build
          compiles it from Media\Native\xmem.c into artifacts\native (see plugins/CMakeLists.txt); without it, GTA VI
          movies cannot play. -->

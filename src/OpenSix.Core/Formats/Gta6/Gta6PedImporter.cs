@@ -520,7 +520,7 @@ public static class Gta6PedImporter
     static byte[]? Fitted(Rpf9Archive archive, Rpf9Entry entry, byte[] original, Func<float, byte[]> build, out float used)
     {
         var streams = archive.ResourceStreams(entry);
-        foreach (float strength in new[] { 1f, 0.75f, 0.5f })
+        foreach (float strength in new[] { 1f, 0.85f, 0.7f, 0.55f, 0.4f, 0.28f, 0.18f, 0.1f })
         {
             var data = build(strength);
             if (data.Length == original.Length && Rpf9Archive.FitsStreams(data, streams))

@@ -6,10 +6,18 @@
 // The game folder is larp's: the game_dir line of the options.ini one folder above larp.exe, or the folder the
 // OPENSIX_GAME_DIR environment variable names. Without a "mods" folder in it nothing is hooked. The log goes to
 // larp's logs folder as opensix-mods.log.
+//
+// It is also the ASI loader for GTA VI: the *.asi plugins in <game>\asi load once larp has mapped the game image
+// (larp_asi.cpp), with or without a "mods" folder. Their log is opensix-asi.log beside the mods log.
 #include <windows.h>
 
 #include "../loader/loader.h"
 #include "../opensix_asi/mods_redirect.h"
+#include "larp_addons.h"
+#include "larp_asi.h"
+#include "larp_redirects.h"
+#include "larp_vehicles.h"
+#include "larp_watch.h"
 
 #include <cwctype>
 #include <string>
@@ -60,6 +68,23 @@ std::wstring GameDirFromOptions(const std::wstring& file)
     return {};
 }
 
+std::wstring FirstLine(const std::wstring& file)
+{
+    HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return {};
+    char bytes[4096];
+    DWORD read = 0;
+    ReadFile(handle, bytes, sizeof(bytes), &read, nullptr);
+    CloseHandle(handle);
+    int length = MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(read), nullptr, 0);
+    std::wstring text(length, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(read), text.data(), length);
+    if (!text.empty() && text[0] == 0xFEFF)
+        text.erase(0, 1);
+    return Trim(text.substr(0, text.find_first_of(L"\r\n")));
+}
+
 bool IsFolder(const std::wstring& path)
 {
     DWORD attributes = GetFileAttributesW(path.c_str());
@@ -76,14 +101,38 @@ void ModsAttach()
     std::wstring bin = Parent(std::wstring(exe, length));
     std::wstring home = Parent(bin);
 
-    wchar_t variable[MAX_PATH * 2];
-    DWORD variableLength = GetEnvironmentVariableW(L"OPENSIX_GAME_DIR", variable, ARRAYSIZE(variable));
-    std::wstring game = variableLength > 0 && variableLength < ARRAYSIZE(variable) ? std::wstring(variable, variableLength)
-        : GameDirFromOptions(home + L"\\options.ini");
-    if (game.empty() || !IsFolder(game + L"\\mods"))
+    auto variable = [](const wchar_t* name)
+    {
+        wchar_t value[MAX_PATH * 2];
+        DWORD length = GetEnvironmentVariableW(name, value, ARRAYSIZE(value));
+        return length > 0 && length < ARRAYSIZE(value) ? std::wstring(value, length) : std::wstring();
+    };
+    std::wstring game = variable(L"OPENSIX_GAME_DIR");
+    if (game.empty())
+        game = GameDirFromOptions(home + L"\\options.ini");
+    if (game.empty())
+        game = FirstLine(home + L"\\game-dir.txt");   // larp 1.3 keeps the game folder there (configure.cmd)
+    // VODKA (a larp fork: vodka.exe, game-dir.txt and logs\ in one folder) also names it in LARP_GAME_DIR.
+    if (game.empty())
+        game = variable(L"LARP_GAME_DIR");
+    if (game.empty())
+        game = FirstLine(bin + L"\\game-dir.txt");
+    if (game.empty())
         return;
-    std::wstring logs = IsFolder(home + L"\\logs") ? home + L"\\logs" : bin;
+    std::wstring logs = IsFolder(home + L"\\logs") ? home + L"\\logs" : IsFolder(bin + L"\\logs") ? bin + L"\\logs" : bin;
+    if (IsFolder(game + L"\\asi"))
+        StartAsiLoader(game + L"\\asi", logs + L"\\opensix-asi.log");
+    if (!IsFolder(game + L"\\mods"))
+        return;
     StartModsRedirect(game, logs + L"\\opensix-mods.log", L"OpenSix mods for larp", false);
+    // Entries read from data appended to an archive, of any size (see larp_redirects.cpp).
+    StartArchiveRedirects(game + L"\\mods\\opensix-redirects.txt");
+    // New entries (addon models' own kits and parts), added to the mounted tables and registered (see larp_addons.cpp).
+    StartArchiveAdditions(game + L"\\mods\\opensix-redirects.txt");
+    // Addon vehicles: model infos for new vehicle names, from their donors' (mods\opensix-vehicles.txt).
+    StartAddonVehicles(game + L"\\mods\\opensix-vehicles.txt");
+    // Research aid, off unless mods\opensix-watch.txt names a model: who writes that model's slot of the model directory.
+    StartModelWatch(game + L"\\mods\\opensix-watch.txt");
     // Optional per-read tracer: OPENSIX_TRACE_READS=packs.rpf logs every ReadFile/SetFilePointer on files
     // whose path contains that substring to <logs>\opensix-reads.log.
     wchar_t trace[256];

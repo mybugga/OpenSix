@@ -194,6 +194,13 @@
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
+                    <Button x:Name="ReplaceSoundButton" Style="{StaticResource BarButton}" Click="ReplaceSound_Click" Visibility="Collapsed"
+                            ToolTip="Replace the selected sound with a WAV file (kept in the &quot;mods&quot; folder)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8AB;" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="#FF1E7BDA" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Replace sound..." VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <Rectangle Width="1" Margin="4,5" Fill="{DynamicResource TransportDividerBrush}"/>
                     <Button x:Name="OptionsButton" Style="{StaticResource BarButton}" Click="DropDown_Click">
                         <StackPanel Orientation="Horizontal">
@@ -333,6 +340,8 @@
                     <MenuItem x:Name="ExportChannels" Header="Export channels separately" Click="ExportAll_Click"/>
                     <MenuItem x:Name="ExportStereo" Header="Export as stereo WAV" Click="ExportAll_Click"/>
                     <MenuItem x:Name="ExportMono" Header="Export as mono WAV" Click="ExportAll_Click"/>
+                    <Separator x:Name="ReplaceSoundSeparator" Visibility="Collapsed"/>
+                    <MenuItem x:Name="ReplaceSoundItem" Header="Replace sound..." Click="ReplaceSound_Click" Visibility="Collapsed"/>
                 </ContextMenu>
             </ListBox.ContextMenu>
         </ListBox>

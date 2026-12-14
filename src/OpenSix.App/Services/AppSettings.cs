@@ -29,6 +29,14 @@ public sealed class Favorite : ObservableObject
     public bool IsFolder => Children != null;
 }
 
+/// <summary>Where a change to one of GTA VI's own archives goes (asked each time, or the answer kept with "Don't ask again").</summary>
+public enum Gta6EditTarget
+{
+    Ask,
+    ModsCopy,
+    GameFile,
+}
+
 public enum AppAppearance
 {
     Light,
@@ -142,6 +150,15 @@ public sealed partial class AppSettings
 
     /// <summary>The user's GTA V Script Decompiler: its .exe or folder. Empty looks for a copy in the usual places.</summary>
     public string? ScriptDecompilerPath { get; set; }
+
+    /// <summary>The Blender the GTA VI model porter runs (blender.exe). Empty looks for one in the usual places.</summary>
+    public string? BlenderPath { get; set; }
+
+    /// <summary>The folder of larp.exe, which runs GTA VI on PC and loads OpenSix's mods plugin from there.</summary>
+    public string? Gta6RunnerFolder { get; set; }
+
+    /// <summary>Where a change to one of GTA VI's own archives goes: asked each time unless "Don't ask again" kept an answer.</summary>
+    public Gta6EditTarget Gta6EditTarget { get; set; }
 
     /// <summary>Save content writes GTA V .ysc scripts as the code GTA V Script Decompiler produces.</summary>
     public bool SaveScriptsAsDecompiledCode { get; set; }

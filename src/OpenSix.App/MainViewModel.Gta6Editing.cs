@@ -5,21 +5,21 @@ using OpenSix.App.Infrastructure;
 using OpenSix.App.Services;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 using Microsoft.Win32;
 
 namespace OpenSix.App;
 
 /// <summary>
-/// Replacing files in GTA VI archives. Only archives in the "mods" folder are changed (copy one there first): the game's
-/// own stay as they are, and Darner opens the copies in their place.
+/// Replacing files in GTA VI archives. A file of the game's own archives is offered to be edited in a copy in the "mods"
+/// folder (recommended: the game's own stay as they are, and larp, with OpenSix's plugin, opens the copies in their place)
+/// or in the game's own archive.
 /// <para>
-/// The in-place writer (<see cref="Rpf9Archive.EditInPlace"/>) is tried first for top-level entries: it keeps the table
-/// and the trailer byte-identical, which matters on GTA VI because the game validates the table against the trailer AND
-/// uses trailer-derived counts at runtime. When the replacement does not fit the entry's slot or the entry is of a kind
-/// the in-place writer can't yet handle (nested, resource, payload-encrypted), the GUI falls back to the general writer
-/// (<see cref="Rpf9Archive.Edit"/>), which grows the file and rewrites the table - and the user is told the resulting
-/// archive may not load in the shipped game.
+/// The in-place writer (<see cref="Rpf9Archive.EditInPlace"/>) is tried first: it keeps the table and the trailer
+/// byte-identical. When the new contents don't fit the entry's place, they are appended to the archive and the entry is
+/// redirected to them at run time by the plugin (<see cref="Gta6ModsEdits"/>): any size, the table untouched. An entry
+/// redirected once stays redirected (a later in-place write would be hidden by the redirect).
 /// </para>
 /// </summary>
 public sealed partial class MainViewModel
@@ -39,9 +39,94 @@ public sealed partial class MainViewModel
         return archive.DiskPath == null ? null : (archive, location);
     }
 
+    // Offered for the game's own archives too: replacing there offers to copy the archive to the "mods" folder first (and
+    // installs mods support when needed) and change the copy, or to change the game's own archive.
     bool CanReplaceGta6Entry(Rpf9FileNode node) =>
         IsEditMode && !IsBusy && Mods is { LoadedByRunner: true } mods && Gta6EntryLocation(node) is { } found
-        && mods.IsInMods(found.Top.DiskPath!) && node.Owner.IsOpen && !node.Owner.Archive.IsSalvaged;
+        && (mods.IsInMods(found.Top.DiskPath!) || mods.IsInGame(found.Top.DiskPath!)) && node.Owner.IsOpen && !node.Owner.Archive.IsSalvaged;
+
+    /// <summary>An entry's contents as last replaced (<see cref="Gta6ModsEdits"/>) when the replacement was redirected; else null.</summary>
+    byte[]? Gta6EditedContents(Rpf9FileNode node)
+    {
+        if (Mods is not { LoadedByRunner: true } mods || !File.Exists(Path.Combine(mods.Root, Gta6ModsEdits.ListName))
+            || Gta6EntryLocation(node) is not { Top.DiskPath: { } path } found)
+            return null;
+        string? data = Gta6ModsEdits.Find(mods.Root, path, found.Location)?.Data;
+        return data != null && File.Exists(Path.Combine(mods.Root, data)) ? File.ReadAllBytes(Path.Combine(mods.Root, data)) : null;
+    }
+
+    bool IsInGta6Mods(Rpf9FileNode node) =>
+        Mods is { LoadedByRunner: true } mods && Gta6EntryLocation(node) is { Top.DiskPath: { } path } && mods.IsInMods(path);
+
+    // The game's own archives the user chose to change directly (asked once per archive while OpenSix runs).
+    readonly HashSet<string> gta6DirectArchives = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Asks where a change to the game's own files goes (Yes: the "mods" copy, No: the game's file when
+    /// <paramref name="direct"/> offers it). With "Don't ask again" ticked the answer is kept (Options, "mods" folder page).
+    /// </summary>
+    MessageBoxResult AskGta6EditTarget(string text, bool direct)
+    {
+        var answer = AppMessageBox.Show(text, "OpenSix - Edit in the \"mods\" folder", direct ? MessageBoxButton.YesNoCancel : MessageBoxButton.OKCancel,
+            MessageBoxImage.Question, InterfaceLocalization.Text("Ui.Common.DontAskAgain"), out bool keep);
+        if (keep && direct && answer is MessageBoxResult.Yes or MessageBoxResult.No)
+        {
+            settings.Gta6EditTarget = answer == MessageBoxResult.Yes ? Gta6EditTarget.ModsCopy : Gta6EditTarget.GameFile;
+            settings.Save();
+        }
+        return answer;
+    }
+
+    /// <summary>
+    /// For a file of one of the game's own archives: offers to edit its copy in the "mods" folder (recommended: the game's
+    /// files stay as they are; the copy is made and mods support installed when needed) or the game's own archive. Gives the
+    /// node to change (the copy's, or <paramref name="node"/> itself); null when declined. The game's own archive isn't offered
+    /// when the user chose to edit only in the "mods" folder, or when it has a copy there (the game loads that one instead).
+    /// An answer kept with "Don't ask again" (<see cref="AppSettings.Gta6EditTarget"/>) is used without asking.
+    /// </summary>
+    async Task<Rpf9FileNode?> Gta6ModsTwin(Rpf9FileNode node, string action)
+    {
+        if (Mods is not { LoadedByRunner: true } mods || node.Parent is not { } folder)
+            return null;
+        bool install = !mods.IsPluginInstalled;
+        var top = Gta6EntryLocation(node)?.Top;
+        string archive = top?.Name ?? "its archive";
+        bool hasCopy = top?.DiskPath is { } disk && mods.HasTwin(disk);
+        bool direct = !EditOnlyInMods && !hasCopy;
+        if (direct && (settings.Gta6EditTarget == Gta6EditTarget.GameFile || top?.DiskPath is { } chosen && gta6DirectArchives.Contains(chosen)))
+            return node;
+        // Big archives (audio.rpf is about 27 GB) are copied whole: say how much.
+        long size = !hasCopy && top?.DiskPath is { } source && File.Exists(source) ? new FileInfo(source).Length : 0;
+        string sizeNote = size >= 1L << 30 ? $" ({size / (double)(1L << 30):N1} GB, which takes a while)" : "";
+        string copy = (hasCopy ? $"Yes: change {archive}'s copy in the \"mods\" folder" : $"Yes: copy {archive}{sizeNote} to the \"mods\" folder and change the copy") +
+            " (recommended: the game's own files stay as they are, and the game loads the copy" +
+            (install ? " once OpenSix's mods support, a plugin beside larp.exe, is installed" : "") + ").";
+        if (!direct || settings.Gta6EditTarget != Gta6EditTarget.ModsCopy)
+        {
+            var answer = AskGta6EditTarget(
+                $"{node.Name} is in {archive}, one of GTA VI's own archives. Where should OpenSix make the change ({action})?\n\n{copy}" +
+                (direct ? $"\n\nNo: change {archive} itself (the game's own file)." : ""), direct);
+            if (direct && answer == MessageBoxResult.No)
+            {
+                if (top?.DiskPath is { } own)
+                    gta6DirectArchives.Add(own);
+                return node;
+            }
+            if (answer is not (MessageBoxResult.Yes or MessageBoxResult.OK))
+                return null;
+        }
+        if (size > 0 && Path.GetPathRoot(mods.Root) is { } drive && new DriveInfo(drive).AvailableFreeSpace < size + (256L << 20))
+        {
+            AppMessageBox.Show($"{archive} is {size / (double)(1L << 30):N1} GB and the drive of the \"mods\" folder ({drive}) doesn't have room " +
+                "for a copy of it.", "OpenSix - Edit in the \"mods\" folder", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
+        }
+        if (install && !await InstallGta6ModsSupport())
+            return null;
+        if (!await OpenModsTwin(folder, node.Name))
+            return null;
+        return Current?.Children.OfType<Rpf9FileNode>().FirstOrDefault(c => string.Equals(c.Name, node.Name, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>
     /// The <c>packs.rpf</c> copy in the "mods" folder a GTA VI node lies in, if it does: a ped body opened from it wears the
@@ -55,6 +140,12 @@ public sealed partial class MainViewModel
     {
         if (!CanReplaceGta6Entry(node) || Gta6EntryLocation(node) is null)
             return;
+        if (!IsInGta6Mods(node))
+        {
+            if (await Gta6ModsTwin(node, "replaces the file") is not { } twin)
+                return;
+            node = twin;
+        }
         string ext = Path.GetExtension(node.Name);
         var dialog = new OpenFileDialog
         {
@@ -81,11 +172,14 @@ public sealed partial class MainViewModel
         await WriteGta6Replacement(node, Rpf9Replacement.FromFile(source));
     }
 
-    /// <summary>Writes new contents for an entry of an archive in the "mods" folder, then shows the archive again.</summary>
-    async Task WriteGta6Replacement(Rpf9FileNode node, Rpf9Replacement replacement, string? status = null)
+    /// <summary>
+    /// Writes new contents for an entry of a GTA VI archive (a copy in the "mods" folder, or the game's own when the user
+    /// chose it), then shows the archive again.
+    /// </summary>
+    async Task<bool> WriteGta6Replacement(Rpf9FileNode node, Rpf9Replacement replacement, string? status = null)
     {
         if (Gta6EntryLocation(node) is not { } found)
-            return;
+            return false;
         var (top, location) = found;
         string path = Current?.DisplayPath ?? node.Parent!.DisplayPath;
         string diskPath = top.DiskPath!;
@@ -96,35 +190,43 @@ public sealed partial class MainViewModel
         bool written = false;
         try
         {
-            // Prefer in-place: for GTA VI the game validates the archive's table + trailer and refuses table edits, so
-            // a slot-fitting replacement keeps the archive loadable. Fall through to the general Edit for anything the
-            // in-place writer can't do, and warn the user that it rewrites the table.
-            bool fellBack = false;
-            string? fallbackReason = null;
-            await Task.Run(() =>
+            // In place when the new contents fit the entry's place (the table stays as the game signed it); otherwise
+            // appended and redirected at run time, of any size, which needs OpenSix's plugin.
+            var mods = Mods!;
+            string modsRoot = mods.Root;
+            string? note = null;
+            bool inPlace = await Task.Run(() =>
             {
+                if (Gta6ModsEdits.Find(modsRoot, diskPath, location) != null)
+                    return false;
                 try
                 {
                     Rpf9Archive.EditInPlace(diskPath, keys, edits);
+                    return true;
                 }
                 catch (Exception e) when (e is NotSupportedException or InvalidOperationException)
                 {
-                    fellBack = true;
-                    fallbackReason = e.Message;
-                    Rpf9Archive.Edit(diskPath, keys, edits);
+                    return false;
                 }
             });
-            if (fellBack)
-                AppMessageBox.Show(
-                    $"{node.Name} was replaced by rewriting the archive table.\n\n" +
-                    $"Why: {fallbackReason}\n\n" +
-                    "GTA VI validates each archive's table against its end-of-file trailer. A table rewrite may cause " +
-                    "the game to refuse the archive. If the game does not boot with this mod, replace the file with " +
-                    "one that matches the original entry's uncompressed size so the slot can be overwritten in place.",
-                    "OpenSix - Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!inPlace)
+            {
+                if (!mods.IsPluginInstalled && AppMessageBox.Show(
+                        $"The new {node.Name} doesn't fit the old one's place in {top.Name}. OpenSix adds it to the end of the archive, and the " +
+                        "game is pointed at it when it runs by OpenSix's mods support (a plugin beside larp.exe).\n\nInstall mods support and continue?",
+                        "OpenSix - Replace", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return false;
+                if (!await InstallGta6ModsSupport())
+                    return false;
+                await Task.Run(() =>
+                    (_, note) = Gta6ModsEdits.Replace(modsRoot, diskPath, location, replacement.ReadAll(), keys, replacement.ResourceFlags, replacement.ResourceKind));
+                StatusMessage = $"{node.Name} replaced: the game reads the new contents from the end of {top.Name} (OpenSix's plugin points it there).";
+            }
+            if (note != null)
+                AppMessageBox.Show(note, "OpenSix - Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
             written = true;
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or NotSupportedException or UnauthorizedAccessException or ArgumentException)
         {
             AppMessageBox.Show($"Unable to replace file.\n\n{e.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
@@ -135,6 +237,7 @@ public sealed partial class MainViewModel
         }
         if (written && status != null)
             StatusMessage = status;
+        return written;
     }
 
     /// <summary>A GTA VI ped part (<c>.zdd</c>) in an archive in the "mods" folder, which a GTA V ped part can take the place of.</summary>
@@ -150,6 +253,12 @@ public sealed partial class MainViewModel
     {
         if (!CanReplaceGta6PartWithGtavModel(node) || Game is not { Kind: GameKind.GtaVi } game || node.Entry.ResourceFlags is not ulong flags)
             return;
+        if (!IsInGta6Mods(node))
+        {
+            if (await Gta6ModsTwin(node, "replaces the part") is not { } twin)
+                return;
+            node = twin;
+        }
         var dialog = new OpenFileDialog
         {
             Title = $"Replace {node.Name} with a GTA V model",

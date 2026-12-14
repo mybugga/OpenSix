@@ -505,6 +505,219 @@ public sealed class Gta6TexturePack
         return output;
     }
 
+    /// <summary>
+    /// Adds textures to a texture database file (meant for a copy in the mods folder), each under a new name hash: its
+    /// pixels (BGRA, any size; scaled to the size of a template texture of the file) are encoded with every mip in the
+    /// template's format and GPU layout, appended as new zlib blocks after the last page, and an index entry (the
+    /// template's description pointing at the new pages) is inserted in hash order into the room the index pages keep
+    /// after the index. The block table grows by a row per block, the data moving down when it has no room left. A hash
+    /// already in the file is added again and its old entry dropped. Gives a line per texture.
+    /// </summary>
+    public static IReadOnlyList<string> AddTextures(string path, IReadOnlyList<(ulong Hash, byte[] Bgra, int Width, int Height)> textures,
+        IReadOnlySet<ulong>? normalMaps = null)
+    {
+        var log = new List<string>();
+        var pack = Open(path);
+        byte[] file = File.ReadAllBytes(path);
+        int rowCount = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(4));
+        var rows = new List<ulong>();
+        for (int i = 0; i < rowCount; i++)
+            rows.Add(BinaryPrimitives.ReadUInt64LittleEndian(file.AsSpan(16 + i * 8)));
+        long Offset(ulong row) => (long)(row & 0xFFFFFF) * 256;
+        long Page(ulong row) => (long)(row >> 30) & 0x3FFFFF;
+        int Codec(ulong row) => (int)(row >> 24) & 0x3F;
+        static ulong Row(long offset, int codec, long page, int padding) =>
+            (ulong)(offset / 256) | (ulong)codec << 24 | (ulong)page << 30 | (ulong)padding << 52;
+        if (Codec(rows[0]) != StoredCodec || Page(rows[0]) != 0)
+            throw new InvalidDataException("The texture database's index is not stored as it is.");
+
+        // The index: header, entries, hashes, trailing data; its pages run to the next block.
+        long indexAt = Offset(rows[0]);
+        int indexRoom = checked((int)((Page(rows[1]) - Page(rows[0])) * PageSize));
+        var index = file.AsSpan((int)indexAt, indexRoom).ToArray();
+        int count = BinaryPrimitives.ReadInt32LittleEndian(index.AsSpan(8));
+        int trailing = BinaryPrimitives.ReadInt32LittleEndian(index.AsSpan(12));
+        var entries = new List<(ulong Hash, ulong A, ulong B)>();
+        for (int i = 0; i < count; i++)
+            entries.Add((BinaryPrimitives.ReadUInt64LittleEndian(index.AsSpan(16 + count * 16 + i * 8)),
+                BinaryPrimitives.ReadUInt64LittleEndian(index.AsSpan(16 + i * 16)), BinaryPrimitives.ReadUInt64LittleEndian(index.AsSpan(24 + i * 16))));
+        var trailer = index.AsSpan(16 + count * 24, trailing).ToArray();
+        // The texture data's pages: the first texture page, so the index never grows into them.
+        long firstTexturePage = entries.Count == 0 ? Page(rows[1]) : entries.Min(e => (long)(e.B & 0x1FFFFF));
+
+        var terminator = rows[^1];
+        long pages = Page(terminator);
+        var blocks = new List<(byte[] Bytes, long Page)>();
+        foreach (var (hash, bgra, width, height) in textures)
+        {
+            // A template: a single 2D BC7 (else BC1) sRGB texture of the same size, else the largest smaller one; for a
+            // normal map, a BC5 one.
+            bool normal = normalMaps?.Contains(hash) == true;
+            Gta6PackedTexture? template = null;
+            foreach (byte format in normal ? (byte[])[83] : [99, 72])
+            {
+                template = pack.Textures.Where(t => t.DxgiFormat == format && t.Dimension == 1 && t.Depth == 1 && !t.IsArray &&
+                        t.Width <= width && t.Height <= height && t.Width * height == t.Height * width && t.Levels > 1)
+                    .OrderByDescending(t => t.Width).ThenByDescending(t => t.Levels).FirstOrDefault();
+                if (template != null)
+                    break;
+            }
+            // A flat normal map looks the same at any size: the smallest BC5 texture of the file will do.
+            if (template == null && normal)
+                template = pack.Textures.Where(t => t.DxgiFormat == 83 && t.Dimension == 1 && t.Depth == 1 && !t.IsArray && t.Levels > 1)
+                    .OrderBy(t => t.Width * t.Height).FirstOrDefault();
+            // No texture of that shape in this shard (a 2048x512 one in ttdb_peds_0_3, 2026-12-13): the largest one no bigger,
+            // of any shape (else the smallest), the picture scaled to it. A part's texture coordinates run 0 to 1 across the
+            // map, so it lands the same; only its sharpness along one side changes.
+            if (template == null && !normal)
+                foreach (byte format in (byte[])[99, 72])
+                {
+                    var shaped = pack.Textures.Where(t => t.DxgiFormat == format && t.Dimension == 1 && t.Depth == 1 && !t.IsArray && t.Levels > 1).ToList();
+                    template = shaped.Where(t => (long)t.Width * t.Height <= (long)width * height).OrderByDescending(t => (long)t.Width * t.Height).ThenByDescending(t => t.Levels).FirstOrDefault()
+                        ?? shaped.OrderBy(t => (long)t.Width * t.Height).FirstOrDefault();
+                    if (template != null)
+                        break;
+                }
+            if (template == null)
+                throw new NotSupportedException($"{System.IO.Path.GetFileName(path)} has no {(normal ? "BC5" : "BC1/BC7")} texture shaped like {width}x{height} to model 0x{hash:X16} on.");
+            var description = entries.First(e => e.Hash == template.Hash);
+            int w = template.Width, h = template.Height;
+            bool bc7 = template.DxgiFormat == 99, bc5 = template.DxgiFormat == 83;
+            var pixels = Scale(bgra, width, height, w, h);
+            var layout = new Gta6SwizzleLayout(w, h, 1, template.Levels, bc7 || bc5 ? 16 : 8, compressed: true, volume: false, template.Tiles64K);
+            int pageCount = checked((int)((layout.TotalSize + PageSize - 1) / PageSize));
+            var data = new byte[pageCount * PageSize];
+            for (int level = 0, lw = w, lh = h; level < template.Levels; level++, lw = Math.Max(1, lw / 2), lh = Math.Max(1, lh / 2))
+            {
+                var padded = Pad(pixels, lw, lh);
+                var encoded = bc5 ? Imaging.Bc5Encoder.Encode(padded, Math.Max(4, lw), Math.Max(4, lh))
+                    : bc7 ? Imaging.Bc7Encoder.Encode(padded, Math.Max(4, lw), Math.Max(4, lh)) : Imaging.Bc1Encoder.Encode(padded, Math.Max(4, lw), Math.Max(4, lh));
+                layout.Write(encoded, level, 0, data);
+                if (level + 1 < template.Levels)
+                    pixels = Halve(pixels, lw, lh);
+            }
+            long first = pages;
+            // One block per streaming part, as the game's own files have them (it reads a part as whole blocks): the mips
+            // kept with the tail, then each streamed mip (a 32-34), smallest first.
+            int streamed = (int)((description.A >> 32) & 7);
+            var starts = new SortedSet<long> { 0 };
+            for (int level = 0; level < Math.Min(streamed, template.Levels); level++)
+                starts.Add(layout.Range(level, 0).Offset / PageSize);
+            var bounds = starts.Append(pageCount).ToList();
+            for (int i = 0; i + 1 < bounds.Count; i++)
+                if (bounds[i + 1] > bounds[i])
+                    blocks.Add((data.AsSpan((int)(bounds[i] * PageSize), (int)((bounds[i + 1] - bounds[i]) * PageSize)).ToArray(), first + bounds[i]));
+            pages += pageCount;
+            entries.RemoveAll(e => e.Hash == hash);
+            entries.Add((hash, description.A, (description.B & ~0x1FFFFFUL) | (ulong)first));
+            log.Add($"0x{hash:X16}: {w}x{h} {(bc5 ? "BC5" : bc7 ? "BC7" : "BC1")} with {template.Levels} mips (modelled on 0x{template.Hash:X16}), {pageCount} pages from page {first} in {bounds.Count - 1} parts.");
+        }
+
+        // The new index, in hash order, in the index's pages.
+        entries.Sort((x, y) => x.Hash.CompareTo(y.Hash));
+        long indexSize = 16 + entries.Count * 24L + trailer.Length;
+        if (indexSize > firstTexturePage * PageSize || indexSize > indexRoom)
+            throw new NotSupportedException($"The index of {System.IO.Path.GetFileName(path)} has no room for {textures.Count} more textures.");
+        Array.Clear(index, 16, index.Length - 16);
+        BinaryPrimitives.WriteInt32LittleEndian(index.AsSpan(8), entries.Count);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(16 + i * 16), entries[i].A);
+            BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(24 + i * 16), entries[i].B);
+            BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(16 + entries.Count * 16 + i * 8), entries[i].Hash);
+        }
+        trailer.CopyTo(index, 16 + entries.Count * 24);
+
+        // The file: header, the table with the new rows, the data (moved down if the table outgrew its room), new blocks.
+        long dataStart = Offset(rows[0]);
+        int newRows = rows.Count + blocks.Count;
+        // The rows are followed by 16 bytes the exe copies (zero in every file).
+        long tableEnd = 16 + newRows * 8L + 16;
+        long shift = tableEnd > dataStart ? (tableEnd - dataStart + 255) / 256 * 256 : 0;
+        long dataEnd = Offset(terminator);
+        string temp = path + ".tmp";
+        using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write))
+        {
+            var header = file.AsSpan(0, 16).ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(4), newRows);
+            // +08: the virtual size in bytes (low 40 bits); the game reads no page past it.
+            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(8));
+            BinaryPrimitives.WriteUInt64LittleEndian(header.AsSpan(8), (size & ~0xFF_FFFF_FFFFUL) | (ulong)(pages * PageSize));
+            output.Write(header);
+            var table = new byte[dataStart + shift - 16];
+            for (int i = 0; i < rows.Count - 1; i++)
+            {
+                ulong row = rows[i];
+                BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan(i * 8), Row(Offset(row) + shift, Codec(row), Page(row), (int)(row >> 52)));
+            }
+            long at = dataEnd + shift;
+            var appended = new MemoryStream();
+            for (int b = 0; b < blocks.Count; b++)
+            {
+                long start = at + appended.Length;
+                using (var zlib = new ZLibStream(appended, CompressionLevel.SmallestSize, leaveOpen: true))
+                    zlib.Write(blocks[b].Bytes);
+                long length = at + appended.Length - start;
+                int padding = (int)((256 - length % 256) % 256);
+                appended.Write(new byte[padding]);
+                BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan((rows.Count - 1 + b) * 8), Row(start, ZlibCodec, blocks[b].Page, padding));
+            }
+            BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan((newRows - 1) * 8), Row(at + appended.Length, 0, pages, 0));
+            output.Write(table);
+            index.CopyTo(file, (int)indexAt);
+            output.Write(file, (int)dataStart, (int)(dataEnd - dataStart));
+            appended.Position = 0;
+            appended.CopyTo(output);
+        }
+        File.Move(temp, path, overwrite: true);
+        log.Add($"{System.IO.Path.GetFileName(path)}: {textures.Count} textures added ({entries.Count} now), {blocks.Count} blocks{(shift > 0 ? $", data moved down {shift} bytes" : "")}.");
+        return log;
+    }
+
+    /// <summary>
+    /// Test: points the index entry of <paramref name="hash"/> at the data of <paramref name="source"/> (its description
+    /// copied), in place. Both must be in the file.
+    /// </summary>
+    public static void Alias(string path, ulong hash, ulong source)
+    {
+        var pack = Open(path);
+        int to = Array.BinarySearch(pack.hashes, hash), from = Array.BinarySearch(pack.hashes, source);
+        if (to < 0 || from < 0)
+            throw new InvalidOperationException("Both textures must be in the file.");
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite);
+        long at = pack.blockOffsets[0] + 16 + to * 16L;
+        file.Position = at;
+        file.Write(BitConverter.GetBytes(pack.descriptions[from * 2]));
+        file.Write(BitConverter.GetBytes(pack.descriptions[from * 2 + 1]));
+    }
+
+    // Bilinear resampling of BGRA pixels.
+    static byte[] Scale(byte[] bgra, int width, int height, int newWidth, int newHeight)
+    {
+        if (width == newWidth && height == newHeight)
+            return bgra;
+        var result = new byte[newWidth * newHeight * 4];
+        for (int y = 0; y < newHeight; y++)
+        {
+            float sy = Math.Clamp((y + 0.5f) * height / newHeight - 0.5f, 0, height - 1);
+            int y0 = (int)sy, y1 = Math.Min(y0 + 1, height - 1);
+            float fy = sy - y0;
+            for (int x = 0; x < newWidth; x++)
+            {
+                float sx = Math.Clamp((x + 0.5f) * width / newWidth - 0.5f, 0, width - 1);
+                int x0 = (int)sx, x1 = Math.Min(x0 + 1, width - 1);
+                float fx = sx - x0;
+                for (int c = 0; c < 4; c++)
+                {
+                    float top = bgra[(y0 * width + x0) * 4 + c] * (1 - fx) + bgra[(y0 * width + x1) * 4 + c] * fx;
+                    float bottom = bgra[(y1 * width + x0) * 4 + c] * (1 - fx) + bgra[(y1 * width + x1) * 4 + c] * fx;
+                    result[(y * newWidth + x) * 4 + c] = (byte)Math.Round(top * (1 - fy) + bottom * fy);
+                }
+            }
+        }
+        return result;
+    }
+
     // Pixels repeated out to at least one 4x4 block.
     static byte[] Pad(byte[] source, int width, int height)
     {

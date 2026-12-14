@@ -45,6 +45,9 @@
   <ItemGroup>
     <None Include="..\..\artifacts\plugins\gtav\*.dll;..\..\artifacts\plugins\gtav\*.asi" Link="plugins\gtav\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <!-- GTA VI's mods plugin for larp (xinput1_4.dll), installed beside larp.exe from the mods banner. -->
+    <None Include="..\..\artifacts\plugins\gta6-larp\*.dll" Link="plugins\gta6-larp\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
   <PropertyGroup>

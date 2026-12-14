@@ -533,9 +533,10 @@
                     <MenuItem Header="{DynamicResource Ui.Main.AsiManager}" Command="{Binding AsiManagerCommand}"/>
                     <MenuItem Header="{DynamicResource Ui.Main.Package}" Command="{Binding PackageInstallerCommand}"/>
                     <MenuItem Header="{DynamicResource Ui.Main.ImportPed}" Command="{Binding ImportPedCommand}" Style="{StaticResource HiddenWhenDisabled}"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.PortModel}" Command="{Binding PortModelCommand}" Style="{StaticResource HiddenWhenDisabled}"/>
                     <MenuItem InputGestureText="Ctrl+F9" Command="{Binding RunGameCommand}">
                         <MenuItem.Header>
-                            <TextBlock><Run Text="{DynamicResource Ui.Main.RunGame}"/><Run Text=" "/><Run Text="{Binding GameShortName, Mode=OneWay}"/></TextBlock>
+                            <StackPanel Orientation="Horizontal"><AccessText Text="{DynamicResource Ui.Main.RunGame}"/><TextBlock Text=" "/><TextBlock Text="{Binding GameShortName, Mode=OneWay}"/></StackPanel>
                         </MenuItem.Header>
                     </MenuItem>
                     <Separator/>
@@ -663,7 +664,7 @@
                         ToolTip="{DynamicResource Ui.Main.Package}" AutomationProperties.Name="{DynamicResource Ui.Main.Package}"/>
                 <Button Style="{StaticResource ToolButton}" Command="{Binding RunGameCommand}" Content="&#xE768;" Foreground="#FF1FA81F"
                         AutomationProperties.Name="{DynamicResource Ui.Main.RunGame}">
-                    <Button.ToolTip><TextBlock><Run Text="{DynamicResource Ui.Main.RunGame}"/><Run Text=" "/><Run Text="{Binding GameShortName, Mode=OneWay}"/><Run Text=" (Ctrl+F9)"/></TextBlock></Button.ToolTip>
+                    <Button.ToolTip><StackPanel Orientation="Horizontal"><AccessText Text="{DynamicResource Ui.Main.RunGame}"/><TextBlock Text=" "/><TextBlock Text="{Binding GameShortName, Mode=OneWay}"/><TextBlock Text=" (Ctrl+F9)"/></StackPanel></Button.ToolTip>
                 </Button>
                 <Rectangle Style="{StaticResource ToolRule}"/>
                 <Button Style="{StaticResource EditTool}" Command="{Binding EditFileCommand}" CommandParameter="{Binding SelectedItems, ElementName=FileList}"

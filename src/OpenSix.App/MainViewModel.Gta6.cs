@@ -21,6 +21,13 @@ public sealed partial class MainViewModel
         new Tools.PedImportWindow(game.Folder, keys) { Owner = Application.Current.MainWindow }.Show();
     }
 
+    void ShowModelPorter()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
+            return;
+        new Tools.ModelPorterWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
+    }
+
     /// <summary>Loads the verified GTA VI keys OpenSix saved before. Like GTA V's, they are used for every archive.</summary>
     void InitializeGta6Keys()
     {

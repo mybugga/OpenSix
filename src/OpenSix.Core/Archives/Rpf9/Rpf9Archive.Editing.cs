@@ -30,6 +30,15 @@ public sealed class Rpf9Replacement
 
     public static Rpf9Replacement FromFile(string path) => new(() => File.OpenRead(path), new FileInfo(path).Length);
 
+    /// <summary>The new contents, read whole.</summary>
+    public byte[] ReadAll()
+    {
+        var data = new byte[Length];
+        using var input = open();
+        input.ReadExactly(data);
+        return data;
+    }
+
     internal Stream Open() => open();
 }
 
@@ -88,9 +97,11 @@ public sealed partial class Rpf9Archive
 
     /// <summary>
     /// Replaces entries by overwriting their stored data in place, leaving the table, trailer and every other byte of the
-    /// archive untouched. Each replacement must match the entry's uncompressed <see cref="Rpf9Entry.Size"/> and must
-    /// compress (in the entry's own format) to at most <see cref="Rpf9Entry.StoredSize"/>, so the slot the table points at
-    /// is still big enough. Any slack at the end of the slot is zero-filled.
+    /// archive untouched. Each replacement must match the entry's uncompressed <see cref="Rpf9Entry.Size"/>. A zlib entry
+    /// (file or resource) keeps its chunk layout: every zlib chunk of the new data must compress into its original chunk's
+    /// exact length, because the game reads the chunks by its own records, not from the slot. Other entries must compress
+    /// (in the entry's own format) to at most <see cref="Rpf9Entry.StoredSize"/>, and any slack at the end of the slot is
+    /// zero-filled.
     /// <para>
     /// This mode is for GTA VI archives whose trailer the game validates and uses: the table never changes, so the game
     /// never trips on a mismatched trailer or on a loader count it derives from the table. A resource must keep the entry's
@@ -168,6 +179,11 @@ public sealed partial class Rpf9Archive
                     $"{entry.Path}: in-place replacement must match the entry's uncompressed size ({entry.Size:N0} bytes), not {replacement.Length:N0}.");
             if (replacement.ResourceFlags != null || replacement.ResourceKind != null)
                 throw new InvalidOperationException($"{entry.Path} is a file, not a resource.");
+            if (entry.Compression == Rpf9Compression.Zlib)
+            {
+                WriteFileChainInPlace(file, archive, entry, replacement);
+                continue;
+            }
 
             byte[]? packed = entry.Compression switch
             {
@@ -272,6 +288,39 @@ public sealed partial class Rpf9Archive
         {
             file.Position = entry.Offset - ResourcePrefixSize;
             file.Write(prefix);
+        }
+        file.Position = entry.Offset;
+        file.Write(slot);
+    }
+
+    /// <summary>
+    /// Writes a zlib file into its own slot chunk for chunk. As for resources, the game reads each chunk from where, and
+    /// as many bytes as, its own records give (DirectStorage requests with the original chunk's offset and length): a
+    /// slot packed afresh, with chunks of other lengths, fails to inflate there (larp logs <c>dstorage: request failed
+    /// ... hr=0x8007000d</c>) and the game waits on the file forever. So each zlib chunk of the new data is made exactly
+    /// as long as the original's and goes where it was, and each chunk stored as it is (the incompressible tail of a
+    /// .psin, 64 KB each) is overwritten as it is. The bytes between chunks stay as they were.
+    /// </summary>
+    static void WriteFileChainInPlace(Stream file, Rpf9Archive archive, Rpf9Entry entry, Rpf9Replacement replacement)
+    {
+        var slot = archive.Read(entry.Offset, checked((int)entry.StoredSize));
+        var chunks = Rpf9Zlib.Chunks(slot, entry.Size)
+            ?? throw new NotSupportedException($"{entry.Path} is not stored as a chain OpenSix can map, so it can't be replaced in place.");
+        var data = ReadAll(replacement, replacement.Length);
+        long at = 0;
+        foreach (var chunk in chunks)
+        {
+            var part = data.AsSpan((int)at, (int)chunk.Inflated);
+            if (chunk.Compressed)
+            {
+                var stream = Rpf9Zlib.StreamOfLength(part, chunk.Length, slot.AsSpan((int)chunk.Start, (int)chunk.Length))
+                    ?? throw new InvalidOperationException(
+                        $"{entry.Path}: the 64 KB chunk at 0x{at:X} does not compress into its original {chunk.Length:N0} bytes.");
+                stream.CopyTo(slot, chunk.Start);
+            }
+            else
+                part.CopyTo(slot.AsSpan((int)chunk.Start));
+            at += chunk.Inflated;
         }
         file.Position = entry.Offset;
         file.Write(slot);
