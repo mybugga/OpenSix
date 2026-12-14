@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <b>An open-source, OpenIV-style modding toolkit for Rockstar's RAGE-engine games.</b><br>
-  Browse, view, extract and edit the archives of GTA V, GTA IV, Red Dead Redemption 2 and Max Payne 3.
+  <b>An open-source, OpenIV-style modding toolkit and mod loader for Rockstar's RAGE-engine games.</b><br>
+  Browse, view, extract and edit the archives of GTA VI, GTA V, GTA IV, Red Dead Redemption 2 and Max Payne 3.
 </p>
 
 <p align="center">
@@ -23,6 +23,8 @@ OpenSix is a desktop app for Windows that opens the archives Rockstar's RAGE-eng
 files inside them: models, textures, animations, audio, text tables and metadata. It works the way OpenIV does: a
 folder tree and file list over the game folder, read-only by default, an **Edit mode** for changing archives in place,
 a **mods folder** so the original game files stay untouched, an **ASI manager** and an **`.oiv` package installer**.
+For GTA VI it also comes with the **OpenSix mod loader**, which loads the mods folder, ASI plugins, addon peds and
+addon vehicles.
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.
