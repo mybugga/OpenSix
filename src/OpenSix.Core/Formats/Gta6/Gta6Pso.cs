@@ -473,6 +473,68 @@ public sealed class Gta6Pso
         return output;
     }
 
+    /// <summary>
+    /// A copy of a PSO resource (<see cref="LoadResource"/>) with <paramref name="bytes"/> added at the end of block
+    /// <paramref name="block"/>, and its new page flags. The block moves, whole, to the end of the system section, which
+    /// grows by it: its record in the block table points at the new place with the new size, so every pointer into it
+    /// (block index and offset) stays valid, and nothing else moves (the graphics section follows the system section, its
+    /// pointers relative to its own start). Gives where in the block the new bytes start. The old place is left as it was,
+    /// no longer part of any block.
+    /// </summary>
+    /// <remarks>
+    /// The page flags' low word is the system size (16-byte units; its low 4 bits are kept), the high word the graphics
+    /// size. The game loads each section into memory chunks, its largest multiple of 64 KB and then the rest
+    /// (<see cref="Archives.Rpf9.Rpf9Archive.ResourceChunks"/>), whose count the page map (pointed to at +0x08) holds at +8
+    /// (+9 for the graphics section), so the moved block never crosses the new boundary between the two chunks. pmp700's
+    /// vehicleinfo (system 0x21F40: chunks 0x20000 and 0x1F40, page map count 2) has its blocks in the first chunk and its
+    /// schema records from 0x20000 on, with no room between them for more.
+    /// </remarks>
+    public static (byte[] Data, ulong Flags, int At) AppendToResourceBlock(byte[] data, ulong flags, int block, ReadOnlySpan<byte> bytes, int alignment = 1)
+    {
+        var resource = new Gta6Resource(data, flags);
+        var pso = LoadResource(data, flags);
+        if (block < 1 || block > pso.Blocks.Count)
+            throw new ArgumentOutOfRangeException(nameof(block));
+        var info = pso.Blocks[block - 1];
+        long systemSize = resource.SystemSize, graphicsSize = data.Length - systemSize;
+        int added = Align(info.Length, alignment);
+        int length = added + bytes.Length;
+
+        // After the old data, 16-byte aligned, and not across the chunk boundary of the grown section.
+        long at = (systemSize + 15) & ~15L, newSystem = 0;
+        for (int round = 0; round < 4; round++)
+        {
+            newSystem = (at + length + 15) & ~15L;
+            var chunks = Archives.Rpf9.Rpf9Archive.ResourceChunks(newSystem);
+            long boundary = chunks.Count > 1 ? chunks[0] : 0;
+            if (boundary == 0 || at >= boundary || at + length <= boundary)
+                break;
+            at = boundary;
+        }
+        if (newSystem > 0x0FFFFFFF)
+            throw new NotSupportedException("The resource's system section can't grow that large.");
+
+        var output = new byte[newSystem + graphicsSize];
+        data.AsSpan(0, (int)systemSize).CopyTo(output);
+        data.AsSpan((int)systemSize).CopyTo(output.AsSpan((int)newSystem));
+        data.AsSpan(info.Offset, info.Length).CopyTo(output.AsSpan((int)at));
+        bytes.CopyTo(output.AsSpan((int)at + added));
+
+        // The block's record {type, size, pointer} in the table (header +0x38).
+        long record = resource.Pointer(data.AsSpan(0x38, 8)) + (block - 1) * 16L;
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan((int)record + 4), checked((uint)length));
+        BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan((int)record + 8), 0x5000_0000UL | (ulong)at);
+        long pageMap = resource.Pointer(data.AsSpan(0x08, 8), optional: true);
+        if (pageMap >= 0)
+            output[pageMap + 8] = (byte)Archives.Rpf9.Rpf9Archive.ResourceChunks(newSystem).Count;
+        ulong newFlags = (flags & 0xFFFF_FFFF_0000_000FUL) | (ulong)newSystem;
+
+        var check = LoadResource(output, newFlags);
+        if (check.Blocks[block - 1].Offset != at || check.Blocks[block - 1].Length != length || check.Blocks.Count != pso.Blocks.Count)
+            throw new InvalidDataException("The grown resource's block table does not read back.");
+        return (output, newFlags, added);
+    }
+
     /// <summary>Recomputes a PSO file's CHKS chunk (its size and checksum) after its data was edited; no-op without one.</summary>
     public static void UpdateChecksum(byte[] data)
     {

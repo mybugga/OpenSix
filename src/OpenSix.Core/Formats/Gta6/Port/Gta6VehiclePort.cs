@@ -29,6 +29,18 @@ public sealed class Gta6VehiclePackManifest
     /// <summary>The name and make the game shows for the vehicle (its own text labels); null keeps the donor's.</summary>
     public string? DisplayName { get; set; }
     public string? MakeName { get; set; }
+    /// <summary>
+    /// The donor's roof siren mounts kept fitted for the model's light bar (part entries of its class archive), and the
+    /// body bone they hang from instead of the chassis (null: the chassis); see <see cref="Gta6SirenPlan"/>. Empty for a
+    /// model without a roof light bar.
+    /// </summary>
+    public List<string> SirenMounts { get; set; } = [];
+    public string? SirenAnchor { get; set; }
+    /// <summary>
+    /// The GTA VI rim (a RIMS mod of common_vehicle, rim_retro_003...) the addon's configs and spawn generators fit in
+    /// place of the donor's, the closest to the model's own (see <see cref="Gta6VehicleRims"/>); null keeps the donor's.
+    /// </summary>
+    public string? Rim { get; set; }
 
     public static (Gta6VehiclePackManifest Manifest, Dictionary<string, byte[]> Files) Read(string path)
     {
@@ -68,7 +80,7 @@ public sealed class Gta6VehiclePackManifest
 /// wheels. Installing adds them as the model's own entries and registers its name (the larp plugin's
 /// <c>opensix-vehicles.txt</c>), with the donor's presets.
 /// </summary>
-public static class Gta6VehiclePort
+public static partial class Gta6VehiclePort
 {
     public static readonly string[] BodySuffixes = ["", "_hi", "_mid"];
 
@@ -85,6 +97,63 @@ public static class Gta6VehiclePort
         return models.FirstOrDefault(m => m.EndsWith("_hi.yft", StringComparison.OrdinalIgnoreCase))
             ?? models.OrderByDescending(m => new FileInfo(m).Length).FirstOrDefault()
             ?? throw new FileNotFoundException($"{source} holds no .yft.");
+    }
+
+    // The <vehicleClass> of the model's entry in a vehicles.meta beside it (the mod's), else null.
+    static string? ModVehicleClass(string model)
+    {
+        string? folder = Path.GetDirectoryName(Path.GetFullPath(model));
+        string meta = folder == null ? "" : Path.Combine(folder, "vehicles.meta");
+        if (!File.Exists(meta))
+            return null;
+        string stem = Path.GetFileNameWithoutExtension(model);
+        if (stem.EndsWith("_hi", StringComparison.OrdinalIgnoreCase))
+            stem = stem[..^3];
+        try
+        {
+            var document = System.Xml.Linq.XDocument.Load(meta);
+            var item = document.Descendants("Item").FirstOrDefault(i => string.Equals((string?)i.Element("modelName"), stem, StringComparison.OrdinalIgnoreCase))
+                ?? document.Descendants("Item").FirstOrDefault(i => i.Element("modelName") != null);
+            return ((string?)item?.Element("vehicleClass"))?.Trim();
+        }
+        catch (System.Xml.XmlException)
+        {
+            return null;
+        }
+    }
+
+    // The model's sliding doors (GTA V bone flags: export_vehicle.py's "sliding") that the donor turns on hinges instead:
+    // the V-Class's side doors, on granger3600lx, swung out like a car's (2026-12-16). GTA VI's sliding doors are bones of
+    // their own flags (see Gta6VehicleBody.SlidingBones): minivan's door_dside_r and door_pside_r, the middle door
+    // door_pside_m of shifter, spritz, yougaxl and youga2 (youga2 both sides). Said, as a warning; the donor isn't changed.
+    static string? SlidingNote(string stem, string donor, byte[] data, ulong flags, uint kind)
+    {
+        var doors = Gta6VehicleDonors.ModelSliding(stem).Where(b => b.StartsWith("door_", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (doors.Count == 0)
+            return null;
+        var donorSliding = Gta6VehicleBody.SlidingBones(data, flags, kind);
+        var swinging = doors.Where(d => !donorSliding.Contains(d, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (swinging.Count == 0)
+            return $"Sliding doors: the model's {string.Join(", ", doors)} slide on {donor}'s sliding doors of those names.";
+        return $"WARNING: sliding doors: the model's {string.Join(", ", swinging)} slide (GTA V bone flags: translation limits), but {donor}'s doors of those names " +
+            $"turn on hinges, so they swing open like a car's ({donor}'s sliding bones: {(donorSliding.Count == 0 ? "none" : string.Join(", ", donorSliding))}). " +
+            "A donor whose doors of those names slide (class vans: minivan's door_dside_r and door_pside_r) would slide them.";
+    }
+
+    // The model's doors that open another way than the donor's of that name (gullwing, scissor, butterfly against a car's
+    // swinging door): the port turns the donor's door bones to the model's hinge axes (Gta6VehicleBody.TurnDoor), as no
+    // GTA VI car but vitello (scissor) has doors that don't swing. Said, so the tester knows to open them.
+    static string? DoorsNote(IReadOnlyDictionary<string, System.Numerics.Vector3> hinges, string donor, byte[] data, ulong flags, uint kind)
+    {
+        var axes = Gta6VehicleBody.DoorAxes(data, flags, kind);
+        var differ = hinges.Where(h => Gta6DoorAxes.IsDoor(h.Key) && axes.TryGetValue(h.Key, out var axis) && Gta6DoorAxes.Kind(axis) != Gta6DoorAxes.Kind(h.Value)).ToList();
+        if (differ.Count == 0)
+            return hinges.Any(h => Gta6DoorAxes.IsDoor(h.Key) && Gta6DoorAxes.Kind(h.Value) != Gta6DoorKind.Swing)
+                ? $"Doors: the model's open as {donor}'s of those names do ({string.Join(", ", hinges.Where(h => Gta6DoorAxes.IsDoor(h.Key)).Select(h => $"{h.Key} {Gta6DoorAxes.Name(h.Value)}"))})."
+                : null;
+        return $"Doors: the model's {string.Join(", ", differ.Select(h => $"{h.Key} ({Gta6DoorAxes.Name(h.Value)})"))} open another way than {donor}'s of those names "
+            + $"({string.Join(", ", differ.Select(h => Gta6DoorAxes.Name(axes[h.Key])))}); their bones are turned to the model's hinge axes, so they open as the model's do "
+            + "(no GTA VI car has gullwing or butterfly doors; vitello's are scissor doors).";
     }
 
     public static async Task<string> PortAsync(string source, string name, string gameFolder, Rpf9Keys keys, string blender, string work,
@@ -107,47 +176,193 @@ public static class Gta6VehiclePort
         {
             log($"Reading {Path.GetFileName(model)} in Blender and baking its textures (several minutes)");
             // An earlier export must not stand in for a failed one.
-            foreach (string old in new[] { ".json", ".bin", "_atlas.bgra" })
+            foreach (string old in new[] { ".json", ".bin", "_atlas.bgra", "_decals.bgra", "_spec.bgra" })
                 File.Delete(stem + old);
+            string textureFolder = Path.Combine(work, "textures");
+            log($"  {WriteTextures(Path.GetDirectoryName(model)!, textureFolder, log)} textures decoded by OpenSix (for those Sollumz can't import)");
             var output = new List<string>();
-            int code = await BlenderRunner.RunAsync(blender, "export_vehicle.py", [model, stem, "--wheels"], null, output.Add, cancellation).ConfigureAwait(false);
+            int code = await BlenderRunner.RunAsync(blender, "export_vehicle.py", [model, stem, "--wheels", "--textures", textureFolder], null, output.Add, cancellation).ConfigureAwait(false);
+            foreach (string line in output.Where(line => line.StartsWith("YTD_FAILED", StringComparison.Ordinal) || line.StartsWith("TEXTURE_FALLBACK", StringComparison.Ordinal)
+                || line.StartsWith("TEXTURES", StringComparison.Ordinal) || line.StartsWith("DENSITY", StringComparison.Ordinal)
+                || line.StartsWith("SPEC ", StringComparison.Ordinal) || line.StartsWith("DECALS", StringComparison.Ordinal)
+                || line.StartsWith("TILE", StringComparison.Ordinal)))
+                log($"  {line}");
             string? done = output.LastOrDefault(line => line.StartsWith("EXPORT_OK", StringComparison.Ordinal));
             if (code != 0 || done == null || !File.Exists(stem + ".json"))
                 throw new InvalidOperationException($"Blender could not read {model}:{Environment.NewLine}{string.Join(Environment.NewLine, output.TakeLast(15))}");
             log(output.LastOrDefault(line => line.StartsWith("OCCLUSION", StringComparison.Ordinal)) is { } occlusion ? $"{done} ({occlusion.ToLowerInvariant()})" : done);
         }
+        // The model's own collision (a quick Sollumz import, no baking), for the donor's to be reshaped to.
+        string collisionFile = stem + "_collision.json";
+        if (!File.Exists(collisionFile) || File.GetLastWriteTimeUtc(collisionFile) < File.GetLastWriteTimeUtc(model)
+            || File.GetLastWriteTimeUtc(collisionFile) < File.GetLastWriteTimeUtc(BlenderRunner.ScriptPath("export_collision.py")))
+        {
+            log($"Reading {Path.GetFileName(model)}'s collision in Blender");
+            File.Delete(collisionFile);
+            var output = new List<string>();
+            int code = await BlenderRunner.RunAsync(blender, "export_collision.py", [model, collisionFile], null, output.Add, cancellation).ConfigureAwait(false);
+            if (code != 0 || !File.Exists(collisionFile))
+                log($"  no collision read ({output.LastOrDefault() ?? "Blender failed"}); the donor's stays.");
+            else
+                log(output.LastOrDefault(line => line.StartsWith("COLLISION_OK", StringComparison.Ordinal)) ?? "COLLISION_OK");
+        }
+        var collision = Gta6VehicleCollision.LoadModel(collisionFile);
         var parts = Gta6VehiclePart.Load(stem);
+        // A colour map without a single coloured pixel: the bake saw none of the model's textures (the AMG One's, two builds
+        // running, 2026-12-15). Said in the log and the pack's notes.
+        string? greyAtlas = Gta6VehiclePart.LoadAtlas(stem) is var (atlasPixels, _, _) && parts.Any(p => p.Category == Gta6VehiclePart.Textured) && IsGrey(atlasPixels)
+            ? $"WARNING: the baked colour map has no colour at all: the model's textures were not read (see the TEXTURES lines of the export)." : null;
+        if (greyAtlas != null)
+            log(greyAtlas);
         var bones = Gta6VehicleDonors.ModelBones(stem);
-        var textures = Gta6VehiclePart.LoadAtlas(stem) is var (bgra, width, height) ? new Gta6VehicleTextures(name, bgra, width, height) : null;
+        var textures = Gta6VehicleTextures.Load(name, stem);
         if (Environment.GetEnvironmentVariable("OPENSIX_NOTEX") == "1")
             textures = null;
 
         using var levels = Rpf9Archive.Open(Path.Combine(gameFolder, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        Gta6VehicleBody.Lap("export and textures loaded");
         log("Finding the GTA VI vehicle it fits best");
-        var ranked = Gta6VehicleDonors.Rank(levels, bones);
-        var donor = donorName == null ? ranked.FirstOrDefault() ?? throw new InvalidDataException("No GTA VI vehicle has wheel, seat and steering wheel bones like the model's.")
+        // The mod's own vehicles.meta beside the model, when there is one, says what kind of vehicle it is: a motorcycle
+        // gets no bicycle or scooter for a donor, a bicycle nothing else (the R6 fitted best on the aphid, a scooter, and
+        // rode as one would, 2026-12-16).
+        var classes = Gta6VehicleDonors.Classes(levels);
+        string? modClass = ModVehicleClass(model);
+        const string Cycles = "bicycles-scooters-mobility";
+        // A plane only on GTA VI's planes, which are in two classes: flyers (216cstreamer, dodo, duster, jet, mallard,
+        // mammatus, nimbus, shamal...) and military (lazer) (2026-12-16).
+        string[] planeClasses = ["flyers", "military"];
+        // A boat only on GTA VI's boats (the boats_* classes), by its vehicles.meta or, for a replace mod without one (the
+        // Sea-Doo, GTA V's seashark2), by its bones (2026-12-17).
+        bool boat = Gta6VehicleDonors.IsBoat(bones);
+        IEnumerable<string> candidates = modClass switch
+        {
+            "VC_MOTORCYCLE" => classes.Where(c => c != Cycles),
+            "VC_CYCLE" => classes.Where(c => c == Cycles),
+            "VC_PLANE" => classes.Where(planeClasses.Contains),
+            "VC_BOAT" => classes.Where(Gta6VehicleDonors.IsBoatClass),
+            null when boat => classes.Where(Gta6VehicleDonors.IsBoatClass),
+            _ => classes,
+        };
+        if (modClass != null)
+            log($"The mod's vehicles.meta: {modClass}.");
+        if (modClass == "VC_PLANE" && !Gta6VehicleDonors.IsPlane(bones))
+            log("WARNING: the mod's vehicles.meta calls it a plane, but its bones are no plane's (propellers or landing gear, and ailerons, elevators or wings): matched as a car on the planes.");
+        else if (Gta6VehicleDonors.IsPlane(bones) && !Gta6VehicleDonors.IsHelicopter(bones))
+            log($"A plane: matched on its ailerons, elevators, rudder and pilot's seat; {Gta6VehicleDonors.Propellers(bones.Keys)} propellers.");
+        if (modClass == "VC_BOAT" && !boat)
+            log("WARNING: the mod's vehicles.meta calls it a boat, but its bones are no boat's (a propeller or rudder, and no wheels): matched as a car on the boats.");
+        // A boat's hull (every vertex but its wheels'), which it is fitted by (see Gta6VehicleFit.Between).
+        var hull = boat ? Gta6BoatHull.Of(parts.Where(p => !p.Bone.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Positions)) : null;
+        if (hull != null)
+            log(FormattableString.Invariant($"A boat: matched on its hull ({hull.Length:F2} m long, {hull.Beam:F2} m wide), its driver's seat and its {Gta6VehicleDonors.MatchedBonesFor(bones)[1].Bone}."));
+        // (Every 50th of the model's vertices, for its shape along its length.)
+        var shape = parts.Where(p => !p.Bone.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Positions).Where((_, i) => i % 50 == 0).ToList();
+        var slidingDoors = Gta6VehicleDonors.ModelSliding(stem).Where(b => b.StartsWith("door_", StringComparison.OrdinalIgnoreCase)).ToList();
+        // A roof light bar (on GTA V siren bones), for a donor GTA VI fits one on (see Gta6VehicleSirens).
+        bool roofBar = Gta6VehicleSirens.RoofBar(parts).Count > 0;
+        if (roofBar)
+            log("The model has a roof light bar: donors with a roof siren mount of their own come first.");
+        // The way the model's doors open (their hinge axes): a donor whose doors open that way first (see Gta6VehicleBody.TurnDoor).
+        var hinges = Gta6VehicleDonors.ModelHinges(stem);
+        var odd = hinges.Where(h => Gta6DoorAxes.IsDoor(h.Key) && Gta6DoorAxes.Kind(h.Value) != Gta6DoorKind.Swing).ToList();
+        if (odd.Count > 0)
+            log($"The model's doors open their own way: {string.Join(", ", odd.Select(h => $"{h.Key} {Gta6DoorAxes.Name(h.Value)}"))}.");
+        var ranked = Gta6VehicleDonors.Rank(levels, bones, candidates, modelPoints: shape, modelSliding: slidingDoors, roofBar: roofBar, modelHinges: hinges,
+            gearRetracts: Gta6VehicleDonors.ModelGearRetracts(stem), hull: hull);
+        Gta6VehicleBody.Lap("donors ranked");
+        var donor = donorName == null ? ranked.FirstOrDefault() ?? throw new InvalidDataException("No GTA VI vehicle has wheel, seat and steering (wheel or handlebar) bones like the model's.")
             : ranked.FirstOrDefault(d => string.Equals(d.Name, donorName, StringComparison.OrdinalIgnoreCase))
               ?? throw new InvalidDataException($"{donorName} is not a GTA VI vehicle with wheels, a seat and a steering wheel.");
         foreach (var other in ranked.Take(5))
             log($"  {other.Score:F2} {other.Class}/{other.Name} (stretch {other.Fit.Scale.X:F2} x {other.Fit.Scale.Y:F2})");
         log($"Donor: {donor.Name} ({donor.Class}); the model is stretched {donor.Fit.Scale.X:F2} across and {donor.Fit.Scale.Y:F2} along, " +
-            $"moved {donor.Fit.Offset.Y:F2} m forward and {donor.Fit.Offset.Z:F2} m up to sit on its wheels.");
+            $"moved {donor.Fit.Offset.X:F3} m right, {donor.Fit.Offset.Y:F2} m forward and {donor.Fit.Offset.Z:F2} m up to sit on its {(boat ? "hull" : "wheels")}.");
 
         // Opaque textured programs the donor draws only without bone indices: layouts of them with bone indices from other
         // vehicles (see Gta6VehicleBody.Build).
+        // And the material ID of the model's PRIMARY paint, the donor's body shell's, from its most detailed body for all of
+        // them (see Gta6VehicleBody.PrimaryPaintMaterial).
         var programs = new HashSet<uint>();
+        byte[]? primaryMaterial = null;
         using (var donorArchive = levels.OpenNested(levels.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash(NestedPath(donor.Class)))))
             foreach (string suffix in BodySuffixes)
                 if (donorArchive.Entries.FirstOrDefault(e => e.IsResource && e.NameHash == Rpf9Names.Hash(donor.Name + suffix)) is { } bodyEntry)
-                    programs.UnionWith(Gta6VehicleBody.UnskinnedTexturePrograms(donorArchive.Extract(bodyEntry), bodyEntry.ResourceFlags!.Value, bodyEntry.Flags & 0xFF));
+                {
+                    var bodyData = donorArchive.Extract(bodyEntry);
+                    programs.UnionWith(Gta6VehicleBody.UnskinnedTexturePrograms(bodyData, bodyEntry.ResourceFlags!.Value, bodyEntry.Flags & 0xFF));
+                    if (suffix == "_hi" || primaryMaterial == null)
+                        primaryMaterial = Gta6VehicleBody.PrimaryPaintMaterial(bodyData, bodyEntry.ResourceFlags!.Value, bodyEntry.Flags & 0xFF) ?? primaryMaterial;
+                }
+        // The donor's material table, for its SECONDARY parts (see Gta6VehicleMetadata.MaterialTable).
+        Gta6VehicleMaterialTable? materialTable = null;
+        try
+        {
+            materialTable = Gta6VehicleMetadata.MaterialTable(Path.Combine(gameFolder, "packs.rpf"), keys, donor.Name);
+        }
+        catch (Exception error) when (error is InvalidDataException or NotSupportedException or IOException)
+        {
+            log($"The donor's material table didn't read ({error.Message}); SECONDARY parts keep the paint's values.");
+        }
         var skinnedLayouts = programs.Count == 0 ? [] : Gta6VehicleBody.FindSkinnedLayouts(levels, programs);
+        Gta6VehicleBody.Lap("skinned layouts searched");
         if (programs.Count > 0)
             log($"Skinned layouts found for {skinnedLayouts.Count} of {programs.Count} opaque textured programs.");
+        // A decal shader to borrow, for the bodies without one (see Gta6VehicleBody.Build), when the model has decals or a livery.
+        var decalDonor = parts.Any(p => p.Category == Gta6VehiclePart.Decal) && textures?.Decals != null ? Gta6VehicleBody.FindDecalShader(levels) : null;
+        Gta6VehicleBody.Lap("decal shader searched");
+        if (decalDonor != null)
+            log($"Decal shader to borrow for bodies without one: {Path.GetFileNameWithoutExtension(decalDonor.From)}'s.");
 
         var manifest = new Gta6VehiclePackManifest { Name = name, Donor = donor.Name, Class = donor.Class, Source = model, DisplayName = displayName, MakeName = makeName };
+        if (greyAtlas != null)
+            manifest.Notes.Add(greyAtlas);
+        // The GTA VI rim closest to the model's own, fitted in place of the donor's (see Gta6VehicleRims).
+        if (Gta6VehicleRims.Model(parts, bones, stem) is { } modelRim && Gta6VehicleRims.Families(modClass) != null)
+        {
+            var rimMods = Gta6VehicleMetadata.CommonMods(Path.Combine(gameFolder, "packs.rpf"), keys).SlotOf
+                .Where(kv => Gta6VehicleInfo.RimSlots.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet();
+            var rimLog = new List<string>();
+            if (Gta6VehicleRims.Choose(levels, rimMods, modelRim, modClass, rimLog.Add) is { } rim)
+            {
+                manifest.Rim = rim.Rim;
+                manifest.Notes.Add(rim.Note);
+                log(rim.Note);
+            }
+            if (Environment.GetEnvironmentVariable("OPENSIX_RIMLOG") == "1")
+                rimLog.ForEach(log);
+            Gta6VehicleBody.Lap("rim chosen");
+        }
         var files = new Dictionary<string, byte[]>();
         ulong nestedHash = Rpf9Names.Hash(NestedPath(donor.Class));
         using var archive = levels.OpenNested(levels.Entries.First(e => e.IsArchive && e.NameHash == nestedHash));
+        // The model's roof light bar: left out for the game's on the donor's mount, which hangs where the model's bar stood.
+        List<(string Bone, System.Numerics.Vector3 To)>? anchors = null;
+        if (roofBar)
+        {
+            var fitted = parts.Select(donor.Fit.Apply).ToList();
+            var bar = Gta6VehicleSirens.RoofBar(fitted);
+            var mounts = Gta6VehicleSirens.Mounts(archive, donor.Name);
+            var donorBase = archive.Entries.FirstOrDefault(e => e.IsResource && e.NameHash == Rpf9Names.Hash(donor.Name));
+            var plan = mounts.Count == 0 || donorBase == null ? null
+                : Gta6VehicleSirens.Plan(fitted, bar, mounts, Gta6DrawableFile.Load(archive.Extract(donorBase), donorBase.ResourceFlags!.Value, donorBase.Flags & 0xFF).Drawables[0]);
+            if (plan == null)
+            {
+                string none = $"Light bar: {donor.Name} has no roof siren mount ({donor.Name}_siren_roof*), so the game fits no light bar on it; the model's bar is drawn as it is and never flashes.";
+                log(none);
+                manifest.Notes.Add(none);
+            }
+            else
+            {
+                foreach (string note in plan.Notes)
+                    log(note);
+                manifest.Notes.AddRange(plan.Notes);
+                manifest.SirenMounts = [.. plan.Mounts];
+                manifest.SirenAnchor = plan.Anchor;
+                if (plan.Anchor != null)
+                    anchors = [(plan.Anchor, plan.AnchorTo)];
+                parts = [.. parts.Where((_, i) => !plan.Bar.Contains(i))];
+            }
+        }
         foreach (string suffix in BodySuffixes)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -158,12 +373,24 @@ public static class Gta6VehiclePort
             if (entry.IsEncrypted)
                 throw new NotSupportedException($"{entryName} is encrypted; encrypted vehicle bodies are not supported yet.");
             uint kind = entry.Flags & 0xFF;
+            if (suffix == "_hi" && SlidingNote(stem, donor.Name, archive.Extract(entry), entry.ResourceFlags!.Value, kind) is { } sliding)
+            {
+                log(sliding);
+                manifest.Notes.Add(sliding);
+            }
+            if (suffix == "_hi" && DoorsNote(hinges, donor.Name, archive.Extract(entry), entry.ResourceFlags!.Value, kind) is { } doors)
+            {
+                log(doors);
+                manifest.Notes.Add(doors);
+            }
             // The colour map at full size for the close body, a half and a quarter for the farther ones.
             var bodyTextures = textures == null ? null : textures with { Skip = suffix switch { "_hi" => 0, "_mid" => 1, _ => 2 } };
             var bodyParts = suffix != "_hi" && Environment.GetEnvironmentVariable("OPENSIX_LODTEST") == "onlyhi"
                 ? [.. parts.Where(p => p.Bone.StartsWith("turd", StringComparison.Ordinal))] : parts;
             var audit = new List<string>();
-            var built = Gta6VehicleBody.Build(archive.Extract(entry), entry.ResourceFlags!.Value, kind, bodyParts, donor.Fit, bodyTextures, bones, skinnedLayouts, audit);
+            var built = Gta6VehicleBody.Build(archive.Extract(entry), entry.ResourceFlags!.Value, kind, bodyParts, donor.Fit, bodyTextures, bones, skinnedLayouts, audit, collision, primaryMaterial, materialTable,
+                anchors, decalDonor, hinges, Gta6VehicleDonors.ModelAxes(stem), Gta6VehicleDonors.ModelParents(stem));
+            Gta6VehicleBody.Lap($"{entryName} built");
             File.WriteAllLines(Path.Combine(work, entryName + ".audit.tsv"), audit);
             log($"{entryName}: {built.Notes[0]}");
             manifest.Notes.AddRange(built.Notes.Select(note => $"{entryName}: {note}"));
@@ -171,12 +398,72 @@ public static class Gta6VehiclePort
             string file = entryName + ".bin";
             files[file] = built.Data;
             Gta6VehicleBody.WriteObj(built.Data, built.Flags, kind, Path.Combine(work, entryName + ".preview.obj"));
+            Gta6VehicleBody.Lap($"{entryName} preview written");
             manifest.Entries.Add(new Gta6VehiclePackEntry(entryName, file, built.Flags, kind));
         }
         string pack = Path.Combine(work, name + Gta6VehiclePackManifest.Extension);
         manifest.Write(pack, files);
         log($"Pack: {pack}");
         return pack;
+    }
+}
+
+public static partial class Gta6VehiclePort
+{
+    /// <summary>
+    /// Every texture of the .ytd files in <paramref name="folder"/>, decoded by OpenSix, as <c>&lt;name&gt;.tga</c> (BGRA, top
+    /// row first) in <paramref name="output"/>, for export_vehicle.py to take what Sollumz can't import. How many were written.
+    /// </summary>
+    public static int WriteTextures(string folder, string output, Action<string> log)
+    {
+        Directory.CreateDirectory(output);
+        int written = 0;
+        foreach (string file in Directory.EnumerateFiles(folder, "*.ytd"))
+        {
+            Formats.Gtav.TextureDictionary dictionary;
+            try
+            {
+                dictionary = Formats.Gtav.TextureDictionary.Load(File.ReadAllBytes(file));
+            }
+            catch (Exception error) when (error is InvalidDataException or NotSupportedException or ArgumentException)
+            {
+                log($"  {Path.GetFileName(file)}: not read ({error.Message})");
+                continue;
+            }
+            foreach (var texture in dictionary.Textures)
+            {
+                try
+                {
+                    var bgra = Imaging.BcDecoder.DecodeToBgra(texture);
+                    string name = string.Concat(texture.Name.ToLowerInvariant().Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                    using var stream = File.Create(Path.Combine(output, name + ".tga"));
+                    Span<byte> header = stackalloc byte[18];
+                    header[2] = 2;
+                    BitConverter.TryWriteBytes(header[12..], (ushort)texture.Width);
+                    BitConverter.TryWriteBytes(header[14..], (ushort)texture.Height);
+                    header[16] = 32;
+                    header[17] = 0x28;
+                    stream.Write(header);
+                    stream.Write(bgra.AsSpan(0, texture.Width * texture.Height * 4));
+                    written++;
+                }
+                catch (Exception error) when (error is InvalidDataException or NotSupportedException or ArgumentException)
+                {
+                    log($"  {Path.GetFileName(file)}/{texture.Name}: not decoded ({error.Message})");
+                }
+            }
+        }
+        return written;
+    }
+
+    // Whether every pixel of a BGRA map is grey (R = G = B), sampled.
+    static bool IsGrey(byte[] bgra)
+    {
+        int step = Math.Max(4, bgra.Length / 200_000 / 4 * 4);
+        for (int i = 0; i + 2 < bgra.Length; i += step)
+            if (bgra[i] != bgra[i + 1] || bgra[i + 1] != bgra[i + 2])
+                return false;
+        return true;
     }
 }
 
@@ -362,7 +649,8 @@ public static class Gta6VehicleInstaller
         var dependencies = new Dictionary<string, List<Gta6VehicleDependency>>(StringComparer.OrdinalIgnoreCase);
         var merged = new List<string>();
         var shared = state.NativeMetadata && state.Vehicles.Count > 0 ? Gta6VehicleMetadata.SharedNames(packs, keys) : [];
-        HashSet<uint>? wheelMods = null;
+        HashSet<uint>? wheelMods = null, cargoMods = null, lightBars = null;
+        Gta6VehicleMetadata.Gta6CommonMods? commonMods = null;
         var labels = new Dictionary<uint, string>();
         foreach (var vehicle in state.Vehicles)
         {
@@ -381,13 +669,27 @@ public static class Gta6VehicleInstaller
                     labels[GtaHash.Joaat(vehicle.Name.ToLowerInvariant() + "_make")] = makeName;
                 if (ownWheels)
                     wheelMods ??= Gta6VehicleMetadata.WheelMods(packs, keys);
-                var copy = Gta6VehicleInfo.Copy(info, flags, vehicle.Donor, vehicle.Name, swaps.ToDictionary(s => s.Donor, s => s.Addon), shared, log,
-                    ownWheels ? wheelMods : null,
+                else
+                    cargoMods ??= Gta6VehicleMetadata.CargoMods(packs, keys);
+                // An emergency model's light bar: the donor's roof mounts and the game's bars stay (see Gta6SirenPlan).
+                Gta6SirenFit? sirens = null;
+                if (pack?.SirenMounts is { Count: > 0 } mounts)
+                {
+                    lightBars ??= Gta6VehicleMetadata.LightBarMods(packs, keys);
+                    sirens = new Gta6SirenFit(mounts.Select(m => Rpf9Names.Hash(m.ToLowerInvariant())).ToHashSet(),
+                        pack.SirenAnchor is { Length: > 0 } anchor ? Gta6VehicleSirens.BoneHash(anchor) : null, lightBars);
+                }
+                var (copy, copyFlags) = Gta6VehicleInfo.Copy(info, flags, vehicle.Donor, vehicle.Name, swaps.ToDictionary(s => s.Donor, s => s.Addon), shared, log,
+                    ownWheels ? wheelMods : cargoMods,
                     pack?.DisplayName is { Length: > 0 } ? GtaHash.Joaat(vehicle.Name.ToLowerInvariant()) : null,
-                    pack?.MakeName is { Length: > 0 } ? GtaHash.Joaat(vehicle.Name.ToLowerInvariant() + "_make") : null);
+                    pack?.MakeName is { Length: > 0 } ? GtaHash.Joaat(vehicle.Name.ToLowerInvariant() + "_make") : null, sirens,
+                    commonMods ??= Gta6VehicleMetadata.CommonMods(packs, keys),
+                    pack?.Rim is { Length: > 0 } rim ? GtaHash.Joaat(rim) : null);
+                if (pack?.Rim is { Length: > 0 })
+                    log.Add($"{vehicle.Name}: rim {pack.Rim} in place of {vehicle.Donor}'s.");
                 string entry = Gta6VehicleInfo.EntryName(vehicle.Name);
                 additions.Add(Gta6AddonParts.AddEntry(packs, keys, Gta6VehicleMetadata.NestedPath, a => a.Entries.FirstOrDefault(e => e.NameHash == template),
-                    entry, copy, flags, kind, joaat: true));
+                    entry, copy, copyFlags, kind, joaat: true));
                 merged.Add(entry);
                 log.Add($"{vehicle.Name}: {entry} added ({copy.Length:N0} bytes).");
             }

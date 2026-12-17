@@ -1108,7 +1108,14 @@ public static partial class Gta6PedPartConverter
             var low = points.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
             var high = points.Aggregate(new Vector3(float.MinValue), Vector3.Max);
             var extent = high - low;
-            size = Math.Max(0.005f, MathF.Cbrt(Math.Max(extent.X * extent.Y * extent.Z, 1e-9f) / Math.Max(1, points.Length) * 8));
+            // Cells for about 8 points each, the points taken as filling a volume, a surface or a line, whichever gives the
+            // largest cells: by volume alone a flat set (a lamp's glass, a panel) got 5 mm cells, and a vertex a metre from
+            // it searched 200 rings of them (the Sierra's port took 24 minutes on its damage values, 2026-12-15).
+            float[] sides = [extent.X, extent.Y, extent.Z];
+            Array.Sort(sides);
+            int count = Math.Max(1, points.Length);
+            size = Math.Max(0.005f, Math.Max(MathF.Cbrt(Math.Max(sides[0] * sides[1] * sides[2], 1e-9f) / count * 8),
+                Math.Max(MathF.Sqrt(sides[1] * sides[2] / count * 4), sides[2] / count * 2)));
             for (int i = 0; i < points.Length; i++)
             {
                 var key = Cell(points[i]);
@@ -1125,8 +1132,21 @@ public static partial class Gta6PedPartConverter
             var (cx, cy, cz) = Cell(point);
             int best = -1;
             float bestDistance = float.MaxValue;
+            long visited = 0;
             for (int ring = 0; ring < 4096; ring++)
             {
+                // A point far from the set: once the rings have cost more cells than the set has points, every point.
+                visited += ring == 0 ? 1 : 24L * ring * ring + 2;
+                if (visited > points.Length + 64)
+                {
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        float distance = Vector3.DistanceSquared(points[i], point);
+                        if (distance < bestDistance)
+                            (best, bestDistance) = (i, distance);
+                    }
+                    break;
+                }
                 // Only the ring's shell: inside its x/y edges, just its top and bottom cells.
                 for (int x = cx - ring; x <= cx + ring; x++)
                     for (int y = cy - ring; y <= cy + ring; y++)

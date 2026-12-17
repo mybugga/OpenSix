@@ -300,6 +300,8 @@ static class Gta6Cli
                 File.WriteAllBytes(args[3], OpenSix.Core.Formats.Gta6.Port.Gta6VehicleRegistry.AddVehicles(File.ReadAllBytes(args[2]), pairs, log));
                 return PrintLog(log);
             }
+            case "vehicle-bounds" when args.Count == 4:
+                return VehicleBounds(args[2], args[3], options, keys);
             case "vehicle-body" when args.Count == 6:
                 return VehicleBody(args[2], args[3], args[4], args[5], options, keys);
             case "ped-outfits" when args.Count >= 3:
@@ -709,10 +711,16 @@ static class Gta6Cli
         var (game, _) = Folders(options);
         using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
         var model = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(partsStem);
-        foreach (var (bone, _) in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.MatchedBones)
+        foreach (var (bone, _) in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.MatchedBonesFor(model))
             Console.WriteLine($"model {bone}: {(model.TryGetValue(bone, out var p) ? $"{p.X:F2} {p.Y:F2} {p.Z:F2}" : "-")}");
         var classes = options.GetValueOrDefault("classes")?.Split(',');
-        var ranked = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.Rank(levels, model, classes, new Progress<string>(c => Console.Error.WriteLine($"... {c}")));
+        var shape = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePart.Load(partsStem).Where(p => !p.Bone.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(p => p.Positions).Where((_, i) => i % 50 == 0).ToList();
+        var ranked = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.Rank(levels, model, classes, new Progress<string>(c => Console.Error.WriteLine($"... {c}")), shape,
+            [.. OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelSliding(partsStem).Where(b => b.StartsWith("door_", StringComparison.OrdinalIgnoreCase))],
+            modelHinges: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelHinges(partsStem),
+            hull: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.IsBoat(model) ? OpenSix.Core.Formats.Gta6.Port.Gta6BoatHull.Of(OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePart.Load(partsStem)
+                .Where(p => !p.Bone.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Positions)) : null);
         foreach (var donor in ranked.Take(int.Parse(options.GetValueOrDefault("top", "20"), CultureInfo.InvariantCulture)))
             Console.WriteLine($"{donor.Score,6:F2} {donor.Class,-16} {donor.Name,-24} stretch x{donor.Fit.Scale.X:F2} y{donor.Fit.Scale.Y:F2} moved {donor.Fit.Offset.Y:F2} {donor.Fit.Offset.Z:F2}  " + string.Join("  ", donor.Bones.Select(b => $"{b.Key} {b.Value.X:F2} {b.Value.Y:F2} {b.Value.Z:F2}")));
         Console.WriteLine($"({ranked.Count} vehicles)");
@@ -721,6 +729,50 @@ static class Gta6Cli
 
     // A donor vehicle body entry with a GTA V vehicle's parts (export_vehicle.py's stem) in place of its geometry, written
     // as <out>.bin (inflated resource) and <out>.txt (its page flags and kind), then read back.
+    // vehicle-bounds <class> <entry> [--pack <pack.o6veh>] [--fragment yes] [--raw <file>]: the body fragment's collision
+    // composite, its children one a line; the pack's built entry of that name when a pack is given, else the game's. With
+    // --fragment, the fragment's group and child records and the deformable pieces' rest copies too; with --raw, the
+    // entry's inflated resource is written to <file> (and its page flags to <file>.flags).
+    static int VehicleBounds(string vehicleClass, string entryName, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        byte[] data;
+        ulong flags;
+        if (options.GetValueOrDefault("pack") is { } packPath)
+        {
+            var (manifest, files) = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePackManifest.Read(packPath);
+            var packed = manifest.Entries.FirstOrDefault(e => string.Equals(e.Entry, entryName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidDataException($"The pack has no {entryName}.");
+            (data, flags) = (files[packed.File], packed.Flags);
+        }
+        else
+        {
+            var (game, _) = Folders(options);
+            using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+            var nested = levels.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash($"levels/americas/vehicles/vehicles_{vehicleClass}"));
+            using var archive = levels.OpenNested(nested);
+            var entry = archive.Entries.First(e => e.NameHash == Rpf9Names.Hash(entryName) && e.IsResource);
+            (data, flags) = (archive.Extract(entry), entry.ResourceFlags!.Value);
+        }
+        if (options.GetValueOrDefault("raw") is { } raw)
+        {
+            // The entry's inflated resource and its page flags, for probing.
+            File.WriteAllBytes(raw, data);
+            File.WriteAllText(raw + ".flags", flags.ToString("X16"));
+        }
+        if (OpenSix.Core.Formats.Gta6.Port.Gta6VehicleCollision.Read(data, flags) is not { } composite)
+        {
+            Console.WriteLine($"{entryName}: no collision composite.");
+            return 1;
+        }
+        foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleCollision.Describe(composite))
+            Console.WriteLine(line);
+        // --fragment yes: the fragment's records about the composite (groups, children, rest copies).
+        if (options.GetValueOrDefault("fragment") is "yes" or "true")
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleCollision.DescribeFragment(data, flags))
+                Console.WriteLine(line);
+        return 0;
+    }
+
     static int VehicleBody(string vehicleClass, string donorEntry, string partsStem, string output, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, _) = Folders(options);
@@ -731,8 +783,7 @@ static class Gta6Cli
         var parts = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePart.Load(partsStem);
         var audit = options.ContainsKey("audit") ? new List<string>() : null;
         var stem = partsStem;
-        var textures = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePart.LoadAtlas(stem) is { } atlas
-            ? new OpenSix.Core.Formats.Gta6.Port.Gta6VehicleTextures(Path.GetFileName(stem), atlas.Bgra, atlas.Width, atlas.Height) : null;
+        var textures = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleTextures.Load(Path.GetFileName(stem), stem);
         var result = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.Build(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF, parts,
             textures: textures, modelBones: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(stem), audit: audit);
         if (audit != null)
@@ -778,6 +829,11 @@ static class Gta6Cli
                 Console.WriteLine(line);
         if (options.GetValueOrDefault("values") is { } valuesSlot)
             foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeVertexValues(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF, int.Parse(valuesSlot)))
+                Console.WriteLine(line);
+        // --vertices <shader>[:<bone>]: that shader's geometries' values per bone (each vertex of the bone when given).
+        if (options.GetValueOrDefault("vertices") is { } verticesText)
+            foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeShaderVertices(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF,
+                int.Parse(verticesText.Split(':')[0]), verticesText.Split(':').ElementAtOrDefault(1)))
                 Console.WriteLine(line);
         if (options.GetValueOrDefault("shader") is { } shaderText)
             foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.DescribeShader(archive.Extract(entry), entry.ResourceFlags!.Value, int.Parse(shaderText)))
