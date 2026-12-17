@@ -93,6 +93,22 @@ jobs:
           path: artifacts/publish/OpenSix
           if-no-files-found: error
 
+      - name: Publish CLI
+        shell: pwsh
+        run: |
+          dotnet publish src/OpenSix.Cli/OpenSix.Cli.csproj -c Release -r win-x64 --self-contained true `
+            -o artifacts/publish/OpenSix-CLI `
+            -p:ContinuousIntegrationBuild=true `
+            -p:Version=${{ steps.version.outputs.version }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.md artifacts/publish/OpenSix-CLI/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenSix-CLI-${{ steps.version.outputs.version }}-win-x64
+          path: artifacts/publish/OpenSix-CLI
+          if-no-files-found: error
+
       - name: Stage the loaders
         shell: pwsh
         run: |
@@ -164,10 +180,16 @@ jobs:
           name: OpenSix-GTA6-Mod-Loader-${{ needs.build.outputs.version }}
           path: OpenSix-GTA6-Mod-Loader
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenSix-CLI-${{ needs.build.outputs.version }}-win-x64
+          path: OpenSix-CLI
+
       - name: Zip
         shell: pwsh
         run: |
           Compress-Archive -Path OpenSix/* -DestinationPath "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip"
+          Compress-Archive -Path OpenSix-CLI/* -DestinationPath "OpenSix-CLI-${{ needs.build.outputs.version }}-win-x64.zip"
           Compress-Archive -Path OpenSix-ASI-Loader-GTAV/* -DestinationPath "OpenSix-ASI-Loader-GTAV-${{ needs.build.outputs.version }}.zip"
           Compress-Archive -Path OpenSix-GTA6-Mod-Loader/* -DestinationPath "OpenSix-GTA6-Mod-Loader-${{ needs.build.outputs.version }}.zip"
 
@@ -184,6 +206,6 @@ jobs:
           # The notes come from docs/release-notes/<tag>.md when it exists, otherwise from the commits.
           $notes = "source/docs/release-notes/${{ github.ref_name }}.md"
           $notesArgs = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
-          gh release create "${{ github.ref_name }}" "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip" `
+          gh release create "${{ github.ref_name }}" "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip" "OpenSix-CLI-${{ needs.build.outputs.version }}-win-x64.zip" `
             "OpenSix-ASI-Loader-GTAV-${{ needs.build.outputs.version }}.zip" "OpenSix-GTA6-Mod-Loader-${{ needs.build.outputs.version }}.zip" `
             --repo "${{ github.repository }}" --title "OpenSix ${{ needs.build.outputs.version }}" @notesArgs
