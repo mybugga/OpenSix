@@ -1,7 +1,7 @@
 using System.Globalization;
 using OpenSix.Core.Archives.Rpf9;
 
-static class Gta6Cli
+static partial class Gta6Cli
 {
     const string Usage = """
         opensix gta6 ls <archive>                         list the archive's entries (index, path, sizes)
@@ -89,7 +89,7 @@ static class Gta6Cli
     {
         if (args.Count < 2)
         {
-            Console.Error.WriteLine(Usage);
+            Console.Error.WriteLine(Usage + Environment.NewLine + FilesUsage);
             return 2;
         }
 
@@ -308,8 +308,34 @@ static class Gta6Cli
                 return PedOutfits(args.Skip(2).ToList(), options, keys);
             case "redirect-copy" when args.Count == 5:
                 return RedirectCopy(int.Parse(args[2], CultureInfo.InvariantCulture), args[3], args[4], options, keys);
+            case "extract" when args.Count == 4:
+                return ExtractFile(args[2], args[3], keys);
+            case "mods-replace" when args.Count == 4:
+                return ModsReplace(args[2], args[3], options, keys);
+            case "mods-edits" when args.Count == 2:
+                return ModsEditsList(options);
+            case "mods-restore" when args.Count == 3:
+                return ModsRestore(args[2], options, keys);
+            case "textures" when args.Count == 3:
+                return Textures(args[2], keys);
+            case "texture-export" when args.Count == 5:
+                return TextureExport(args[2], args[3], args[4], options, keys);
+            case "texture-replace" when args.Count == 5:
+                return TextureReplace(args[2], args[3], args[4], options, keys);
+            case "sounds" when args.Count == 3:
+                return Sounds(args[2], keys);
+            case "sound-export" when args.Count == 5:
+                return SoundExport(args[2], args[3], args[4], keys);
+            case "sound-replace" when args.Count == 5:
+                return SoundReplace(args[2], args[3], args[4], options, keys);
+            case "meta-export" when args.Count == 4:
+                return MetaExport(args[2], args[3], keys);
+            case "script-export" when args.Count == 4:
+                return ScriptExport(args[2], args[3], keys);
+            case "anim-export" when args.Count == 4:
+                return AnimExport(args[2], args[3], keys);
             default:
-                Console.Error.WriteLine(Usage);
+                Console.Error.WriteLine(Usage + Environment.NewLine + FilesUsage);
                 return 2;
         }
     }
@@ -326,7 +352,9 @@ static class Gta6Cli
 
     static int List(string path, Rpf9Keys keys)
     {
-        using var archive = Rpf9Archive.Open(path, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        // The path may go into nested archives (data.rpf\models\weapons.rpf).
+        var (archive, close) = OpenSix.Core.Formats.Gta6.Gta6ArchivePath.OpenArchive(path, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var closing = new Closing(close);
         Console.WriteLine($"{Path.GetFileName(path)}  {archive.Entries.Count} entries, trailer {archive.Header.TrailerSize:N0} bytes, " +
             $"schedule {archive.KeySchedule}{(archive.IsSalvaged ? " (salvaged)" : "")}");
         foreach (var entry in archive.Entries)
@@ -958,6 +986,11 @@ static class Gta6Cli
             lock (gate)
                 Console.Error.Write($"\r{Trim(value.Message),-110}");
         }
+    }
+
+    sealed class Closing(Action close) : IDisposable
+    {
+        public void Dispose() => close();
     }
 
     static int ResolveEntry(Rpf9Archive archive, string entryRef)

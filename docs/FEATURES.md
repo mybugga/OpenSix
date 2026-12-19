@@ -1089,6 +1089,22 @@ the executable) instead; those hold only the table cipher's keys, so encrypted p
 executable is found. Only the fingerprints are in the source. Tests read the key file from
 `OPENSIX_GTA6_KEYS` or the default location and the dump from `OPENSIX_GTA6`, and skip without them.
 
+- [x] The command line edits GTA VI files as Edit mode does, for scripts and mod installers: `opensix gta6 extract`,
+      `mods-replace`, `mods-edits`, `mods-restore`, `textures`, `texture-export`, `texture-replace`, `sounds`,
+      `sound-export`, `sound-replace`, `meta-export`, `script-export` and `anim-export`, and `ls` goes into nested
+      archives. A path goes through the archive on disk and the archives nested in it (`C:\Game\data.rpf\models\
+      weapons.rpf\w_me_baseballbat_01.zft`; `#<index>` and `0x<name hash>` name an entry too: `Gta6ArchivePath`).
+      Changes go to the file's copy in the mods folder, made first (`Gta6ModsWriter`): in place when the new contents
+      fit, else appended and redirected (`Gta6ModsEdits`), so the CLI's edits show in the app's list and the reverse. A
+      resource of another size keeps its graphics section and grows its system one (the nine lightsaber models of a
+      bat-and-baton mod, each 960 bytes longer, installed so), or takes `--flags`. Textures are read from PNG (written
+      by `PngCodec`, without WPF), DDS or TGA and written as PNG or DDS; `--resize yes` scales an image of another size.
+      Verified on the dump: nested listing and extraction, texture pack, dictionary and model texture listing, export
+      and replacement (a 2048x2048 saber texture read back within 0.33 of 255 per channel), Opus sound listing and WAV
+      export, PSO, script and parameterized-motion exports, replacement in place and redirected, and restoring.
+      `sound-replace` uses the app's writer and the same write path, but was not run on the 28 GB `audio.rpf` copy.
+      XMA sounds can't be decoded without the app's decoder.
+
 ### GTA V console keys
 
 Choose an extracted game directory containing its RPF7 archives, or open a console RPF7 directly. For PS3 and Xbox 360,
