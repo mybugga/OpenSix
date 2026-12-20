@@ -49,7 +49,7 @@ jobs:
 
       - name: Build game plugins
         run: |
-          cmake -S plugins -B artifacts/plugins-build -A x64 -DOPENSIX_VERSION=${{ steps.version.outputs.version }}
+          cmake -S plugins -B artifacts/plugins-build -A x64 "-DOPENSIX_VERSION=${{ steps.version.outputs.version }}"
           cmake --build artifacts/plugins-build --config Release
 
       - name: Test game plugins
