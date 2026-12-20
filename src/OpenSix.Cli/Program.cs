@@ -48,8 +48,11 @@ static class Cli
         opensix yldb export <path> <output.oxt>
         opensix yldb import <input.oxt> <output.yldb>
                                            convert RDR2 language tables to and from openFormats text
-        opensix gta6 <ls|replace|replace-table|import-ped|uninstall-ped> ...
-                                           list and replace entries in GTA VI (Xbox Series) RPF9 archives
+        opensix textures <path> [--export <folder>]
+                                           list a GTA V texture dictionary's textures, optionally as DDS files
+        opensix gta6 <command> ...         GTA VI: archives, model and vehicle porters, animations, sounds, ped
+                                           imports; "opensix gta6 help" lists them all
+        opensix help                       show this list
 
         Archive read commands use --keys <dir> for supplied console AES keys.
         Key filenames are gtav_ps3_aes_key.dat, gtav_xbox360_aes_key.dat, and gtav_ps4_aes_keys.dat.
@@ -79,7 +82,7 @@ static class Cli
                 case "tree" when positional.Count == 2:
                     return List(positional[1], LoadKeys(keysDir), keysDir, recursive: true);
                 case "find" when positional.Count == 3:
-                    return Find(positional[1], positional[2], int.Parse(options.GetValueOrDefault("limit") ?? "50"), LoadKeys(keysDir), keysDir);
+                    return Find(positional[1], positional[2], CliOptions.Int(options, "limit", 50), LoadKeys(keysDir), keysDir);
                 case "textures" when positional.Count == 2:
                     return Textures(positional[1], options.GetValueOrDefault("export"), LoadKeys(keysDir));
                 case "info" when positional.Count == 2:
@@ -113,14 +116,23 @@ static class Cli
                     return ImportVehicleRecording(recordingInput, recordingOutput);
                 case "verify" when positional.Count == 2:
                     return Verify(positional[1], LoadKeys(keysDir), keysDir, options.ContainsKey("deep"), options.ContainsKey("ytd"));
+                case "help" or "--help":
+                    Console.WriteLine(Usage);
+                    return 0;
                 default:
                     Console.Error.WriteLine(Usage);
                     return 2;
             }
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException
+            or ArgumentException or KeyNotFoundException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine("error: " + e.Message);
+            return 1;
+        }
+        catch (Exception e) when (e is FormatException or OverflowException)
+        {
+            Console.Error.WriteLine("error: a number in the command is not valid (" + e.Message + ")");
             return 1;
         }
     }
@@ -129,11 +141,21 @@ static class Cli
     {
         var positional = new List<string>();
         var options = new Dictionary<string, string>();
-        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "full-check"];
+        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "dry", "full-check", "female", "install", "in-place", "keep-rest-frames"];
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].StartsWith("--") && flags.Contains(args[i][2..]))
-                options[args[i][2..]] = "true";
+            {
+                // A flag may be followed by yes/no (--install yes), which older docs and scripts pass.
+                string flag = args[i][2..];
+                string? answer = i + 1 < args.Length ? args[i + 1].ToLowerInvariant() : null;
+                if (answer is "yes" or "true" or "no" or "false")
+                    i++;
+                if (answer is "no" or "false")
+                    options.Remove(flag);
+                else
+                    options[flag] = "true";
+            }
             else if (args[i].StartsWith("--") && i + 1 < args.Length)
                 options[args[i][2..]] = args[++i];
             else

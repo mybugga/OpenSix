@@ -6,7 +6,7 @@
 // entry as it registers every entry of an archive it mounts (RVA 0x258E220: picks the store of the entry's kind, adds a
 // slot under the entry's name, sets its handle and streaming info), after it has registered the archive's own.
 //
-// Manifest lines (mods\opensix-redirects.txt, written by OpenSix's Rpf9Addition):
+// Manifest lines (mods\opensix\redirects\*.txt, written by OpenSix's Rpf9Addition):
 //   add <archive id> <chunk row kind> <chunk items> <column id>=<row> ...
 // A column not listed has no row for the entry. Verified on 930.048.020 (2026-12-10: a kit entry added this way loaded
 // and the ped built from it).
@@ -14,9 +14,13 @@
 
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
+#include "larp_manifest.h"
 
 #include <psapi.h>
+#include <MinHook.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -25,6 +29,8 @@
 namespace
 {
 constexpr uint64_t kChunkColumn = 0xE0C12D7A5D4884C5;   // per entry: u32 offset to its chunk items from the row, u16 count, u8 8, u8 kind
+constexpr uint64_t kDependenciesColumn = 0x97C27D974803FFEC;
+constexpr uint64_t kFloatListColumn = 0xD07A10F04686160D;
 constexpr uint64_t kTrailerFlag = 1;                     // descriptor flag: the column is kept in the trailer
 
 // 930.048.020: the entry registration, the archive collections and the streaming engine.
@@ -33,6 +39,13 @@ constexpr uint8_t kRegisterSig[] = { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0
     0x49, 0x89, 0xCE };
 constexpr size_t kCollectionsRva = 0x098D4B30;   // pointer: +0x08 u32 count and +0x10 array (indexes < 1000), +0x18/+0x20 the rest
 constexpr size_t kEngineRva = 0x0ABCC598;        // +0x00 handle per streaming index (archive << 16 | entry), +0x28 u32 indexes
+constexpr size_t kFindJoaatRva = 0x56EC70, kFindMurmurRva = 0x56F130;
+constexpr size_t kEntryJoaatRva = 0x5305EE0, kEntryMurmurRva = 0x5520AC0, kEntryKindRva = 0x5305ED0;
+constexpr uint8_t kFindJoaatSig[] = { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30 };
+constexpr uint8_t kFindMurmurSig[] = { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38 };
+constexpr uint8_t kEntryJoaatSig[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0x41, 0x89, 0xD0, 0x48, 0xBA, 0xB5, 0x5F, 0xD3, 0x45, 0x62, 0x6B, 0x07, 0xB7 };
+constexpr uint8_t kEntryMurmurSig[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0x41, 0x89, 0xD0, 0x48, 0xBA, 0x1F, 0xF1, 0x74, 0xCE, 0x2D, 0xB7, 0xBC, 0x73 };
+constexpr uint8_t kEntryKindSig[] = { 0x48, 0x83, 0xC1, 0x28, 0xE9, 0x97, 0x8E, 0x26, 0xFB };
 
 struct Addition
 {
@@ -46,6 +59,7 @@ struct ArchiveAdditions
     uint64_t archive = 0;
     std::vector<Addition> entries;
     bool done = false;
+    bool namedLookup = false;
 };
 
 std::vector<ArchiveAdditions>* g_archives;
@@ -56,10 +70,24 @@ struct SetupExtension
 {
     uint8_t* header;
     uint32_t first;
+    bool atSetup;
+    bool namedLookup;
 };
 std::vector<SetupExtension>* g_setupExtensions;
-volatile bool g_atMount;
+std::atomic<bool> g_atMount;
+std::atomic<bool> g_lookupReady;
 SRWLOCK g_setupLock = SRWLOCK_INIT;
+
+using FindJoaat = uint16_t(__fastcall*)(uint8_t*, uint32_t, uint32_t);
+using FindMurmur = uint16_t(__fastcall*)(uint8_t*, uint64_t, uint32_t);
+using EntryJoaat = uint32_t(__fastcall*)(uint8_t*, uint32_t);
+using EntryMurmur = uint64_t(__fastcall*)(uint8_t*, uint32_t);
+using EntryKind = uint32_t(__fastcall*)(uint8_t*, uint32_t);
+FindJoaat g_findJoaat;
+FindMurmur g_findMurmur;
+EntryJoaat g_entryJoaat;
+EntryMurmur g_entryMurmur;
+EntryKind g_entryKind;
 
 bool Hex(const std::string& text, std::vector<uint8_t>& out)
 {
@@ -80,21 +108,12 @@ bool Hex(const std::string& text, std::vector<uint8_t>& out)
 std::vector<ArchiveAdditions> Load(const std::wstring& path)
 {
     std::vector<ArchiveAdditions> list;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return list;
-    LARGE_INTEGER size{};
-    GetFileSizeEx(file, &size);
-    std::string text(static_cast<size_t>(size.QuadPart), '\0');
-    DWORD read = 0;
-    ReadFile(file, text.data(), static_cast<DWORD>(text.size()), &read, nullptr);
-    CloseHandle(file);
-    text.resize(read);
-    for (size_t at = 0; at < text.size();)
+    bool namedLookup = false;
+    for (const ManifestLine& manifestLine : ReadManifest(path))
     {
-        size_t end = text.find('\n', at);
-        std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
-        at = end == std::string::npos ? text.size() : end + 1;
+        const std::string& line = manifestLine.text;
+        if (line.rfind("# pack ", 0) == 0)
+            namedLookup = line == "# pack asset-addons";
         if (line.rfind("add ", 0) != 0)
             continue;
         std::vector<std::string> fields;
@@ -107,8 +126,8 @@ std::vector<ArchiveAdditions> Load(const std::wstring& path)
         }
         Addition a;
         std::vector<uint8_t> kind;
-        bool ok = fields.size() >= 5 && Hex(fields[2], kind) && kind.size() == 1 && Hex(fields[3], a.items) && !a.items.empty()
-            && a.items.size() % 8 == 0;
+        bool ok = fields.size() >= 5 && Hex(fields[2], kind) && kind.size() == 1 &&
+            (fields[3] == "-" ? kind[0] == 0 : Hex(fields[3], a.items) && !a.items.empty() && a.items.size() % 8 == 0);
         for (size_t i = 4; ok && i < fields.size(); i++)
         {
             size_t equals = fields[i].find('=');
@@ -119,7 +138,7 @@ std::vector<ArchiveAdditions> Load(const std::wstring& path)
         }
         if (!ok)
         {
-            ModsLogLine(L"Additions: skipped a malformed line");
+            ReportBadLine(L"Additions", path, manifestLine);
             continue;
         }
         a.rowKind = kind[0];
@@ -134,6 +153,7 @@ std::vector<ArchiveAdditions> Load(const std::wstring& path)
             group = &list.back();
             group->archive = archive;
         }
+        group->namedLookup |= namedLookup;
         group->entries.push_back(std::move(a));
     }
     return list;
@@ -164,17 +184,32 @@ uint8_t* FindImage()
     return nullptr;
 }
 
-// The packfile of one of the game's archive objects when it is the archive <archive> (a guarded read: not every
-// collection object is a packfile).
+// The collection contains objects of several types. Their other members can resemble pointers, and the runner logs
+// even exceptions we handle, so check each range before attempting to follow it.
+bool ReadableObject(const uint8_t* address, size_t bytes)
+{
+    auto start = reinterpret_cast<uintptr_t>(address);
+    if (start < 0x10000 || (start & 7) != 0)
+        return false;
+    MEMORY_BASIC_INFORMATION region{};
+    if (!VirtualQuery(address, &region, sizeof(region)) || region.State != MEM_COMMIT
+        || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || region.Protect == PAGE_EXECUTE)
+        return false;
+    return bytes <= region.RegionSize - (start - reinterpret_cast<uintptr_t>(region.BaseAddress));
+}
+
 uint8_t* PackfileOf(uint8_t* object, uint64_t archive)
 {
     __try
     {
+        if (!ReadableObject(object, 0x60))
+            return nullptr;
         uint8_t* packfile = *reinterpret_cast<uint8_t**>(object + 0x58);
-        if (!packfile)
+        if (!ReadableObject(packfile, 0x38))
             return nullptr;
         uint8_t* header = *reinterpret_cast<uint8_t**>(packfile + 0x30);
-        if (!header || *reinterpret_cast<uint32_t*>(header) != 0x52504639 || *reinterpret_cast<uint64_t*>(header + 0x10) != archive)
+        if (!ReadableObject(header, 0x18) || *reinterpret_cast<uint32_t*>(header) != 0x52504639
+            || *reinterpret_cast<uint64_t*>(header + 0x10) != archive)
             return nullptr;
         return packfile;
     }
@@ -263,7 +298,7 @@ bool ExtendedAtSetup(uint8_t* packfile, uint32_t& first)
         uint8_t* header = *reinterpret_cast<uint8_t**>(packfile + 0x30);
         if (g_setupExtensions)
             for (auto& x : *g_setupExtensions)
-                if (x.header == header)
+                if (x.header == header && x.atSetup)
                 {
                     first = x.first;
                     found = true;
@@ -274,6 +309,98 @@ bool ExtendedAtSetup(uint8_t* packfile, uint32_t& first)
     }
     ReleaseSRWLockShared(&g_setupLock);
     return found;
+}
+
+bool NamedTable(uint8_t* packfile, uint32_t& first, uint32_t& count, bool& sorted)
+{
+    auto* header = *reinterpret_cast<uint8_t**>(packfile + 0x30);
+    bool found = false;
+    AcquireSRWLockShared(&g_setupLock);
+    if (g_setupExtensions)
+        for (const auto& extension : *g_setupExtensions)
+            if (extension.header == header && extension.namedLookup)
+            {
+                first = extension.first;
+                found = true;
+                break;
+            }
+    ReleaseSRWLockShared(&g_setupLock);
+    if (!found)
+        return false;
+    count = *reinterpret_cast<uint32_t*>(header + 0x24);
+    const auto* format = *reinterpret_cast<const uint8_t**>(packfile + 8);
+    sorted = (format[9] & 1) != 0;
+    return true;
+}
+
+// The original search can use its binary search on the stock entries, but an addon row has to stay
+// at the end of the index list so existing resource handles keep their entry number.
+template<typename CompareStock, typename MatchAddon>
+uint16_t FindInNamedTable(uint8_t* packfile, uint32_t first, uint32_t count, bool sorted, uint32_t kind,
+    CompareStock compareStock, MatchAddon matchAddon)
+{
+    using GetArchiveIndex = uint32_t(__fastcall*)(uint8_t*);
+    auto** vtable = *reinterpret_cast<void***>(packfile);
+    uint32_t prefix = reinterpret_cast<GetArchiveIndex>(vtable[0x3D0 / sizeof(void*)])(packfile) << 16;
+    uint32_t start = 0, end = first;
+    if (sorted)
+        while (start < end)
+        {
+            uint32_t middle = start + (end - start) / 2;
+            if (compareStock(prefix | middle) < 0)
+                start = middle + 1;
+            else
+                end = middle;
+        }
+    for (uint32_t index = start; index < first; index++)
+    {
+        uint32_t handle = prefix | index;
+        int comparison = compareStock(handle);
+        if (sorted && comparison != 0)
+            break;
+        if (comparison == 0 && g_entryKind(packfile, handle) == kind)
+            return static_cast<uint16_t>(index);
+    }
+    for (uint32_t index = first; index < count; index++)
+    {
+        uint32_t handle = prefix | index;
+        if (matchAddon(handle) && g_entryKind(packfile, handle) == kind)
+            return static_cast<uint16_t>(index);
+    }
+    return 0xFFFF;
+}
+
+uint16_t __fastcall FindJoaatDetour(uint8_t* packfile, uint32_t name, uint32_t kind)
+{
+    uint32_t first, count;
+    bool sorted;
+    if (!NamedTable(packfile, first, count, sorted))
+        return g_findJoaat(packfile, name, kind);
+    auto compare = [&](uint32_t handle)
+    {
+        uint32_t hash = g_entryJoaat(packfile, handle);
+        return (hash > name) - (hash < name);
+    };
+    return FindInNamedTable(packfile, first, count, sorted, kind, compare,
+        [&](uint32_t handle) { return compare(handle) == 0; });
+}
+
+uint16_t __fastcall FindMurmurDetour(uint8_t* packfile, uint64_t name, uint32_t kind)
+{
+    uint32_t first, count;
+    bool sorted;
+    if (!NamedTable(packfile, first, count, sorted))
+        return g_findMurmur(packfile, name, kind);
+    auto compare = [&](uint32_t handle)
+    {
+        // The game's sorted Murmur comparator puts entries with a joaat after the Murmur-only entries.
+        if (sorted && g_entryJoaat(packfile, handle) != 0)
+            return 1;
+        uint64_t hash = g_entryMurmur(packfile, handle);
+        return (hash > name) - (hash < name);
+    };
+    return FindInNamedTable(packfile, first, count, sorted, kind, compare,
+        [&](uint32_t handle) { return g_entryMurmur(packfile, handle) == name; });
 }
 
 uint32_t ReadIndex(const uint8_t* list, uint32_t at, uint8_t width)
@@ -304,11 +431,45 @@ void WriteIndex(uint8_t* list, uint32_t at, uint8_t width, uint32_t value)
         memcpy(list + at * 4, &value, 4);
 }
 
-// Gives the packfile a copy of its table with the entries added at the end; returns the first new entry's number.
-const wchar_t* g_extendWhy = L"";
-
-bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& first)
+bool IsAuxiliaryList(uint64_t id)
 {
+    return id == kDependenciesColumn || id == kFloatListColumn;
+}
+
+uint32_t ReadU32(const uint8_t* address)
+{
+    uint32_t value;
+    memcpy(&value, address, sizeof(value));
+    return value;
+}
+
+bool ListSize(uint64_t id, const uint8_t* row, size_t& size)
+{
+    uint32_t packed = ReadU32(row + 4);
+    if (id == kChunkColumn)
+        size = (packed & 0xFFFF) * size_t(row[6]);
+    else if (id == kFloatListColumn)
+        size = size_t(packed) * sizeof(float);
+    else
+    {
+        uint32_t count = packed & 0x1FFFFFFF;
+        uint32_t indexWidth = packed >> 29;
+        if (count && indexWidth != 1 && indexWidth != 2 && indexWidth != 4)
+            return false;
+        size = size_t(count) * indexWidth;
+    }
+    return true;
+}
+
+// Gives the packfile a copy of its table with the entries added at the end; returns the first new entry's number.
+thread_local const wchar_t* g_extendWhy = L"";
+
+bool Extend(uint8_t* packfile, const ArchiveAdditions& group, bool atSetup, uint32_t& first)
+{
+    g_extendWhy = L"named lookup hook unavailable";
+    if (group.namedLookup && !g_lookupReady)
+        return false;
+    const auto& added = group.entries;
     g_extendWhy = L"header";
     uint8_t* header = *reinterpret_cast<uint8_t**>(packfile + 0x30);
     uint8_t* descriptors = *reinterpret_cast<uint8_t**>(packfile + 0x48);
@@ -320,12 +481,19 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
     uint8_t width = header[0x2C];
     uint32_t inTable = columns - elsewhere;
     uint32_t total = entries + static_cast<uint32_t>(added.size());
-    if (columns == 0 || columns > 16 || inTable == 0 || (width != 1 && width != 2 && width != 4)
+    if (columns == 0 || columns > 16 || inTable == 0 || total >= 0xFFFF || (width != 1 && width != 2 && width != 4)
         || (width == 1 && total >= 0xFF) || (width == 2 && total >= 0xFFFF))
         return false;
     g_extendWhy = L"descriptors";
 
-    struct Column { uint64_t id; uint32_t count, offset; uint16_t rowSize, flags; uint32_t newOffset, newCount; };
+    struct Column
+    {
+        uint64_t id;
+        uint32_t count, offset;
+        uint16_t rowSize, flags;
+        uint32_t newOffset, newCount;
+        size_t listStart = SIZE_MAX, listEnd = 0, relocatedListStart = 0;
+    };
     std::vector<Column> cols(columns);
     for (uint32_t c = 0; c < columns; c++)
     {
@@ -352,11 +520,15 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
     for (uint32_t k = 0; k < inTable; k++)
     {
         Column& col = cols[tableColumns[k]];
+        if ((col.id == kChunkColumn || IsAuxiliaryList(col.id)) && col.rowSize != 8)
+            return false;
         if (col.id == kChunkColumn)
             chunkColumn = static_cast<int>(k);
+        if (IsAuxiliaryList(col.id))
+            continue;
         for (size_t e = 0; e < added.size(); e++)
         {
-            bool has = col.id == kChunkColumn;
+            bool has = col.id == kChunkColumn && !added[e].items.empty();
             for (auto& [id, row] : added[e].rows)
                 if (id == col.id)
                 {
@@ -369,29 +541,97 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
         }
     }
     g_extendWhy = L"no chunk column";
-    if (chunkColumn < 0)
+    if (chunkColumn < 0 && std::any_of(added.begin(), added.end(), [](const Addition& a) { return !a.items.empty(); }))
         return false;
-    g_extendWhy = L"copy";
 
-    // The chunk items the existing rows point at (each row holds their offset from itself), copied after the columns.
-    Column& chunks = cols[tableColumns[chunkColumn]];
-    uintptr_t lo = UINTPTR_MAX, hi = 0;
-    for (uint32_t r = 0; r < chunks.count; r++)
+    // An addon can inherit these lists from its stock template. The bytes in the manifest are row-relative
+    // descriptors. Match the provided rows against the same stock entry, and reuse its relocated rows.
+    g_extendWhy = L"invalid addon auxiliary row size";
+    size_t unresolvedAuxiliary = 0;
+    for (size_t e = 0; e < added.size(); e++)
     {
-        uint8_t* row = data + chunks.offset + r * 8;
-        uint32_t offset;
-        uint16_t count;
-        memcpy(&offset, row, 4);
-        memcpy(&count, row + 4, 2);
-        uintptr_t start = reinterpret_cast<uintptr_t>(row) + offset;
-        if (start < lo)
-            lo = start;
-        if (start + count * size_t(row[6]) > hi)
-            hi = start + count * size_t(row[6]);
+        struct AuxiliaryRow { uint32_t column; const uint8_t* bytes; uint32_t found = UINT32_MAX; };
+        std::vector<AuxiliaryRow> auxiliary;
+        for (uint32_t k = 0; k < inTable; k++)
+        {
+            const Column& col = cols[tableColumns[k]];
+            if (!IsAuxiliaryList(col.id))
+                continue;
+            for (const auto& [id, row] : added[e].rows)
+                if (id == col.id)
+                {
+                    if (row.size() != col.rowSize)
+                        return false;
+                    auxiliary.push_back({ k, row.data() });
+                }
+        }
+        if (auxiliary.empty())
+            continue;
+        bool found = false, ambiguous = false;
+        for (uint32_t stock = 0; stock < entries; stock++)
+        {
+            bool match = std::all_of(auxiliary.begin(), auxiliary.end(), [&](const AuxiliaryRow& aux)
+            {
+                const Column& col = cols[tableColumns[aux.column]];
+                uint32_t index = ReadIndex(list, stock * inTable + aux.column, width);
+                return index < col.count &&
+                    memcmp(data + col.offset + size_t(index) * col.rowSize, aux.bytes, col.rowSize) == 0;
+            });
+            if (!match)
+                continue;
+            for (AuxiliaryRow& aux : auxiliary)
+            {
+                uint32_t index = ReadIndex(list, stock * inTable + aux.column, width);
+                if (found && aux.found != index)
+                    ambiguous = true;
+                aux.found = index;
+            }
+            if (ambiguous)
+                break;
+            found = true;
+        }
+        if (!found || ambiguous)
+        {
+            unresolvedAuxiliary++;
+            continue;
+        }
+        for (const AuxiliaryRow& aux : auxiliary)
+            newRows[e][aux.column] = aux.found;
     }
-    if (lo == UINTPTR_MAX)
-        lo = hi = 0;
-    size_t itemsLength = hi - lo, addedItems = 0;
+    if (unresolvedAuxiliary)
+        ModsLogLine(L"Additions: archive %016llX: %zu addon(s) have auxiliary lists with no unique stock template",
+            group.archive, unresolvedAuxiliary);
+
+    // Each of these columns points to variable-length lists outside its fixed-size records.
+    // Preserve the lists, then rewrite each row's relative offset for the replacement table.
+    g_extendWhy = L"invalid table list bounds";
+    uint32_t payloadStart = ReadU32(header + 4);
+    if (payloadStart < 0x40)
+        return false;
+    size_t tableCapacity = payloadStart - 0x40;
+    for (uint32_t k = 0; k < inTable; k++)
+    {
+        Column& col = cols[tableColumns[k]];
+        if (col.offset + size_t(col.count) * col.rowSize > tableCapacity)
+            return false;
+        if (col.id != kChunkColumn && !IsAuxiliaryList(col.id))
+            continue;
+        for (uint32_t r = 0; r < col.count; r++)
+        {
+            size_t rowOffset = col.offset + size_t(r) * col.rowSize;
+            const uint8_t* row = data + rowOffset;
+            size_t length;
+            size_t start = rowOffset + ReadU32(row);
+            if (!ListSize(col.id, row, length) || (length && (start > tableCapacity || length > tableCapacity - start)))
+                return false;
+            if (length)
+            {
+                col.listStart = std::min(col.listStart, start);
+                col.listEnd = std::max(col.listEnd, start + length);
+            }
+        }
+    }
+    size_t addedItems = 0;
     for (auto& a : added)
         addedItems += a.items.size();
 
@@ -402,9 +642,21 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
         col.newOffset = static_cast<uint32_t>(at);
         at = (at + size_t(col.newCount) * col.rowSize + 7) & ~size_t(7);
     }
-    size_t dataLength = at;
+    for (uint32_t k = 0; k < inTable; k++)
+    {
+        Column& col = cols[tableColumns[k]];
+        if (col.listStart == SIZE_MAX)
+            continue;
+        at = (at + 15) & ~size_t(15);
+        col.relocatedListStart = at + (col.listStart % 16);
+        at = col.relocatedListStart + col.listEnd - col.listStart;
+    }
+    size_t addedItemsOffset = (at + 15) & ~size_t(15);
+    if (addedItemsOffset + addedItems > UINT32_MAX)
+        return false;
     size_t listLength = (size_t(total) * inTable * width + 15) & ~size_t(15);
-    size_t size = 0x40 + ((columns * 24 + 15) & ~size_t(15)) + listLength + dataLength + 16 + itemsLength + addedItems + 16;
+    size_t size = 0x40 + ((columns * 24 + 15) & ~size_t(15)) + listLength + addedItemsOffset + addedItems + 16;
+    g_extendWhy = L"table allocation";
     auto* block = static_cast<uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     if (!block)
         return false;
@@ -412,7 +664,6 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
     uint8_t* newDescriptors = block + 0x40;
     uint8_t* newList = newDescriptors + ((columns * 24 + 15) & ~size_t(15));
     uint8_t* newData = newList + listLength;
-    uint8_t* newItems = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(newData + dataLength) + 15) & ~uintptr_t(15));
 
     memcpy(newHeader, header, 0x40);
     memcpy(newHeader + 0x24, &total, 4);
@@ -424,22 +675,26 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
         memcpy(d + 8, &col.newCount, 4);
         memcpy(d + 12, &col.newOffset, 4);
         memcpy(newData + col.newOffset, data + col.offset, size_t(col.count) * col.rowSize);
+        if (col.id != kChunkColumn && !IsAuxiliaryList(col.id))
+            continue;
+        if (col.listStart != SIZE_MAX)
+            memcpy(newData + col.relocatedListStart, data + col.listStart, col.listEnd - col.listStart);
+        for (uint32_t r = 0; r < col.count; r++)
+        {
+            size_t oldOffset = col.offset + size_t(r) * col.rowSize;
+            size_t newOffset = col.newOffset + size_t(r) * col.rowSize;
+            uint8_t* row = newData + newOffset;
+            size_t length;
+            ListSize(col.id, row, length);
+            uint32_t moved = length ? static_cast<uint32_t>(col.relocatedListStart +
+                (oldOffset + ReadU32(row) - col.listStart) - newOffset) : 0;
+            memcpy(row, &moved, sizeof(moved));
+        }
     }
     for (uint32_t e = 0; e < entries; e++)
         for (uint32_t k = 0; k < inTable; k++)
             WriteIndex(newList, e * inTable + k, width, ReadIndex(list, e * inTable + k, width));
-    memcpy(newItems, reinterpret_cast<void*>(lo), itemsLength);
-    for (uint32_t r = 0; r < chunks.count; r++)
-    {
-        uint8_t* oldRow = data + chunks.offset + r * 8;
-        uint8_t* row = newData + chunks.newOffset + r * 8;
-        uint32_t offset;
-        memcpy(&offset, oldRow, 4);
-        uint32_t moved = static_cast<uint32_t>(newItems + (reinterpret_cast<uintptr_t>(oldRow) + offset - lo) - row);
-        memcpy(row, &moved, 4);
-        memcpy(row + 4, oldRow + 4, 4);
-    }
-    uint8_t* nextItems = newItems + itemsLength;
+    uint8_t* nextItems = newData + addedItemsOffset;
     for (size_t e = 0; e < added.size(); e++)
     {
         const Addition& a = added[e];
@@ -447,9 +702,9 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
         {
             uint32_t r = newRows[e][k];
             WriteIndex(newList, (entries + static_cast<uint32_t>(e)) * inTable + k, width, width == 4 ? r : r == 0xFFFFFFFF ? 0xFFFFFFFF : r);
-            if (r == 0xFFFFFFFF)
-                continue;
             Column& col = cols[tableColumns[k]];
+            if (r == 0xFFFFFFFF || IsAuxiliaryList(col.id))
+                continue;
             uint8_t* row = newData + col.newOffset + size_t(r) * col.rowSize;
             if (col.id == kChunkColumn)
             {
@@ -468,13 +723,35 @@ bool Extend(uint8_t* packfile, const std::vector<Addition>& added, uint32_t& fir
                     memcpy(row, bytes.data(), bytes.size());
         }
     }
-    // Every existing entry keeps its rows, so a reader that sees the old count with the new arrays reads what it read
-    // before; the header (the count) goes last.
+    // Every existing entry keeps its rows. Publish new arrays before their entry count, and keep the matching lookup
+    // bounds under the same lock so the detours never mistake appended indexes for part of the sorted prefix.
+    AcquireSRWLockExclusive(&g_setupLock);
+    if (*reinterpret_cast<uint8_t**>(packfile + 0x30) != header)
+    {
+        ReleaseSRWLockExclusive(&g_setupLock);
+        VirtualFree(block, 0, MEM_RELEASE);
+        g_extendWhy = L"table changed concurrently";
+        return false;
+    }
+    try
+    {
+        if (!g_setupExtensions)
+            g_setupExtensions = new std::vector<SetupExtension>();
+        g_setupExtensions->push_back({ newHeader, entries, atSetup, group.namedLookup });
+    }
+    catch (const std::bad_alloc&)
+    {
+        ReleaseSRWLockExclusive(&g_setupLock);
+        VirtualFree(block, 0, MEM_RELEASE);
+        g_extendWhy = L"lookup bookkeeping allocation";
+        return false;
+    }
     *reinterpret_cast<uint8_t**>(packfile + 0x58) = newData;
     *reinterpret_cast<uint8_t**>(packfile + 0x50) = newList;
     *reinterpret_cast<uint8_t**>(packfile + 0x48) = newDescriptors;
     MemoryBarrier();
     *reinterpret_cast<uint8_t**>(packfile + 0x30) = newHeader;
+    ReleaseSRWLockExclusive(&g_setupLock);
     first = entries;
     return true;
 }
@@ -508,15 +785,22 @@ DWORD WINAPI Worker(LPVOID)
             uint8_t* packfile = FindPackfile(group.archive, index);
             if (!packfile)
                 continue;
-            if (!Registered(index))
+            uint32_t first = 0;
+            bool atSetup = ExtendedAtSetup(packfile, first);
+            bool resources = std::any_of(group.entries.begin(), group.entries.end(),
+                [](const Addition& entry) { return entry.rowKind == 2; });
+            if (resources && !Registered(index))
             {
                 if (tick % 20 == 0)
                     ModsLogLine(L"Additions: archive %016llX mounted (index %u), its entries not registered yet", group.archive, index);
                 continue;
             }
-            Sleep(2000);   // let the game finish registering the archive's own entries
-            uint32_t first = 0;
-            bool extended = false, atSetup = ExtendedAtSetup(packfile, first);
+            if (resources)
+            {
+                Sleep(2000);   // let the game finish registering the archive's own entries
+                atSetup = ExtendedAtSetup(packfile, first);
+            }
+            bool extended = false;
             if (atSetup)
                 extended = true;
             else if (g_atMount)
@@ -524,7 +808,7 @@ DWORD WINAPI Worker(LPVOID)
             else
                 __try
                 {
-                    extended = Extend(packfile, group.entries, first);
+                    extended = Extend(packfile, group, false, first);
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER)
                 {
@@ -538,6 +822,9 @@ DWORD WINAPI Worker(LPVOID)
             }
             for (size_t e = 0; e < group.entries.size(); e++)
             {
+                // Files (raw or chunked) are resolved through the archive, outside the resource streaming stores.
+                if (group.entries[e].rowKind != 2)
+                    continue;
                 uint32_t streaming = 0xFFFFFFFF;
                 uint32_t handle = (uint32_t(index) << 16) | (first + static_cast<uint32_t>(e));
                 if (atSetup && HandleRegistered(handle))
@@ -606,7 +893,7 @@ void ExtendAtSetup(uint8_t* packfile)
         bool extended = false;
         __try
         {
-            extended = Extend(packfile, group.entries, first);
+            extended = Extend(packfile, group, true, first);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -619,11 +906,6 @@ void ExtendAtSetup(uint8_t* packfile)
                 *reinterpret_cast<uint8_t**>(packfile + 0x48), *reinterpret_cast<uint8_t**>(packfile + 0x50), *reinterpret_cast<uint8_t**>(packfile + 0x58), h);
             return;
         }
-        AcquireSRWLockExclusive(&g_setupLock);
-        if (!g_setupExtensions)
-            g_setupExtensions = new std::vector<SetupExtension>();
-        g_setupExtensions->push_back({ *reinterpret_cast<uint8_t**>(packfile + 0x30), first });
-        ReleaseSRWLockExclusive(&g_setupLock);
         ModsLogLine(L"Additions: archive %016llX: %zu entries added at setup (from entry %u)", archive, group.entries.size(), first);
         return;
     }
@@ -634,11 +916,89 @@ void SetAdditionsAtMount()
     g_atMount = true;
 }
 
-void StartArchiveAdditions(const std::wstring& manifest)
+void InstallNamedArchiveLookup(uint8_t* image)
 {
-    auto list = Load(manifest);
-    if (list.empty())
+    if (!g_archives || std::none_of(g_archives->begin(), g_archives->end(),
+        [](const ArchiveAdditions& group) { return group.namedLookup; }))
         return;
+
+    bool matches = memcmp(image + kFindJoaatRva, kFindJoaatSig, sizeof(kFindJoaatSig)) == 0
+        && memcmp(image + kFindMurmurRva, kFindMurmurSig, sizeof(kFindMurmurSig)) == 0
+        && memcmp(image + kEntryJoaatRva, kEntryJoaatSig, sizeof(kEntryJoaatSig)) == 0
+        && memcmp(image + kEntryMurmurRva, kEntryMurmurSig, sizeof(kEntryMurmurSig)) == 0
+        && memcmp(image + kEntryKindRva, kEntryKindSig, sizeof(kEntryKindSig)) == 0;
+    if (!matches)
+    {
+        ModsLogLine(L"Additions: named archive lookup does not match this game build");
+        return;
+    }
+
+    g_entryJoaat = reinterpret_cast<EntryJoaat>(image + kEntryJoaatRva);
+    g_entryMurmur = reinterpret_cast<EntryMurmur>(image + kEntryMurmurRva);
+    g_entryKind = reinterpret_cast<EntryKind>(image + kEntryKindRva);
+    auto* joaat = image + kFindJoaatRva;
+    auto* murmur = image + kFindMurmurRva;
+    if (MH_CreateHook(joaat, reinterpret_cast<LPVOID>(&FindJoaatDetour), reinterpret_cast<LPVOID*>(&g_findJoaat)) != MH_OK)
+    {
+        ModsLogLine(L"Additions: could not create the joaat lookup hook");
+        return;
+    }
+    if (MH_CreateHook(murmur, reinterpret_cast<LPVOID>(&FindMurmurDetour), reinterpret_cast<LPVOID*>(&g_findMurmur)) != MH_OK)
+    {
+        MH_RemoveHook(joaat);
+        ModsLogLine(L"Additions: could not create the Murmur lookup hook");
+        return;
+    }
+    if (MH_EnableHook(joaat) != MH_OK || MH_EnableHook(murmur) != MH_OK)
+    {
+        MH_RemoveHook(joaat);
+        MH_RemoveHook(murmur);
+        ModsLogLine(L"Additions: could not enable the named archive lookup hooks");
+        return;
+    }
+    g_lookupReady = true;
+    ModsLogLine(L"Additions: joaat and Murmur lookup preserve stock and addon names");
+}
+
+// An addition's name row (the entry's path hash): two additions with the same one in an archive are the same entry.
+const std::vector<uint8_t>* NameRow(const Addition& addition)
+{
+    for (const auto& [column, row] : addition.rows)
+        if (column == 0x73BCB72DCE74F11Full)
+            return &row;
+    return nullptr;
+}
+
+bool StartArchiveAdditions(const std::vector<std::wstring>& manifests)
+{
+    std::vector<ArchiveAdditions> list;
+    for (const auto& manifest : manifests)
+        for (auto& group : Load(manifest))
+        {
+            ArchiveAdditions* into = nullptr;
+            for (auto& g : list)
+                if (g.archive == group.archive)
+                    into = &g;
+            if (!into)
+            {
+                list.push_back(std::move(group));
+                continue;
+            }
+            into->namedLookup |= group.namedLookup;
+            for (auto& addition : group.entries)
+            {
+                const auto* name = NameRow(addition);
+                for (size_t i = 0; name && i < into->entries.size(); i++)
+                    if (const auto* other = NameRow(into->entries[i]); other && *other == *name)
+                    {
+                        into->entries.erase(into->entries.begin() + i);
+                        break;
+                    }
+                into->entries.push_back(std::move(addition));
+            }
+        }
+    if (list.empty())
+        return false;
     size_t entries = 0;
     for (auto& g : list)
         entries += g.entries.size();
@@ -646,4 +1006,5 @@ void StartArchiveAdditions(const std::wstring& manifest)
     ModsLogLine(L"Additions: %zu new entries in %zu archive(s), added once the game registers them", entries, g_archives->size());
     if (HANDLE thread = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr))
         CloseHandle(thread);
+    return true;
 }

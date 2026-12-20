@@ -68,7 +68,12 @@ public sealed partial class MainViewModel
     MessageBoxResult AskGta6EditTarget(string text, bool direct)
     {
         var answer = AppMessageBox.Show(text, "OpenSix - Edit in the \"mods\" folder", direct ? MessageBoxButton.YesNoCancel : MessageBoxButton.OKCancel,
-            MessageBoxImage.Question, InterfaceLocalization.Text("Ui.Common.DontAskAgain"), out bool keep);
+            MessageBoxImage.Question, InterfaceLocalization.Text("Ui.Common.DontAskAgain"), out bool keep, new Dictionary<MessageBoxResult, string>
+            {
+                [MessageBoxResult.Yes] = "Edit a copy in \"mods\"",
+                [MessageBoxResult.OK] = "Edit a copy in \"mods\"",
+                [MessageBoxResult.No] = "Change the game's file",
+            });
         if (keep && direct && answer is MessageBoxResult.Yes or MessageBoxResult.No)
         {
             settings.Gta6EditTarget = answer == MessageBoxResult.Yes ? Gta6EditTarget.ModsCopy : Gta6EditTarget.GameFile;
@@ -98,14 +103,14 @@ public sealed partial class MainViewModel
         // Big archives (audio.rpf is about 27 GB) are copied whole: say how much.
         long size = !hasCopy && top?.DiskPath is { } source && File.Exists(source) ? new FileInfo(source).Length : 0;
         string sizeNote = size >= 1L << 30 ? $" ({size / (double)(1L << 30):N1} GB, which takes a while)" : "";
-        string copy = (hasCopy ? $"Yes: change {archive}'s copy in the \"mods\" folder" : $"Yes: copy {archive}{sizeNote} to the \"mods\" folder and change the copy") +
+        string copy = (hasCopy ? $"Edit a copy: change {archive}'s copy in the \"mods\" folder" : $"Edit a copy: copy {archive}{sizeNote} to the \"mods\" folder and change the copy") +
             " (recommended: the game's own files stay as they are, and the game loads the copy" +
             (install ? " once OpenSix's mods support, a plugin beside larp.exe, is installed" : "") + ").";
         if (!direct || settings.Gta6EditTarget != Gta6EditTarget.ModsCopy)
         {
             var answer = AskGta6EditTarget(
                 $"{node.Name} is in {archive}, one of GTA VI's own archives. Where should OpenSix make the change ({action})?\n\n{copy}" +
-                (direct ? $"\n\nNo: change {archive} itself (the game's own file)." : ""), direct);
+                (direct ? $"\n\nChange the game's file: change {archive} itself." : ""), direct);
             if (direct && answer == MessageBoxResult.No)
             {
                 if (top?.DiskPath is { } own)
@@ -313,15 +318,15 @@ public sealed partial class MainViewModel
         // Women's parts are named _f…1_, men's _m…1_.
         bool female = Path.GetFileNameWithoutExtension(node.Name).Split('_').Any(token => token is ['f', _, '1']);
         string body = female ? Gta6ClipMatch.DefaultFemaleBody : Gta6ClipMatch.DefaultMaleBody;
-        var keys = KeyStore.RequireRpf9();
-        byte[] replacedData = node.Extract();
         uint kind = node.Entry.Flags;
-        string? diffusePath = FindGtavDiffuse(source);
         Gta6PedPartConversion converted;
         IsBusy = true;
         StatusMessage = $"Converting {Path.GetFileName(source)}...";
         try
         {
+            var keys = KeyStore.RequireRpf9();
+            byte[] replacedData = node.Extract();
+            string? diffusePath = FindGtavDiffuse(source);
             var archive = node.Owner.Archive;
             var entry = node.Entry;
             converted = await Task.Run(() =>

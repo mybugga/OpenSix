@@ -123,6 +123,9 @@ public sealed partial class MainViewModel : ObservableObject
         PackageInstallerCommand = new RelayCommand(ChoosePackage, () => CanOpenPackage(Game));
         ImportPedCommand = new RelayCommand(ShowPedImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         PortModelCommand = new RelayCommand(ShowModelPorter, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        ImportAnimationsCommand = new RelayCommand(ShowAnimationImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        PortVehicleCommand = new RelayCommand(ShowVehiclePorter, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        AddonSoundsCommand = new RelayCommand(ShowAddonSounds, () => Game is { Kind: GameKind.GtaVi } && !IsBusy);
         LearnNamesCommand = new RelayCommand(LearnNames, () => Game is { IsGtaV: true } && !IsBusy);
         BuildGta6NameListsCommand = new RelayCommand(() => StartGta6NameLists(rebuild: true), CanBuildGta6NameLists);
         ArchivePropertiesCommand = new RelayCommand(ShowArchiveProperties, () => InnermostArchive(Current) != null);
@@ -140,6 +143,9 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand PackageInstallerCommand { get; }
     public ICommand ImportPedCommand { get; }
     public ICommand PortModelCommand { get; }
+    public ICommand ImportAnimationsCommand { get; }
+    public ICommand PortVehicleCommand { get; }
+    public ICommand AddonSoundsCommand { get; }
     public ICommand LearnNamesCommand { get; }
     public ICommand ArchivePropertiesCommand { get; }
 
@@ -787,10 +793,10 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or NotSupportedException or OverflowException)
         {
-            StatusMessage = $"Can't open {node.Name}: {e.Message}";
+            ReportOpenFailure(node.Name, e);
             return;
         }
-        StatusMessage = $"No viewer for {node.TypeName} yet. Use Extract (Ctrl+E), View as text (Ctrl+T) or View as hex (Ctrl+H).";
+        StatusMessage = $"OpenSix has no viewer for {node.TypeName} files. Use Extract (Ctrl+E), View as text (Ctrl+T) or View as hex (Ctrl+H).";
     }
 
     internal void OpenAudioViewer(string fileName, Core.Formats.Gtav.AwcContainer audio, Window? owner,
@@ -1059,7 +1065,7 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or
             UnauthorizedAccessException or NotSupportedException or OverflowException)
         {
-            StatusMessage = $"Can't open {node.Name}: {e.Message}";
+            ReportOpenFailure(node.Name, e);
         }
     }
 
@@ -1808,7 +1814,14 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    static void CopyText(IEnumerable<string> lines) => Clipboard.SetText(string.Join(Environment.NewLine, lines));
+    /// <summary>A file the user opened can't be shown: said in a message as well as the status bar, where it was easy to miss.</summary>
+    void ReportOpenFailure(string name, Exception error)
+    {
+        StatusMessage = $"Can't open {name}. {error.Message}";
+        AppMessageBox.Show($"OpenSix can't open {name}.\n\n{error.Message}", "OpenSix", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    static void CopyText(IEnumerable<string> lines) => Infrastructure.SafeClipboard.SetText(string.Join(Environment.NewLine, lines));
 
     void CopyFileList()
     {
@@ -1816,9 +1829,9 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var node in VisibleItems())
             listing.AppendLine(node.IsContainer && node is not BrowserArchiveNode ? $"[{node.Name}]" : node.Name);
         if (listing.Length == 0)
-            Clipboard.Clear();
+            Infrastructure.SafeClipboard.Clear();
         else
-            Clipboard.SetText(listing.ToString());
+            Infrastructure.SafeClipboard.SetText(listing.ToString());
     }
 
     static void ShowInExplorer(BrowserNode? node)

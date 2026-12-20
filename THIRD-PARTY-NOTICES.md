@@ -44,6 +44,14 @@ WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEM
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## GTA-6-Webshooters
+
+The GTA VI animation importer's retargeting (`src/OpenSix.Core/Formats/Gta6/Gta6AnimationRetarget.cs`), its clip
+encoder (`Gta6AnimationEncoder.cs`) and its Unreal PSA reader (in `Gta6AnimationReaders.cs`) are C# ports of
+`retarget.py`, `encode.py`, `movertail.py` and `psa.py` from the GTA-6-Webshooters converter ("Spider-Man web shooters
+for GTA VI"), used under the GNU General Public License v3.0. OpenSix is released under the same licence; its text is
+in [LICENSE](LICENSE).
+
 ## GTA V Script Decompiler (external, not bundled)
 
 "Decompile script" for GTA V `.ysc` files runs GTA V Script Decompiler by Nathan James (njames93,

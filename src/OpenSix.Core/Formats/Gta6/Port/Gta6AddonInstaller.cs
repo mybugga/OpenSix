@@ -9,14 +9,10 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 /// <summary>A model pack installed in a mods folder.</summary>
 public sealed record Gta6InstalledPack(string Name, string Donor, string File);
 
-/// <summary>The addon packs a mods folder holds (<c>opensix-addons.json</c>).</summary>
+/// <summary>The addon packs a mods folder holds (<see cref="Gta6ModsPaths.PedState"/>).</summary>
 public sealed class Gta6AddonState
 {
     public int Version { get; set; } = 1;
-    /// <summary>Where mods\packs.rpf's data ended before any addon was appended (-1: no addon yet).</summary>
-    public long RegionStart { get; set; } = -1;
-    /// <summary>Where the packs' data ends (the vehicle addons' metadata follows it); -1 until a rebuild has recorded it.</summary>
-    public long RegionEnd { get; set; } = -1;
     public List<Gta6InstalledPack> Packs { get; set; } = [];
 }
 
@@ -25,8 +21,8 @@ public sealed class Gta6AddonState
 /// like dlc.rpf packs. Every change rebuilds what the packs add from the game's own files, so packs never pile up and
 /// removing the last one leaves the mods folder as it was:
 /// <list type="number">
-/// <item>packs.rpf is cut back to where the addons start (<see cref="Rpf9Redirect.Truncate"/>), the ped texture
-/// databases go back to their state before the addons;</item>
+/// <item>packs.rpf is cut back to where the packs' data starts (<see cref="Gta6ModsRewind"/>, which moves other tools' data
+/// out of the way and back), the ped texture databases go back to their state before the addons;</item>
 /// <item>each pack's model name is added as its own asset owner (<see cref="Gta6AddonPeds.AddPed"/>), and its parts become
 /// NEW entries of the template part's archive (<c>&lt;model&gt;__&lt;template entry&gt;</c>, <see cref="Rpf9Addition"/>), listed
 /// in that archive's part registry with their +hi/+lo levels;</item>
@@ -34,22 +30,37 @@ public sealed class Gta6AddonState
 /// texture registries of their archives;</item>
 /// <item>each model gets its own kit, a new entry named after it: the template's kit (from the game) naming the model's
 /// parts and textures under kit hashes of its own, and its own outfit list in kitped_definitions;</item>
-/// <item>the manifest the larp plugin reads (redirects and new entries) is written anew.</item>
+/// <item>the packs' manifest file the larp plugin reads (redirects and new entries, owner <see cref="Owner"/>) is written anew.</item>
 /// </list>
 /// The template ped only lends its outfit's layout: nothing of it changes, and any number of models share one.
 /// </summary>
 public static class Gta6AddonInstaller
 {
-    public const string StateFile = "opensix-addons.json", PacksFolder = "opensix-addons";
+    public const string StateFile = Gta6ModsPaths.PedState, PacksFolder = Gta6ModsPaths.Packs;
+    /// <summary>The packs' manifest file owner.</summary>
+    public const string Owner = "peds";
 
     public static Gta6AddonState Load(string modsFolder)
     {
         string path = Path.Combine(modsFolder, StateFile);
-        return File.Exists(path) ? JsonSerializer.Deserialize<Gta6AddonState>(File.ReadAllText(path), Gta6PortOptions.Json) ?? new() : new();
+        if (!File.Exists(path))
+            return new();
+        try
+        {
+            return JsonSerializer.Deserialize<Gta6AddonState>(File.ReadAllText(path), Gta6PortOptions.Json) ?? new();
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidDataException($"{path} is damaged, so OpenSix can't tell which model packs are installed ({error.Message}). " +
+                "Restore it from a backup, or delete it and install the packs again.", error);
+        }
     }
 
-    static void Save(string modsFolder, Gta6AddonState state) =>
+    static void Save(string modsFolder, Gta6AddonState state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(modsFolder, StateFile))!);
         File.WriteAllText(Path.Combine(modsFolder, StateFile), JsonSerializer.Serialize(state, Gta6PortOptions.Json));
+    }
 
     /// <summary>Installs a pack (replacing an installed one of the same name) and rebuilds.</summary>
     public static IReadOnlyList<string> Install(string packFile, string gameFolder, string modsFolder, Rpf9Keys keys,
@@ -60,6 +71,7 @@ public static class Gta6AddonInstaller
     public static IReadOnlyList<string> Install(IReadOnlyList<string> packFiles, string gameFolder, string modsFolder, Rpf9Keys keys,
         IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default)
     {
+        Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
         Directory.CreateDirectory(Path.Combine(modsFolder, PacksFolder));
         foreach (string packFile in packFiles)
@@ -81,6 +93,7 @@ public static class Gta6AddonInstaller
     public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys,
         IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default)
     {
+        Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
         if (state.Packs.RemoveAll(p => p.Name == name) == 0)
             throw new InvalidOperationException($"{name} is not installed.");
@@ -97,7 +110,7 @@ public static class Gta6AddonInstaller
     public static IReadOnlyList<string> Rebuild(string gameFolder, string modsFolder, Rpf9Keys keys,
         IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default)
     {
-        var log = new List<string>();
+        var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         var state = Load(modsFolder);
         string packsPath = Path.Combine(modsFolder, "packs.rpf");
         if (!File.Exists(packsPath))
@@ -107,15 +120,9 @@ public static class Gta6AddonInstaller
             File.Copy(Path.Combine(gameFolder, "packs.rpf"), packsPath);
         }
 
-        // 1. Back to before the addons.
+        // 1. Back to before the addons (other tools' data in packs.rpf is moved out of the way and back).
         progress?.Report(new("Taking out the addons' data", 0.03));
-        if (state.RegionStart < 0)
-        {
-            state.RegionStart = Rpf9Redirect.DataEnd(packsPath);
-            Save(modsFolder, state);
-        }
-        else
-            Rpf9Redirect.Truncate(packsPath, state.RegionStart);
+        using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, packsPath, owner => owner == Owner);
         for (int shard = 0; shard < Gta6AddonParts.PedTextureShards; shard++)
         {
             string relative = string.Format(CultureInfo.InvariantCulture, Gta6AddonParts.PedTextureShard, shard);
@@ -123,13 +130,12 @@ public static class Gta6AddonInstaller
         }
         var redirects = new List<(string, Rpf9Redirect)>();
         var additions = new List<(string, Rpf9Addition)>();
-        // The user's own replacements (Edit mode) stay: written again where the cut above took their data.
-        redirects.AddRange(Gta6ModsEdits.Reapply(modsFolder, keys, log).Select(r => (Gta6ModsEdits.Group, r)));
         if (state.Packs.Count == 0)
         {
-            Rpf9Redirect.SaveAll(modsFolder, redirects);
+            Rpf9Manifest.Remove(modsFolder, Owner);
+            rewind.Finish();
             log.Add("No addon packs installed: the mods folder is back to before them.");
-            return AfterPacks(gameFolder, modsFolder, keys, packsPath, log);
+            return log;
         }
 
         var packs = state.Packs.Select(p => Gta6ModelPack.Open(Path.Combine(modsFolder, p.File))).ToList();
@@ -254,22 +260,13 @@ public static class Gta6AddonInstaller
                 pack.Dispose();
         }
 
-        // 5. The manifest the plugin reads.
-        Rpf9Redirect.SaveAll(modsFolder, redirects, additions);
+        // 5. The packs' manifest file the plugin reads, one section per group (a pack's new entries, the shared redirects).
+        Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Peds, Owner,
+            redirects.Select(r => (Group: r.Item1, Line: r.Item2.ToLine())).Concat(additions.Select(a => (Group: a.Item1, Line: a.Item2.ToLine())))
+                .GroupBy(x => x.Group).Select(group => new Rpf9ManifestSection(group.Key, [.. group.Select(x => x.Line)])));
+        rewind.Finish();
         progress?.Report(new("Done", 1));
         log.Add($"{state.Packs.Count} pack(s) installed: {additions.Count} new entries, {redirects.Count} redirects; packs.rpf ends at {new FileInfo(packsPath).Length:N0} bytes.");
-        return AfterPacks(gameFolder, modsFolder, keys, packsPath, log);
-    }
-
-    // Where the packs' data ends in packs.rpf: the vehicle addons' metadata goes after it, and is put back each time (the
-    // packs' rebuild cut it off).
-    static List<string> AfterPacks(string gameFolder, string modsFolder, Rpf9Keys keys, string packsPath, List<string> log)
-    {
-        var state = Load(modsFolder);
-        state.RegionEnd = new FileInfo(packsPath).Length;
-        Save(modsFolder, state);
-        if (Gta6VehicleInstaller.Load(modsFolder).Vehicles.Count > 0)
-            log.AddRange(Gta6VehicleInstaller.RebuildPacks(gameFolder, modsFolder, keys));
         return log;
     }
 

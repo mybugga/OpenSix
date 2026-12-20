@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,6 +40,7 @@ public sealed class ApplicationErrorWindow : Window
                       ? $"{Text("Ui.Error.AdditionalInformation")}\r\n{error}"
                       : Text("Ui.Error.NoAdditionalInformation")) +
                   $"\r\nOpenSix {ReleaseUpdates.CurrentVersion}";
+        SaveCrashLog(details, time);
 
         Title = Text("Ui.Error.Title");
         ResizeMode = ResizeMode.CanMinimize;
@@ -145,6 +147,22 @@ public sealed class ApplicationErrorWindow : Window
         finally
         {
             application.Shutdown();
+        }
+    }
+
+    /// <summary>
+    /// Keeps the details in the data folder too (logs\crash-&lt;time&gt;.txt), so they outlive the window and can go with a report.
+    /// </summary>
+    static void SaveCrashLog(string details, DateTime time)
+    {
+        try
+        {
+            string folder = Path.Combine(Core.AppDataFolder.Path, "logs");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, $"crash-{time:yyyyMMdd-HHmmss}.txt"), details);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

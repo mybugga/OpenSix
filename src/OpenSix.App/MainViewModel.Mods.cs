@@ -28,7 +28,7 @@ public sealed partial class MainViewModel
     {
         CopyToModsCommand = new RelayCommand(p => CopyOrShowInMods(Selected(p)), p => ModsMenuState(Selected(p)) != default);
         OptionsCommand = new RelayCommand(() => ShowOptions(modsPage: false), () => !IsBusy);
-        AsiManagerCommand = new RelayCommand(ShowAsiManager, () => Mods is { LoadedByRunner: false });
+        AsiManagerCommand = new RelayCommand(ShowAsiManager, () => Mods != null);
         EncryptOpenArchivesCommand = new RelayCommand(EncryptOpenArchives, () => Game?.IsGtaV != false && KeyStore.Current != null && !IsBusy);
     }
 
@@ -50,19 +50,20 @@ public sealed partial class MainViewModel
         if (dialog.ShowDialog() != true)
             return;
         var folder = dialog.FolderName;
-        var progress = new Tools.ProgressWindow(Application.Current.MainWindow, "Encrypting archives", "Looking for unencrypted archives in " + folder);
+        using var cancel = new CancellationTokenSource();
+        var progress = new Tools.ProgressWindow(Application.Current.MainWindow, "Encrypting archives", "Looking for unencrypted archives in " + folder, cancel.Cancel);
         progress.Show();
         IsBusy = true;
         int files = 0, tables = 0;
         var failed = new List<string>();
         try
         {
-            var reporter = new Progress<double>(progress.Report);
+            var reporter = new Progress<double>(fraction => progress.Report("Encrypting archives in " + folder, fraction));
             (files, tables) = await Task.Run(() =>
             {
                 var paths = Directory.EnumerateFiles(folder, "*.rpf", SearchOption.AllDirectories).ToList();
                 int changedFiles = 0, encrypted = 0;
-                for (int i = 0; i < paths.Count; i++)
+                for (int i = 0; i < paths.Count && !cancel.IsCancellationRequested; i++)
                 {
                     ((IProgress<double>)reporter).Report((double)i / Math.Max(1, paths.Count));
                     try
@@ -137,6 +138,8 @@ public sealed partial class MainViewModel
                 RunnerFolder = settings.Gta6RunnerFolder is { Length: > 0 } saved && Directory.Exists(saved) ? saved : ModsFolder.FindRunningRunner(),
             }
             : null;
+        gta6Runner = null;
+        _ = RefreshGta6RunnerStateAsync();
         _ = RefreshUpdateRpfStateAsync();
     }
 
@@ -184,6 +187,7 @@ public sealed partial class MainViewModel
         // for replacements bigger than what they replace): offered here as soon as Edit mode is on in the game folder.
         if (Mods.LoadedByRunner)
         {
+            AddGta6RunnerNotifications();
             if (IsEditMode && inGame && !Mods.IsPluginInstalled)
                 Notifications.Add(new Notification(
                     "Install mods support for GTA VI",
@@ -360,14 +364,21 @@ public sealed partial class MainViewModel
     async Task<bool> CopyToModsWithProgress(string topLevelRelative, bool replacingUpdate = false)
     {
         var mods = Mods!;
-        var progress = new Tools.ProgressWindow(Application.Current.MainWindow, "Copying...", "Current file: " + Path.GetFileName(topLevelRelative));
+        using var cancel = new CancellationTokenSource();
+        string caption = "Current file: " + Path.GetFileName(topLevelRelative);
+        var progress = new Tools.ProgressWindow(Application.Current.MainWindow, "Copying...", caption, cancel.Cancel);
         progress.Show();
         IsBusy = true;
         try
         {
-            var reporter = new Progress<double>(progress.Report);
-            await Task.Run(() => replacingUpdate ? mods.ReplaceUpdateRpf(reporter) : mods.CopyToMods(topLevelRelative, reporter));
+            var reporter = new Progress<double>(fraction => progress.Report(caption, fraction));
+            await Task.Run(() => replacingUpdate ? mods.ReplaceUpdateRpf(reporter, cancel.Token) : mods.CopyToMods(topLevelRelative, reporter, cancel.Token));
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = $"Copying {topLevelRelative} to the \"mods\" folder was cancelled.";
+            return false;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -434,29 +445,20 @@ public sealed partial class MainViewModel
     {
         if (Mods is not { LoadedByRunner: true } mods)
             return false;
-        if (mods.IsPluginInstalled)
+        bool update = mods.IsPluginInstalled;
+        if (update && !mods.IsRunnerPluginOutdated(Gta6PluginPayload))
             return true;
-        if (mods.RunnerFolder == null || !File.Exists(Path.Combine(mods.RunnerFolder, "larp.exe")))
+        if (!IsRunnerFolder(mods.RunnerFolder) && !ChooseGta6RunnerFolder())
+            return false;
+        if (!File.Exists(Gta6PluginPayload))
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = "Where is larp.exe? (the program that runs GTA VI)",
-                Filter = "larp (larp.exe)|larp.exe|Programs (*.exe)|*.exe",
-            };
-            if (dialog.ShowDialog() != true)
-                return false;
-            mods.RunnerFolder = Path.GetDirectoryName(dialog.FileName);
-        }
-        string plugin = Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
-        if (!File.Exists(plugin))
-        {
-            AppMessageBox.Show($"This build of OpenSix doesn't include its GTA VI plugin ({plugin}).", "OpenSix - Error",
+            AppMessageBox.Show($"This copy of OpenSix is missing its GTA VI plugin ({Gta6PluginPayload}). Download OpenSix again.", "OpenSix - Error",
                 MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
         try
         {
-            await Task.Run(() => mods.InstallRunnerPlugin(plugin));
+            await Task.Run(() => mods.InstallRunnerPlugin(Gta6PluginPayload));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -464,14 +466,99 @@ public sealed partial class MainViewModel
                 $"\n\n{e.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
+        RefreshGta6RunnerState();
+        AppMessageBox.Show((update ? $"Mods support is updated in {mods.RunnerFolder}." : $"Mods support is installed in {mods.RunnerFolder}.") +
+            $"\n\nThe game loads the copies in {mods.Root} instead of its own files from the next time it starts, and the *.asi plugins in " +
+            $"{mods.RunnerAsiFolder}." + (mods.RunnerUsesOtherGame()
+                ? $"\n\nlarp is set to the game in {mods.RunnerGameFolder()}, though, not this one: change that in the ASI Manager."
+                : ""), "OpenSix", MessageBoxButton.OK, MessageBoxImage.Information);
+        return true;
+    }
+
+    static string Gta6PluginPayload => Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
+
+    static bool IsRunnerFolder(string? folder) =>
+        folder != null && (File.Exists(Path.Combine(folder, "larp.exe")) || File.Exists(Path.Combine(folder, "vodka.exe")));
+
+    /// <summary>Asks where larp.exe is and remembers its folder. False when the user cancels.</summary>
+    bool ChooseGta6RunnerFolder()
+    {
+        if (Mods is not { LoadedByRunner: true } mods)
+            return false;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Where is larp.exe? (the program that runs GTA VI)",
+            Filter = "larp (larp.exe, vodka.exe)|larp.exe;vodka.exe",
+            InitialDirectory = IsRunnerFolder(mods.RunnerFolder) ? mods.RunnerFolder : "",
+        };
+        if (dialog.ShowDialog() != true)
+            return false;
+        mods.RunnerFolder = Path.GetDirectoryName(dialog.FileName);
         settings.Gta6RunnerFolder = mods.RunnerFolder;
         settings.Save();
+        RefreshGta6RunnerState();
+        return true;
+    }
+
+    /// <summary>What the banners say about GTA VI's mods support, read once per change (the plugin file and larp's files).</summary>
+    sealed record Gta6RunnerState(bool Outdated, string? OtherGame, IReadOnlyList<string> Problems);
+
+    Gta6RunnerState? gta6Runner;
+
+    void RefreshGta6RunnerState()
+    {
+        gta6Runner = ReadGta6RunnerState(Mods);
         UpdateNotifications();
         CommandManager.InvalidateRequerySuggested();
-        AppMessageBox.Show($"Mods support is installed in {mods.RunnerFolder}.\n\nThe game loads the copies in {mods.Root} instead of its own " +
-            $"files from the next time it starts, and the *.asi plugins in {mods.RunnerAsiFolder}.", "OpenSix",
-            MessageBoxButton.OK, MessageBoxImage.Information);
-        return true;
+    }
+
+    async Task RefreshGta6RunnerStateAsync()
+    {
+        if (Mods is not { LoadedByRunner: true } mods)
+            return;
+        var state = await Task.Run(() => ReadGta6RunnerState(mods));
+        if (!ReferenceEquals(Mods, mods))
+            return;
+        gta6Runner = state;
+        UpdateNotifications();
+    }
+
+    static Gta6RunnerState? ReadGta6RunnerState(ModsFolder? mods)
+    {
+        if (mods is not { LoadedByRunner: true })
+            return null;
+        // A mods folder an older OpenSix wrote moves to the current layout before anything reads it.
+        if (mods.Exists)
+            try
+            {
+                Core.Formats.Gta6.Port.Gta6ModsLayout.Prepare(mods.Root);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                System.Diagnostics.Trace.WriteLine($"The GTA VI mods folder could not be brought up to date: {error.Message}");
+            }
+        return mods.IsPluginInstalled
+            ? new Gta6RunnerState(mods.IsRunnerPluginOutdated(Gta6PluginPayload), mods.RunnerUsesOtherGame() ? mods.RunnerGameFolder() : null,
+                mods.RunnerStatus().Problems)
+            : null;
+    }
+
+    void AddGta6RunnerNotifications()
+    {
+        if (gta6Runner is not { } state)
+            return;
+        if (state.Outdated)
+            Notifications.Add(new Notification("Update mods support for GTA VI",
+                "The plugin beside larp.exe is older than the one this OpenSix comes with.",
+                WarnOrange, new NotificationAction("Update", () => _ = InstallGta6ModsSupport())));
+        if (state.OtherGame != null)
+            Notifications.Add(new Notification("larp loads another game folder",
+                $"larp is set to the game in {state.OtherGame}, so what OpenSix puts in this game's \"mods\" folder won't load.",
+                WarnOrange, new NotificationAction("ASI Manager", ShowAsiManager)));
+        if (state.Problems.Count > 0)
+            Notifications.Add(new Notification("GTA VI mods had problems the last time the game ran", state.Problems[0] +
+                (state.Problems.Count > 1 ? $" (and {state.Problems.Count - 1} more)" : ""),
+                WarnOrange, new NotificationAction("ASI Manager", ShowAsiManager)));
     }
 
     void ShowAdminHelp()
@@ -484,7 +571,14 @@ public sealed partial class MainViewModel
     {
         if (Mods == null)
             return;
-        new Tools.AsiManagerWindow(Mods, settings, GameShortName) { Owner = Application.Current.MainWindow }.ShowDialog();
-        UpdateNotifications();
+        var window = Mods.LoadedByRunner
+            ? new Tools.AsiManagerWindow(Mods, GameShortName, InstallGta6ModsSupport, ChooseGta6RunnerFolder)
+            : new Tools.AsiManagerWindow(Mods, settings, GameShortName);
+        window.Owner = Application.Current.MainWindow;
+        window.ShowDialog();
+        if (Mods.LoadedByRunner)
+            RefreshGta6RunnerState();
+        else
+            UpdateNotifications();
     }
 }

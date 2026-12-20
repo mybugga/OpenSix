@@ -2,7 +2,7 @@
 
 #include <string>
 
-// Research aid, off unless <path> (mods\opensix-watch.txt) exists: its first line is a 64-bit model hash (hex). Watches
+// Research aid, off unless <path> (mods\opensix\dev\watch.txt) exists: its first line is a 64-bit model hash (hex). Watches
 // that model's shard of the game's model directory (image+0x76D5CD0, the table IS_MODEL_IN_CDIMAGE reads) for writes
 // with a hardware breakpoint on every thread, and logs who writes there (registers and the unwound call stack) to the
 // mods log: what registers a model, found from inside the process (a debugger stalls larp, which traps constantly to

@@ -72,7 +72,7 @@ public partial class MainViewModel
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Can't open {node.Name}. {error.Message}";
+            ReportOpenFailure(node.Name, error);
         }
         return true;
     }
@@ -144,7 +144,7 @@ public partial class MainViewModel
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or
             OverflowException)
         {
-            StatusMessage = $"Can't open {node.Name}. {error.Message}";
+            ReportOpenFailure(node.Name, error);
             return true;
         }
         if (drawables.Drawables.Count == 0)
@@ -218,7 +218,7 @@ public partial class MainViewModel
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Can't open {name}. {error.Message}";
+            ReportOpenFailure(name, error);
         }
         finally
         {
@@ -268,7 +268,7 @@ public partial class MainViewModel
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Can't open {node.Name}. {error.Message}";
+            ReportOpenFailure(node.Name, error);
         }
         return true;
     }
@@ -318,7 +318,7 @@ public partial class MainViewModel
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Can't open {node.Name}. {error.Message}";
+            ReportOpenFailure(node.Name, error);
         }
         return true;
     }
@@ -341,7 +341,7 @@ public partial class MainViewModel
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Can't open {node.Name}. {error.Message}";
+            ReportOpenFailure(node.Name, error);
         }
         return true;
     }

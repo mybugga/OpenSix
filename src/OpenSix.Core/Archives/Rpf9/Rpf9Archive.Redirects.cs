@@ -17,6 +17,22 @@ public sealed record Rpf9TablePlace(int RecordAt, int ChunkRowAt, byte[] Row, by
 public sealed partial class Rpf9Archive
 {
     static ReadOnlySpan<byte> ChunkColumnHash => [0xC5, 0x84, 0x48, 0x5D, 0x7A, 0x2D, 0xC1, 0xE0];
+    static ReadOnlySpan<byte> JoaatColumnHash => [0xB5, 0x5F, 0xD3, 0x45, 0x62, 0x6B, 0x07, 0xB7];
+
+    internal bool HasJoaat(uint hash)
+    {
+        var table = DecryptedTable();
+        if (FindColumn(table, JoaatColumnHash, sizeof(uint)) is not { } column
+            || DescribedColumnData(table, column.At, Header.EntryCount) is not long start)
+            return false;
+        start += column.Offset;
+        if (start < 0 || start + column.Count * 4L > table.Length)
+            throw new InvalidDataException($"{Name}'s joaat column is outside its table.");
+        for (long index = 0; index < column.Count; index++)
+            if (BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan((int)(start + index * sizeof(uint)))) == hash)
+                return true;
+        return false;
+    }
 
     /// <summary>Bytes of the archive as they are stored, from <paramref name="offset"/> (from the archive's start).</summary>
     public byte[] ReadStored(long offset, int count) => Read(offset, count);

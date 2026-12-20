@@ -29,12 +29,18 @@ public static class BlenderRunner
     /// <summary>The Sollumz release the porter is made for (Blender's extension platform name).</summary>
     public const string SollumzReleases = "https://github.com/Sollumz/Sollumz/releases";
 
-    /// <summary>Blender executables found on this PC, newest first: the BLENDER variable, Program Files, Steam.</summary>
+    /// <summary>
+    /// Blender executables found on this PC: the BLENDER (or BLENDER_EXE) variable, the one chosen in OpenSix's options,
+    /// then Program Files newest first, then every Steam library.
+    /// </summary>
     public static IReadOnlyList<string> Find()
     {
         var found = new List<string>();
-        if (Environment.GetEnvironmentVariable("BLENDER") is { Length: > 0 } variable && File.Exists(variable))
-            found.Add(variable);
+        foreach (string name in new[] { "BLENDER", "BLENDER_EXE" })
+            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } variable && File.Exists(variable))
+                found.Add(variable);
+        if (SavedSettings.BlenderPath() is { } saved)
+            found.Add(saved);
         foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
         {
             string foundation = Path.Combine(root, "Blender Foundation");
@@ -42,10 +48,38 @@ public static class BlenderRunner
                 found.AddRange(Directory.EnumerateDirectories(foundation, "Blender*").OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
                     .Select(d => Path.Combine(d, "blender.exe")).Where(File.Exists));
         }
-        foreach (var steam in new[] { @"C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe", @"C:\Program Files\Steam\steamapps\common\Blender\blender.exe" })
-            if (File.Exists(steam))
-                found.Add(steam);
+        found.AddRange(SteamLibraries().Select(library => Path.Combine(library, "steamapps", "common", "Blender", "blender.exe")).Where(File.Exists));
         return [.. found.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>The given blender.exe when it exists (null when it doesn't), else the first one <see cref="Find"/> sees.</summary>
+    public static string? Resolve(string? given) =>
+        !string.IsNullOrEmpty(given) ? (File.Exists(given) ? given : null) : Find().FirstOrDefault();
+
+    // Steam's own folder in the usual places and on every drive, plus the libraries its libraryfolders.vdf lists.
+    static IEnumerable<string> SteamLibraries()
+    {
+        var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName);
+        var roots = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) }
+            .Where(root => root.Length > 0).Select(root => Path.Combine(root, "Steam"))
+            .Concat(drives.SelectMany(drive => new[] { Path.Combine(drive, "Steam"), Path.Combine(drive, "SteamLibrary") }))
+            .Where(Directory.Exists).ToList();
+        var libraries = new List<string>(roots);
+        foreach (string root in roots)
+        {
+            string list = Path.Combine(root, "steamapps", "libraryfolders.vdf");
+            if (!File.Exists(list))
+                continue;
+            try
+            {
+                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(list), "\"path\"\\s+\"([^\"]+)\""))
+                    libraries.Add(match.Groups[1].Value.Replace(@"\\", @"\"));
+            }
+            catch (IOException)
+            {
+            }
+        }
+        return libraries.Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Checks a Blender install (starts it in the background with a probe script; a few seconds).</summary>

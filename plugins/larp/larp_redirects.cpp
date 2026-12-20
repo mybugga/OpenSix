@@ -1,7 +1,7 @@
 // Run-time redirects of GTA VI archive entries (see OpenSix.Core Rpf9Redirect). The game checks an archive's signed
 // table only when it mounts the archive; afterwards it reads each entry's record and chunk list from its decrypted copy
 // of the table, which it keeps in its own allocation right after a copy of the archive's 64-byte header. A worker waits
-// for each archive named in <game>\mods\opensix-redirects.txt to be mounted (its header, recognised by the archive id
+// for each archive named in the manifests (<game>\mods\opensix\redirects\*.txt) to be mounted (its header, recognised by the archive id
 // at +0x10, at the start of a read-write allocation) and patches the copy: the entry's record (where its data is and how
 // big) and its chunk-list row, pointed at new chunk items (the row holds their offset from the row itself, so the items
 // go in memory allocated after the table, within 4 GB). A file stored as it is (sound banks) has no chunk list: its line
@@ -20,6 +20,7 @@
 
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
+#include "larp_manifest.h"
 #include "larp_redirects.h"
 
 #include <intrin.h>
@@ -84,21 +85,9 @@ bool Hex(const std::string& text, std::vector<uint8_t>& out)
 std::vector<Redirect> Load(const std::wstring& path)
 {
     std::vector<Redirect> list;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return list;
-    LARGE_INTEGER size{};
-    GetFileSizeEx(file, &size);
-    std::string text(static_cast<size_t>(size.QuadPart), '\0');
-    DWORD read = 0;
-    ReadFile(file, text.data(), static_cast<DWORD>(text.size()), &read, nullptr);
-    CloseHandle(file);
-    text.resize(read);
-    for (size_t at = 0; at < text.size();)
+    for (const ManifestLine& manifestLine : ReadManifest(path))
     {
-        size_t end = text.find('\n', at);
-        std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
-        at = end == std::string::npos ? text.size() : end + 1;
+        const std::string& line = manifestLine.text;
         if (line.rfind("redirect ", 0) != 0)
             continue;
         std::vector<std::string> fields;
@@ -116,7 +105,7 @@ std::vector<Redirect> Load(const std::wstring& path)
         if (fields.size() != 7 || !Hex(fields[4], r.record) || r.record.size() < 20 || !Hex(fields[5], kind) || kind.size() != 1
             || (!r.recordOnly && (!Hex(fields[6], r.items) || r.items.empty() || r.items.size() % 8)))
         {
-            ModsLogLine(L"Redirects: skipped a malformed line");
+            ReportBadLine(L"Redirects", path, manifestLine);
             continue;
         }
         r.archive = _strtoui64(fields[1].c_str(), nullptr, 16);
@@ -292,6 +281,7 @@ bool InstallHook()
                 MH_STATUS status = MH_Initialize();
                 if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED)
                     return false;
+                InstallNamedArchiveLookup(base);
                 if (MH_CreateHook(base + kSetupRva, reinterpret_cast<LPVOID>(&SetupDetour), reinterpret_cast<LPVOID*>(&g_setup)) != MH_OK
                     || MH_EnableHook(base + kSetupRva) != MH_OK)
                     return false;
@@ -401,8 +391,16 @@ DWORD WINAPI Worker(LPVOID)
     if (InstallHook())
     {
         // Copies made before the hook went in (none were seen: the image is hooked within 50 ms of being mapped).
-        Scan();
-        FineScan();
+        if (!g_redirects->empty())
+        {
+            Scan();
+            FineScan();
+        }
+        return 0;
+    }
+    if (g_redirects->empty())
+    {
+        ModsLogLine(L"Additions: the table setup could not be hooked; new entries are added once, late");
         return 0;
     }
     ModsLogLine(L"Redirects: the table setup could not be hooked (another build?); searching memory for 3 minutes instead");
@@ -433,10 +431,21 @@ DWORD WINAPI Worker(LPVOID)
 }
 } // namespace
 
-void StartArchiveRedirects(const std::wstring& manifest)
+void StartArchiveRedirects(const std::vector<std::wstring>& manifests, bool hasAdditions)
 {
-    auto list = Load(manifest);
-    if (list.empty())
+    std::vector<Redirect> list;
+    for (const auto& manifest : manifests)
+        for (auto& redirect : Load(manifest))
+        {
+            for (size_t i = 0; i < list.size(); i++)
+                if (list[i].archive == redirect.archive && list[i].recordAt == redirect.recordAt)
+                {
+                    list.erase(list.begin() + i);
+                    break;
+                }
+            list.push_back(std::move(redirect));
+        }
+    if (list.empty() && !hasAdditions)
         return;
     g_redirects = new std::vector<Redirect>(std::move(list));
     ModsLogLine(L"Redirects: %zu entries to redirect once their archives mount", g_redirects->size());

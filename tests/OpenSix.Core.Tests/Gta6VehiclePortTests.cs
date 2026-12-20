@@ -464,8 +464,7 @@ public class Gta6VehiclePortTests
         Assert.Equal("car_sign_1", lifted[1].Livery);
     }
 
-    static string Gta6Folder => Environment.GetEnvironmentVariable("OPENSIX_GTA6") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "scarlet-test-game");
+    static string Gta6Folder => Environment.GetEnvironmentVariable("OPENSIX_GTA6") ?? "";
 
     sealed class Gta6DataFactAttribute : FactAttribute
     {

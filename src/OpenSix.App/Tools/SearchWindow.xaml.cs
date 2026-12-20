@@ -409,10 +409,10 @@ public partial class SearchWindow : Window
     }
 
     void CopyName_Click(object sender, RoutedEventArgs e) =>
-        Clipboard.SetText(string.Join(Environment.NewLine, Results.SelectedItems.Cast<ResultItem>().Select(r => r.Name)));
+        Infrastructure.SafeClipboard.SetText(string.Join(Environment.NewLine, Results.SelectedItems.Cast<ResultItem>().Select(r => r.Name)));
 
     void CopyPath_Click(object sender, RoutedEventArgs e) =>
-        Clipboard.SetText(string.Join(Environment.NewLine, Results.SelectedItems.Cast<ResultItem>().Select(r => r.Hit.FullPath)));
+        Infrastructure.SafeClipboard.SetText(string.Join(Environment.NewLine, Results.SelectedItems.Cast<ResultItem>().Select(r => r.Hit.FullPath)));
 
     void SelectAll_Click(object sender, RoutedEventArgs e) => Results.SelectAll();
 

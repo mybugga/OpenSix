@@ -37,7 +37,7 @@
             <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextBrush}" x:Name="PluginNote"
                        Text="You need to install ASI Loader and OpenSix.asi plugin for your GTA V, otherwise game will not load modified RPF archive."/>
         </Border>
-        <Border Background="{DynamicResource NoticeBandBrush}" Padding="17,8" Margin="0,2,0,2">
+        <Border x:Name="OnlineNote" Background="{DynamicResource NoticeBandBrush}" Padding="17,8" Margin="0,2,0,2">
             <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextBrush}"
                        Text="Use of modifications in the GTA Online is not supported and may result in being banned from online content."/>
         </Border>

@@ -146,8 +146,8 @@ public static class Gta6AddonParts
             redirects.Add(redirect);
             log.Add($"{part.Archive}/{part.Entry}: {data.Length:N0} bytes appended at 0x{at:X} ({chunks} chunks)");
         }
-        Rpf9Redirect.Save(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, redirects);
-        log.Add($"{redirects.Count} redirects saved to {Rpf9Redirect.ManifestName}.");
+        Rpf9Manifest.Merge(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, Rpf9ManifestLayer.Dev, "dev:parts", redirects);
+        log.Add($"{redirects.Count} redirects saved (owner dev:parts).");
         return log;
     }
 
@@ -365,7 +365,7 @@ public static class Gta6AddonParts
                 log.Add($"{registry.Key}: {textures.Count} textures listed (modelled on 0x{modelOn:X16}), redirected to 0x{at:X} ({error.Message}).");
             }
         }
-        Rpf9Redirect.Save(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, redirects);
+        Rpf9Manifest.Merge(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, Rpf9ManifestLayer.Dev, "dev:textures", redirects);
         return log;
     }
 
@@ -436,7 +436,7 @@ public static class Gta6AddonParts
         }
         var (redirect, offset, _) = RedirectEntry(packsPath, keys, Gta6PedAssembly.SharedKitsPath,
             archive => archive.Entries.First(e => e.NameHash == modelHash && e.IsResource), kit, flags, kind);
-        Rpf9Redirect.Save(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, [redirect]);
+        Rpf9Manifest.Merge(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, Rpf9ManifestLayer.Dev, "dev:kit-albedo", [redirect]);
         log.Add($"{model}.zkit redirected to the edited copy at 0x{offset:X}.");
         return log;
     }
@@ -588,7 +588,7 @@ public static class Gta6AddonParts
         }
         var (redirect, offset, _) = RedirectEntry(packsPath, keys, Gta6PedAssembly.SharedKitsPath,
             archive => archive.Entries.First(e => e.NameHash == modelHash && e.IsResource), kit, flags, kind);
-        Rpf9Redirect.Save(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, [redirect]);
+        Rpf9Manifest.Merge(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, Rpf9ManifestLayer.Dev, "dev:kit:" + donor, [redirect]);
         log.Add($"{donor}.zkit redirected to the edited copy at 0x{offset:X}.");
         return log;
     }

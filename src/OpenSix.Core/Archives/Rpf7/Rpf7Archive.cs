@@ -185,7 +185,7 @@ public sealed class Rpf7Archive : IDisposable
                     GtaAes.Decrypt(toc, (keys ?? throw new InvalidOperationException($"{name} is encrypted and no GTA V keys are loaded.")).AesKey);
                 break;
             default:
-                throw new InvalidDataException($"{name} uses unknown encryption 0x{(uint)encryption:X8}.");
+                throw new InvalidDataException($"{name} is not an archive OpenSix can open: its table uses an encryption OpenSix doesn't know (0x{(uint)encryption:X8}).");
         }
         var entries = ParseEntries(toc.AsSpan(0, (int)tableLength), (int)entryCount, nameShift, platform);
         if (entries[0] is not Rpf7Directory)

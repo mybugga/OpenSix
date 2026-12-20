@@ -7,6 +7,9 @@
 // loose files never are). The log is written to logPath. Returns false when the hooks could not be enabled.
 bool StartModsRedirect(const std::wstring& root, const std::wstring& logPath, const wchar_t* title, bool archivesOnly);
 
+// Opens the log ahead of StartModsRedirect, so what happens before the redirect starts is logged too.
+void OpenModsLog(const std::wstring& logPath);
+
 // Appends a line to the log StartModsRedirect opened. Safe from any thread; a no-op when the log was not opened.
 void ModsLogLine(const wchar_t* format, ...);
 

@@ -29,7 +29,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Can't open {node.Name}: {e.Message}";
+            ReportOpenFailure(node.Name, e);
         }
         return true;
     }

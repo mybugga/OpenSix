@@ -873,7 +873,16 @@ public partial class ModelPorterWindow : Window
 
     void RefreshPacks()
     {
-        var packs = Directory.Exists(ModsBox.Text.Trim()) ? Gta6AddonInstaller.Load(ModsBox.Text.Trim()).Packs : [];
+        IReadOnlyList<Gta6InstalledPack> packs = [];
+        try
+        {
+            if (Directory.Exists(ModsBox.Text.Trim()))
+                packs = Gta6AddonInstaller.Load(ModsBox.Text.Trim()).Packs;
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            Status.Text = error.Message;
+        }
         PacksList.ItemsSource = packs;
         InstalledButton.Content = string.Format(CultureInfo.CurrentCulture, Text("Ui.ModelPorter.InstalledButton"), packs.Count);
     }

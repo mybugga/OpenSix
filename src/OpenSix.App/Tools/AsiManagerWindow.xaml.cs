@@ -7,10 +7,13 @@ namespace OpenSix.App.Tools;
 
 public partial class AsiManagerWindow : Window
 {
-    readonly AsiManager manager;
     readonly ModsFolder mods;
-    readonly AppSettings settings;
+    readonly AsiManager? manager;
+    readonly AppSettings? settings;
+    readonly Func<Task<bool>>? installRunnerPlugin;
+    readonly Func<bool>? chooseRunnerFolder;
 
+    /// <summary>GTA V: the ASI loader and OpenSix.asi in the game folder.</summary>
     public AsiManagerWindow(ModsFolder mods, AppSettings settings, string gameShortName = "GTA V")
     {
         InitializeComponent();
@@ -22,75 +25,155 @@ public partial class AsiManagerWindow : Window
         Refresh();
     }
 
-    sealed class Panel(AsiComponent component, AsiState state)
+    /// <summary>GTA VI: OpenSix's plugin beside larp.exe, which loads the mods folder and the asi folder.</summary>
+    public AsiManagerWindow(ModsFolder mods, string gameShortName, Func<Task<bool>> installRunnerPlugin, Func<bool> chooseRunnerFolder)
     {
-        public AsiComponent Component { get; } = component;
-        public AsiState State { get; } = state;
-        public string Title => Component.Title;
-        public string Description => Component.Description;
+        InitializeComponent();
+        Heading.Text = $"{gameShortName} - ASI Manager";
+        PluginNote.Text = $"OpenSix's plugin (xinput1_4.dll beside larp.exe) makes {gameShortName} read the copies in the \"mods\" folder instead of " +
+                          $"its own files, and loads the *.asi plugins in the \"asi\" folder.";
+        OnlineNote.Visibility = Visibility.Collapsed;
+        this.mods = mods;
+        this.installRunnerPlugin = installRunnerPlugin;
+        this.chooseRunnerFolder = chooseRunnerFolder;
+        Refresh();
+    }
 
-        public string StateText => State switch
-        {
-            AsiState.Installed => "INSTALLED",
-            AsiState.Disabled => "DISABLED",
-            AsiState.UpdateRequired => "UPDATE REQUIRED",
-            _ => "NOT INSTALLED",
-        };
+    /// <summary>One band: a plugin (or setting), its state, and the one thing the button does.</summary>
+    sealed class Panel(string title, string description, string stateText, string actionText, string details, bool canAct, Func<Task> act)
+    {
+        public string Title { get; } = title;
+        public string Description { get; } = description;
+        public string StateText { get; } = stateText;
+        public string ActionText { get; } = actionText;
+        public string Details { get; } = details;
+        public bool CanAct { get; } = canAct;
+        public Func<Task> Act { get; } = act;
+    }
 
-        public string ActionText => State switch
-        {
-            AsiState.Installed or AsiState.Disabled => "Uninstall",
-            AsiState.UpdateRequired => "Update",
-            _ => "Install",
-        };
+    static string StateText(AsiState state) => state switch
+    {
+        AsiState.Installed => "INSTALLED",
+        AsiState.Disabled => "DISABLED",
+        AsiState.UpdateRequired => "UPDATE REQUIRED",
+        _ => "NOT INSTALLED",
+    };
 
-        public bool CanAct => State is AsiState.Installed or AsiState.Disabled || Component.HasPayload;
+    static string ActionText(AsiState state) => state switch
+    {
+        AsiState.Installed or AsiState.Disabled => "Uninstall",
+        AsiState.UpdateRequired => "Update",
+        _ => "Install",
+    };
 
-        public string Details
-        {
-            get
+    Panel ComponentPanel(AsiComponent component)
+    {
+        var state = manager!.DisplayState(component);
+        var details = new List<string>();
+        if (component.ForeignDescription is { } other)
+            details.Add($"Another program's {component.FileName} is there ({other}). Installing keeps it as " +
+                        $"{Path.GetFileName(component.BackupPath)}, and Uninstall puts it back.");
+        else if (component.IsPresent)
+            details.Add($"Installed: {component.InstalledPath}" + (component.InstalledVersion.Length > 0 ? $" (version {component.InstalledVersion})" : ""));
+        if (component.HasPayload && component.OfferedVersion.Length > 0)
+            details.Add($"Available: version {component.OfferedVersion}");
+        bool uninstall = state is AsiState.Installed or AsiState.Disabled;
+        return new Panel(component.Title, component.Description, StateText(state), ActionText(state), string.Join("\n", details),
+            uninstall || component.HasPayload, () =>
             {
-                var parts = new List<string>();
-                if (Component.IsPresent)
-                    parts.Add($"Installed: {Component.InstalledPath}" + (Component.InstalledVersion.Length > 0 ? $" (version {Component.InstalledVersion})" : ""));
-                if (Component.HasPayload && Component.OfferedVersion.Length > 0)
-                    parts.Add($"Available: version {Component.OfferedVersion}");
-                return string.Join("\n", parts);
-            }
-        }
+                if (uninstall)
+                    component.Uninstall();
+                else
+                {
+                    component.Install();
+                    if (component == manager.ModsPlugin && component.IsPresent && !mods.Exists)
+                        OfferModsFolder();
+                }
+                return Task.CompletedTask;
+            });
+    }
+
+    IEnumerable<Panel> RunnerPanels()
+    {
+        string payload = Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
+        var state = !mods.IsRunnerPluginInstalled ? AsiState.NotInstalled : mods.IsRunnerPluginOutdated(payload) ? AsiState.UpdateRequired : AsiState.Installed;
+        var details = new List<string>();
+        if (mods.RunnerPluginVersion is { } version)
+            details.Add($"Installed: {Path.Combine(mods.RunnerFolder!, ModsFolder.RunnerPluginFile)} (version {version})");
+        var (_, problems) = mods.RunnerStatus();
+        foreach (string problem in problems)
+            details.Add("The last time the game ran: " + problem);
+        if (mods.RunnerLogsFolder is { } logs && state != AsiState.NotInstalled)
+            details.Add($"Log: {Path.Combine(logs, "opensix-mods.log")}");
+        yield return new Panel("Mods support", "Loads the \"mods\" folder and the *.asi plugins of the \"asi\" folder into the game larp runs.",
+            StateText(state), ActionText(state), string.Join("\n", details), state != AsiState.NotInstalled || File.Exists(payload), async () =>
+            {
+                if (state == AsiState.Installed)
+                    await Task.Run(mods.UninstallRunnerPlugin);
+                else
+                    await installRunnerPlugin!();
+            });
+
+        string? otherGame = mods.RunnerUsesOtherGame() ? mods.RunnerGameFolder() : null;
+        yield return new Panel("larp", mods.RunnerFolder == null
+                ? "OpenSix doesn't know where larp.exe is yet."
+                : $"In {mods.RunnerFolder}.",
+            mods.RunnerFolder == null ? "NOT FOUND" : otherGame != null ? "OTHER GAME" : "OK", "Change...",
+            otherGame != null
+                ? $"larp is set to the game in {otherGame}, not this one ({mods.GameRoot}), so what OpenSix puts in this \"mods\" folder won't load. " +
+                  "Use this game sets game_dir in larp's options.ini."
+                : mods.RunnerGameFolder() is { } game ? $"Game folder: {game}" : "",
+            true, () =>
+            {
+                chooseRunnerFolder!();
+                return Task.CompletedTask;
+            });
+        if (otherGame != null)
+            yield return new Panel("Use this game", "Points larp at this game folder.", "", "Use this game", "", true, () =>
+            {
+                if (AppMessageBox.Show(this, $"Set larp's game folder to {mods.GameRoot}?\n\nThis changes game_dir in larp's options.ini.",
+                        "ASI Manager", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    mods.SetRunnerGameFolder();
+                return Task.CompletedTask;
+            });
     }
 
     void Refresh()
     {
-        Panels.ItemsSource = manager.Components.Select(c => new Panel(c, manager.DisplayState(c))).ToList();
+        if (manager == null)
+        {
+            Panels.ItemsSource = RunnerPanels().ToList();
+            PayloadNote.Visibility = Visibility.Collapsed;
+            return;
+        }
+        Panels.ItemsSource = manager.Components.Select(ComponentPanel).ToList();
         OpenIvNote.Visibility = manager.IsOpenIvPluginPresent ? Visibility.Visible : Visibility.Collapsed;
         bool missing = manager.Components.Any(c => !c.HasPayload);
         PayloadNote.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
-        PayloadNote.Text = $"Some plugin files are not included with this copy of OpenSix (expected in {AsiManager.PayloadFolder}). " +
-                           "Build them from the plugins folder of the OpenSix source (see plugins/CMakeLists.txt) to install them from here.";
+        PayloadNote.Text = $"Some plugin files are missing from this copy of OpenSix (expected in {AsiManager.PayloadFolder}). " +
+                           "Download OpenSix again to install them from here.";
     }
 
-    void Action_Click(object sender, RoutedEventArgs e)
+    async void Action_Click(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).Tag is not Panel panel)
             return;
-        var component = panel.Component;
-        bool uninstall = panel.State is AsiState.Installed or AsiState.Disabled;
+        IsEnabled = false;
         try
         {
-            if (uninstall)
-                component.Uninstall();
-            else
-                component.Install();
+            await panel.Act();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            AppMessageBox.Show(this, (uninstall ? "Uninstalling failed.\n\n" : "Installing failed.\n\n") + ex.Message,
+            AppMessageBox.Show(this, $"{panel.ActionText} failed" + (manager == null && ModsFolder.FindRunningRunner() != null
+                ? " while the game runs: close it and try again." : ".") + $"\n\n{ex.Message}",
                 "ASI Manager", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            IsEnabled = true;
+        }
         Refresh();
-        if (!uninstall && component == manager.ModsPlugin && component.IsPresent && !mods.Exists)
-            OfferModsFolder();
     }
 
     /// <summary>After installing the mods plugin: offer to create the "mods" folder and pick the editing notification settings.</summary>
@@ -101,7 +184,7 @@ public partial class AsiManagerWindow : Window
         try
         {
             Directory.CreateDirectory(mods.Root);
-            settings.EditingOutOfModsFolderNotification = choice.Notify;
+            settings!.EditingOutOfModsFolderNotification = choice.Notify;
             settings.AllowEditModeOnlyInModsFolder = choice.Notify && choice.OnlyInMods;
             settings.Save();
         }

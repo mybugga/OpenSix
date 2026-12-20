@@ -295,7 +295,7 @@ public partial class ScoViewerWindow : Window
     static void CopyAll(TextEditor editor)
     {
         if (editor.Document.TextLength > 0)
-            Clipboard.SetText(editor.Document.Text);
+            Infrastructure.SafeClipboard.SetText(editor.Document.Text);
     }
 
     // ---- ASM code ----
@@ -386,7 +386,7 @@ public partial class ScoViewerWindow : Window
     void CopyLine()
     {
         if (SelectedRow is { } row)
-            Clipboard.SetText(row.Row.Text);
+            Infrastructure.SafeClipboard.SetText(row.Row.Text);
     }
 
     void FilterThis_Click(object sender, RoutedEventArgs e)

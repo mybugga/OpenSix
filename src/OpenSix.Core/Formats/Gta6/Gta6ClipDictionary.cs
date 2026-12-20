@@ -422,7 +422,7 @@ public sealed class Gta6ClipDictionary
         }
 
         // atMap: {Entry** buckets; u16 bucket count; ...; u16 entry count at +10}; Entry: {u64 key; T* value; Entry* next}.
-        public List<(ulong Key, long Value)> Map(long offset)
+        public List<(ulong Key, long Value)> Map(long offset, bool validateBuckets = false)
         {
             int buckets = U16(offset + 8), count = U16(offset + 0x10);
             var entries = new List<(ulong, long)>(count);
@@ -436,7 +436,10 @@ public sealed class Gta6ClipDictionary
                 {
                     if (!visited.Add(entry) || visited.Count > count)
                         throw new InvalidDataException("A GTA VI clip dictionary map exceeds its declared entry count or repeats a link.");
-                    entries.Add((BinaryPrimitives.ReadUInt64LittleEndian(Slice(entry, 8)), Pointer(entry + 8)));
+                    ulong key = BinaryPrimitives.ReadUInt64LittleEndian(Slice(entry, 8));
+                    if (validateBuckets && key % (uint)buckets != (uint)i)
+                        throw new InvalidDataException("A GTA VI clip dictionary key is in the wrong lookup bucket.");
+                    entries.Add((key, Pointer(entry + 8)));
                 }
             }
             if (entries.Count != count)

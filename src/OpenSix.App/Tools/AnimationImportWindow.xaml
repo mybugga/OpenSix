@@ -1,0 +1,137 @@
+<Window x:Class="OpenSix.App.Tools.AnimationImportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:tools="clr-namespace:OpenSix.App.Tools"
+        xmlns:viewers="clr-namespace:OpenSix.App.Viewers"
+        Title="Import Animations to GTA VI" Width="1200" Height="800" MinWidth="900" MinHeight="560"
+        WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
+        Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}" Closing="Window_Closing"
+        AllowDrop="True" PreviewDragEnter="Window_DragOver" PreviewDragOver="Window_DragOver" PreviewDrop="Window_Drop">
+    <Window.Resources>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
+                Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
+            <DockPanel Margin="8,0,8,0">
+                <Button x:Name="SaveButton" DockPanel.Dock="Left" Content="Save .zcd..." Width="96" Height="25" IsEnabled="False" Click="Save_Click"/>
+                <Button DockPanel.Dock="Right" Content="Close" Width="76" Height="28" Margin="6,0,0,0" IsCancel="True" Click="Close_Click"/>
+                <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="Install to mods" Height="28" Padding="16,0" Margin="6,0,0,0"
+                        FontWeight="Bold" IsEnabled="False" Click="Install_Click"/>
+                <Button x:Name="BuildButton" DockPanel.Dock="Right" Content="Build and preview" Height="28" Padding="16,0" IsDefault="True" Click="Build_Click"/>
+                <TextBlock/>
+            </DockPanel>
+        </Border>
+        <DockPanel DockPanel.Dock="Bottom" Margin="8,6,8,8">
+            <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Width="76" Height="23" Margin="6,0,0,0" IsEnabled="False" Click="Cancel_Click"/>
+            <ProgressBar x:Name="Progress" Height="17" Maximum="1"/>
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="8,6,8,0">
+            <ToggleButton x:Name="LogToggle" DockPanel.Dock="Right" Height="21" Padding="8,0" Content="Show log" Checked="LogToggle_Changed" Unchecked="LogToggle_Changed"/>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Text="Add animation files, name the dictionary, then Build and preview."/>
+        </DockPanel>
+        <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="150" Margin="8,6,8,0" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="11"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Visibility="Collapsed"/>
+
+        <Grid Margin="8,8,8,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="420" MinWidth="360"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="*" MinWidth="360"/>
+            </Grid.ColumnDefinitions>
+
+            <ScrollViewer x:Name="Form" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,8,8">
+                    <TextBlock Style="{StaticResource Section}" Margin="0,0,0,2" Text="Animation files"/>
+                    <TextBlock Style="{StaticResource Hint}"
+                               Text="glTF / GLB, BVH, Unreal PSA and GTA V .ycd are read directly; FBX, DAE and other formats go through Blender. Drop files or folders here. Mixamo, HumanIK / Rokoko, Unreal, Biped, CMU and GTA rigs map by bone name."/>
+                    <ListBox x:Name="Files" tools:FieldHint.Text="No animation files yet. Drop .fbx, .glb, .bvh, .psa or .ycd files or a folder here, or use Add files." Height="150" Margin="0,6,0,0" SelectionMode="Extended"/>
+                    <WrapPanel>
+                        <Button Content="Add files..." Height="23" Padding="10,0" Margin="0,6,6,0" Click="AddFiles_Click"/>
+                        <Button Content="Add folder..." Height="23" Padding="10,0" Margin="0,6,6,0" Click="AddFolder_Click"/>
+                        <Button Content="Remove" Height="23" Padding="10,0" Margin="0,6,6,0" Click="Remove_Click"/>
+                        <Button Content="Clear" Height="23" Padding="10,0" Margin="0,6,6,0" Click="Clear_Click"/>
+                    </WrapPanel>
+
+                    <TextBlock Style="{StaticResource Section}" Text="Dictionary"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource FieldLabel}" Text="Name"/>
+                        <TextBox x:Name="DictionaryBox" tools:FieldHint.Text="e.g. my_dances (lowercase, the dictionary name in the game)" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="my_animations"/>
+                        <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Ped"/>
+                        <ComboBox x:Name="PedBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldCombo}" SelectedIndex="0">
+                            <ComboBoxItem Content="Jason (male skeleton)"/>
+                            <ComboBoxItem Content="Lucia (female skeleton)"/>
+                        </ComboBox>
+                        <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Frames per second"/>
+                        <TextBox x:Name="FpsBox" tools:FieldHint.Text="e.g. 30" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="30"/>
+                        <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Clip prefix"/>
+                        <TextBox x:Name="ClipPrefixBox" tools:FieldHint.Text="optional, e.g. dance_ (put before every clip name)" Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                        <TextBlock Grid.Row="4" Style="{StaticResource FieldLabel}" Text="Menu label prefix"/>
+                        <TextBox x:Name="LabelPrefixBox" tools:FieldHint.Text="optional, e.g. Dance: (put before every menu name)" Grid.Row="4" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    </Grid>
+                    <CheckBox x:Name="InPlaceBox" Style="{StaticResource Option}" Content="In place: remove the root's travel (walk and run cycles)"/>
+                    <CheckBox x:Name="RestFramesBox" Style="{StaticResource Option}" Content="Keep rest frames at the start and end"/>
+
+                    <TextBlock Style="{StaticResource Section}" Text="Tools"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition/><RowDefinition/><RowDefinition/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource FieldLabel}" Text="Blender"/>
+                        <ComboBox x:Name="BlenderBox" tools:FieldHint.Text="e.g. C:\Program Files\Blender Foundation\Blender 4.2\blender.exe" Grid.Column="1" Style="{StaticResource FieldEditCombo}" IsEditable="True"/>
+                        <Button Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Click="BrowseBlender_Click"/>
+                        <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="GTA V (for .ycd)"/>
+                        <TextBox x:Name="GtavBox" tools:FieldHint.Text="only for .ycd files, e.g. C:\Games\Grand Theft Auto V" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                        <Button Grid.Row="1" Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Click="BrowseGtav_Click"/>
+                        <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Mods folder"/>
+                        <TextBox x:Name="ModsBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" IsReadOnly="True"/>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Hint}"
+                               Text="Install adds the dictionary to the mods folder's anim.rpf (copied from the game the first time, about 4 GB) and its clips to the in-game menu under Animations > Addons. Installing a dictionary again replaces it. Restart the game to load it."/>
+                </StackPanel>
+            </ScrollViewer>
+
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"/>
+
+            <Border Grid.Column="2" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Padding="8,5" Background="{DynamicResource PaneBrush}">
+                        <TextBlock FontWeight="Bold" Text="Preview"/>
+                    </Border>
+                    <ListView x:Name="Clips" tools:FieldHint.Text="Build and preview lists the clips here." DockPanel.Dock="Top" Height="130" SelectionMode="Single" SelectionChanged="Clips_SelectionChanged">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Clip" Width="180" DisplayMemberBinding="{Binding Name}"/>
+                                <GridViewColumn Header="Frames" Width="60" DisplayMemberBinding="{Binding Frames}"/>
+                                <GridViewColumn Header="Seconds" Width="60" DisplayMemberBinding="{Binding Seconds, StringFormat=0.00}"/>
+                                <GridViewColumn Header="Bones" Width="50" DisplayMemberBinding="{Binding Mapped}"/>
+                                <GridViewColumn Header="From" Width="220" DisplayMemberBinding="{Binding Source}"/>
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                    <TextBlock x:Name="PreviewStatus" DockPanel.Dock="Bottom" Margin="8,5" TextWrapping="Wrap" Foreground="{DynamicResource AppMutedTextBrush}"/>
+                    <viewers:AnimationTransportBar x:Name="Transport" DockPanel.Dock="Bottom" IsEnabled="False"/>
+                    <Grid>
+                        <viewers:AnimatedModelViewport x:Name="Preview"/>
+                        <TextBlock x:Name="PreviewPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="White" Opacity="0.8" FontSize="13" IsHitTestVisible="False"
+                                   Text="Build to see each clip played on the ped here, as it will play in the game."/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

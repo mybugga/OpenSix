@@ -5,7 +5,8 @@
 //
 // The game folder is larp's: the game_dir line of the options.ini one folder above larp.exe, or the folder the
 // OPENSIX_GAME_DIR environment variable names. Without a "mods" folder in it nothing is hooked. The log goes to
-// larp's logs folder as opensix-mods.log.
+// larp's logs folder as opensix-mods.log, always; what the user must fix also shows in one message box and in
+// opensix-status.txt there, which OpenSix reads (larp_status.cpp).
 //
 // It is also the ASI loader for GTA VI: the *.asi plugins in <game>\asi load once larp has mapped the game image
 // (larp_asi.cpp), with or without a "mods" folder. Their log is opensix-asi.log beside the mods log.
@@ -16,9 +17,11 @@
 #include "larp_addons.h"
 #include "larp_asi.h"
 #include "larp_redirects.h"
+#include "larp_status.h"
 #include "larp_vehicles.h"
 #include "larp_watch.h"
 
+#include <algorithm>
 #include <cwctype>
 #include <string>
 #include <vector>
@@ -90,6 +93,52 @@ bool IsFolder(const std::wstring& path)
     DWORD attributes = GetFileAttributesW(path.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
+
+bool IsFile(const std::wstring& path)
+{
+    DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// The manifest files OpenSix writes, one per owner (mods\opensix\redirects\*.txt), in the order they load: by name, so
+// a later line wins (the user's own edits load last). A mods folder an older OpenSix wrote has one opensix-redirects.txt
+// instead, used only while the folder has no manifest files.
+std::vector<std::wstring> ManifestFiles(const std::wstring& mods)
+{
+    std::vector<std::wstring> files;
+    std::wstring folder = mods + L"\\opensix\\redirects\\";
+    WIN32_FIND_DATAW found;
+    HANDLE find = FindFirstFileExW((folder + L"*.txt").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
+    if (find != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            std::wstring name = found.cFileName;
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || name.empty() || name[0] == L'.' || name.size() < 5 ||
+                _wcsicmp(name.c_str() + name.size() - 4, L".txt") != 0)
+                continue;
+            files.push_back(name);
+        } while (FindNextFileW(find, &found));
+        FindClose(find);
+    }
+    std::sort(files.begin(), files.end(), [](const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+    for (auto& name : files)
+        name = folder + name;
+    std::wstring legacy = mods + L"\\opensix-redirects.txt";
+    if (files.empty() && IsFile(legacy))
+        files.push_back(legacy);
+    else if (IsFile(legacy))
+        ModsLogLine(L"Manifests: %s is from an older OpenSix and is ignored (OpenSix splits it the next time it opens the folder)", legacy.c_str());
+    for (const auto& file : files)
+        ModsLogLine(L"Manifest: %s", file.c_str());
+    return files;
+}
+
+// The current place of one of OpenSix's files, or its place in a folder an older OpenSix wrote.
+std::wstring PickExisting(const std::wstring& current, const std::wstring& legacy)
+{
+    return !IsFile(current) && IsFile(legacy) ? legacy : current;
+}
 } // namespace
 
 void ModsAttach()
@@ -101,42 +150,84 @@ void ModsAttach()
     std::wstring bin = Parent(std::wstring(exe, length));
     std::wstring home = Parent(bin);
 
+    // The log goes to larp's logs folder (VODKA keeps it beside vodka.exe), made when neither exists, so even a
+    // missing game folder leaves a trace.
+    std::wstring logs = IsFolder(home + L"\\logs") ? home + L"\\logs" : IsFolder(bin + L"\\logs") ? bin + L"\\logs" : home + L"\\logs";
+    if (!IsFolder(logs) && !CreateDirectoryW(logs.c_str(), nullptr))
+        logs = bin;
+    OpenModsLog(logs + L"\\opensix-mods.log");
+    StatusInit(logs);
+    ModsLogLine(L"OpenSix mods support for larp %d.%d.%d, larp in %s", OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR,
+        OPENSIX_VERSION_PATCH, bin.c_str());
+
     auto variable = [](const wchar_t* name)
     {
         wchar_t value[MAX_PATH * 2];
         DWORD length = GetEnvironmentVariableW(name, value, ARRAYSIZE(value));
         return length > 0 && length < ARRAYSIZE(value) ? std::wstring(value, length) : std::wstring();
     };
-    std::wstring game = variable(L"OPENSIX_GAME_DIR");
+    // The places that can name the game folder, first one set wins. larp 1.3 keeps it in game-dir.txt
+    // (configure.cmd); VODKA (a larp fork: vodka.exe, game-dir.txt and logs\ in one folder) also in LARP_GAME_DIR.
+    struct Source
+    {
+        std::wstring where;
+        std::wstring value;
+    };
+    const Source sources[] = {
+        {L"the OPENSIX_GAME_DIR variable", variable(L"OPENSIX_GAME_DIR")},
+        {L"game_dir in " + home + L"\\options.ini", GameDirFromOptions(home + L"\\options.ini")},
+        {home + L"\\game-dir.txt", FirstLine(home + L"\\game-dir.txt")},
+        {L"the LARP_GAME_DIR variable", variable(L"LARP_GAME_DIR")},
+        {bin + L"\\game-dir.txt", FirstLine(bin + L"\\game-dir.txt")},
+    };
+    std::wstring game;
+    for (const Source& source : sources)
+    {
+        ModsLogLine(L"Game folder from %s: %s", source.where.c_str(), source.value.empty() ? L"(not set)" : source.value.c_str());
+        if (game.empty() && !source.value.empty())
+            game = source.value;
+    }
     if (game.empty())
-        game = GameDirFromOptions(home + L"\\options.ini");
-    if (game.empty())
-        game = FirstLine(home + L"\\game-dir.txt");   // larp 1.3 keeps the game folder there (configure.cmd)
-    // VODKA (a larp fork: vodka.exe, game-dir.txt and logs\ in one folder) also names it in LARP_GAME_DIR.
-    if (game.empty())
-        game = variable(L"LARP_GAME_DIR");
-    if (game.empty())
-        game = FirstLine(bin + L"\\game-dir.txt");
-    if (game.empty())
+    {
+        StatusProblem(L"No GTA VI game folder is set for larp, so no mods load. Set game_dir in %s\\options.ini to "
+            L"the game folder (or run larp's configure once).", home.c_str());
+        StartStatusReport();
         return;
-    std::wstring logs = IsFolder(home + L"\\logs") ? home + L"\\logs" : IsFolder(bin + L"\\logs") ? bin + L"\\logs" : bin;
+    }
+    StatusSet(L"game_dir", game);
+    if (!IsFolder(game))
+    {
+        StatusProblem(L"The GTA VI game folder larp is set to, %s, does not exist, so no mods load.", game.c_str());
+        StartStatusReport();
+        return;
+    }
     if (IsFolder(game + L"\\asi"))
         StartAsiLoader(game + L"\\asi", logs + L"\\opensix-asi.log");
     if (!IsFolder(game + L"\\mods"))
+    {
+        ModsLogLine(L"There is no mods folder at %s\\mods, so nothing is redirected", game.c_str());
+        StatusSet(L"mods", L"none");
+        StartStatusReport();
         return;
-    StartModsRedirect(game, logs + L"\\opensix-mods.log", L"OpenSix mods for larp", false);
-    // Entries read from data appended to an archive, of any size (see larp_redirects.cpp).
-    StartArchiveRedirects(game + L"\\mods\\opensix-redirects.txt");
-    // New entries (addon models' own kits and parts), added to the mounted tables and registered (see larp_addons.cpp).
-    StartArchiveAdditions(game + L"\\mods\\opensix-redirects.txt");
-    // Addon vehicles: model infos for new vehicle names, from their donors' (mods\opensix-vehicles.txt).
-    StartAddonVehicles(game + L"\\mods\\opensix-vehicles.txt");
-    // Research aid, off unless mods\opensix-watch.txt names a model: who writes that model's slot of the model directory.
-    StartModelWatch(game + L"\\mods\\opensix-watch.txt");
+    }
+    StatusSet(L"mods", game + L"\\mods");
+    if (!StartModsRedirect(game, logs + L"\\opensix-mods.log", L"OpenSix mods for larp", false))
+        StatusProblem(L"The plugin could not hook the game's file reads, so the files in \"mods\" are not used.");
+    // Prepare the additions before installing the mount hooks. Additions-only manifests also need these hooks.
+    std::wstring mods = game + L"\\mods", own = mods + L"\\opensix";
+    auto manifests = ManifestFiles(mods);
+    bool hasAdditions = StartArchiveAdditions(manifests);
+    StartArchiveRedirects(manifests, hasAdditions);
+    // Addon vehicles: model infos for new vehicle names, from their donors' (mods\opensix\vehicles.txt).
+    StartAddonVehicles(PickExisting(own + L"\\vehicles.txt", mods + L"\\opensix-vehicles.txt"),
+        PickExisting(own + L"\\dev\\vehicles-ownlook.txt", mods + L"\\opensix-vehicles-ownlook.txt"));
+    // Research aid, off unless mods\opensix\dev\watch.txt names a model: who writes that model's slot of the model directory.
+    StartModelWatch(PickExisting(own + L"\\dev\\watch.txt", mods + L"\\opensix-watch.txt"));
     // Optional per-read tracer: OPENSIX_TRACE_READS=packs.rpf logs every ReadFile/SetFilePointer on files
     // whose path contains that substring to <logs>\opensix-reads.log.
     wchar_t trace[256];
     DWORD traceLength = GetEnvironmentVariableW(L"OPENSIX_TRACE_READS", trace, ARRAYSIZE(trace));
     if (traceLength > 0 && traceLength < ARRAYSIZE(trace))
         StartReadTrace(std::wstring(trace, traceLength), logs + L"\\opensix-reads.log");
+    StartStatusReport();
 }

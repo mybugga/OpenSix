@@ -27,46 +27,55 @@ public sealed class AsiComponent(string title, string description, string fileNa
     public bool HasPayload => File.Exists(PayloadPath);
     public bool IsPresent => File.Exists(InstalledPath);
 
-    /// <summary>
-    /// Not installed when the file is missing; otherwise installed unless the offered file has a higher version.
-    /// Versions compare as the integer formed by their digits (1.2.0.1 → 1201); a missing installed version counts
-    /// as 1000 and a missing offered one as 1001.
-    /// </summary>
+    /// <summary>The file another program (Script Hook V, Ultimate ASI Loader...) put there, kept while OpenSix's is installed.</summary>
+    public string BackupPath => InstalledPath + ".opensix-backup";
+
+    /// <summary>The installed file is OpenSix's own (its version resource names OpenSix).</summary>
+    public bool IsOurs => IsPresent && FileVersionInfo.GetVersionInfo(InstalledPath).ProductName == "OpenSix";
+
+    /// <summary>What another program's file at this name says it is; null when the file is missing or OpenSix's.</summary>
+    public string? ForeignDescription => IsPresent && !IsOurs
+        ? FileVersionInfo.GetVersionInfo(InstalledPath) is { } info && !string.IsNullOrWhiteSpace(info.FileDescription) ? info.FileDescription : FileName
+        : null;
+
+    /// <summary>Not installed when the file is missing or another program's; otherwise installed unless the offered file is newer.</summary>
     public AsiState GetState()
     {
-        if (!IsPresent)
+        if (!IsOurs)
             return AsiState.NotInstalled;
-        long installed = VersionNumber(InstalledPath, 1000);
-        long offered = HasPayload ? VersionNumber(PayloadPath, 1001) : 1001;
-        return installed >= offered ? AsiState.Installed : AsiState.UpdateRequired;
+        return HasPayload && Version(InstalledPath) < Version(PayloadPath) ? AsiState.UpdateRequired : AsiState.Installed;
     }
 
     public string InstalledVersion => IsPresent ? FileVersionInfo.GetVersionInfo(InstalledPath).FileVersion ?? "" : "";
     public string OfferedVersion => HasPayload ? FileVersionInfo.GetVersionInfo(PayloadPath).FileVersion ?? "" : "";
 
-    static long VersionNumber(string path, long fallback)
+    static Version Version(string path)
     {
         var info = FileVersionInfo.GetVersionInfo(path);
-        var digits = $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}.{info.FilePrivatePart}".Replace(".", "");
-        return info.FileVersion == null || !long.TryParse(digits, out long value) ? fallback : value;
+        return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
     }
 
-    /// <summary>Replaces whatever file is installed with OpenSix's copy (there is no backup, as in OpenIV).</summary>
+    /// <summary>Puts OpenSix's copy in place: an older OpenSix copy is replaced, another program's file is kept as a backup.</summary>
     public void Install()
     {
         if (!HasPayload)
             throw new FileNotFoundException($"{FileName} is not included with this copy of OpenSix.", PayloadPath);
-        if (File.Exists(InstalledPath))
+        if (IsOurs)
             File.Delete(InstalledPath);
+        else if (IsPresent)
+            File.Move(InstalledPath, File.Exists(BackupPath) ? $"{BackupPath}-{DateTime.Now:yyyyMMdd-HHmmss}" : BackupPath);
         File.Copy(PayloadPath, InstalledPath);
         if (!File.Exists(InstalledPath))
             throw new IOException($"Unable to install {Title}.");
     }
 
+    /// <summary>Removes OpenSix's copy (never another program's file) and puts back the file it replaced.</summary>
     public void Uninstall()
     {
-        if (File.Exists(InstalledPath))
+        if (IsOurs)
             File.Delete(InstalledPath);
+        if (!IsPresent && File.Exists(BackupPath))
+            File.Move(BackupPath, InstalledPath);
         if (File.Exists(LogPath))
             File.Delete(LogPath);
     }
@@ -97,11 +106,11 @@ public sealed class AsiManager
     /// <summary>OpenIV's own mods plugin, which does the same job when OpenIV installed it.</summary>
     public bool IsOpenIvPluginPresent => File.Exists(Path.Combine(GameRoot, "OpenIV.asi"));
 
-    /// <summary>The state a panel shows: an installed plugin is "disabled" while the loader is missing.</summary>
+    /// <summary>The state a panel shows: an installed plugin is "disabled" while no loader (OpenSix's or another) is there.</summary>
     public AsiState DisplayState(AsiComponent component)
     {
         var state = component.GetState();
-        return component != Loader && state == AsiState.Installed && Loader.GetState() is not (AsiState.Installed or AsiState.UpdateRequired)
+        return component != Loader && state == AsiState.Installed && !Loader.IsPresent
             ? AsiState.Disabled
             : state;
     }

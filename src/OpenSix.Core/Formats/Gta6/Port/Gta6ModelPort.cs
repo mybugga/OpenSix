@@ -255,7 +255,7 @@ public static class Gta6ModelPort
         else
             throw new FileNotFoundException($"The source {options.Source} was not found.");
         if (exit != 0 || !File.Exists(SourceStem(work) + ".blend"))
-            throw new InvalidOperationException($"The import in Blender failed (exit {exit}); see the log.");
+            throw new InvalidOperationException($"Blender could not import the model (exit code {exit}). The porter's log shows Blender's own message.");
     }
 
     /// <summary>

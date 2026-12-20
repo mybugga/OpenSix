@@ -64,7 +64,7 @@ public partial class TextViewerWindow
             else if ((e.Command == ApplicationCommands.Copy || (e.Command == ApplicationCommands.Cut && !Body.IsReadOnly)) &&
                 matchCarets.Any(caret => caret.Length > 0))
             {
-                Clipboard.SetText(string.Join(Environment.NewLine, matchCarets.Where(caret => caret.Length > 0)
+                Infrastructure.SafeClipboard.SetText(string.Join(Environment.NewLine, matchCarets.Where(caret => caret.Length > 0)
                     .Select(caret => Body.Document.GetText(caret.Start, caret.Length))));
                 if (e.Command == ApplicationCommands.Cut)
                     ApplyMatchEdit("");

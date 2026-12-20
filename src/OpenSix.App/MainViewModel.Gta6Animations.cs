@@ -465,7 +465,7 @@ public sealed partial class MainViewModel
     /// A GTA VI model as the animation player shows it: its drawables that have a skeleton, posed on the first one's, with
     /// the textures the install's texture database holds for them.
     /// </summary>
-    static AnimationModel? Gta6AnimationModel(string name, Gta6DrawableFile file, Gta6TextureDatabase? database)
+    internal static AnimationModel? Gta6AnimationModel(string name, Gta6DrawableFile file, Gta6TextureDatabase? database)
     {
         var drawables = file.Drawables.Where(drawable => drawable.Skeleton is { Bones.Count: > 0 }).ToArray();
         if (drawables.Length == 0 || drawables[0].Model.Skeleton is not { } skeleton)
@@ -473,7 +473,7 @@ public sealed partial class MainViewModel
         return new AnimationModel(name, drawables.Select(drawable => drawable.Model).ToArray(), Gta6ModelTextures(name, drawables, database), skeleton);
     }
 
-    static AnimationModel Gta6AnimationModel(Gta6Ped ped, string label, Gta6TextureDatabase? database) =>
+    internal static AnimationModel Gta6AnimationModel(Gta6Ped ped, string label, Gta6TextureDatabase? database) =>
         new(label, ped.Drawables, Gta6ModelTextures(label, ped.Sources, database), ped.ViewSkeleton);
 
     /// <summary>
@@ -519,7 +519,7 @@ public sealed partial class MainViewModel
     /// The textures of a model's drawables: those they embed and the diffuse textures the texture database holds, decoded
     /// here so that a model read in the background shows without decoding on the interface thread.
     /// </summary>
-    static TextureLookup Gta6ModelTextures(string name, IReadOnlyList<Gta6Drawable> drawables, Gta6TextureDatabase? database)
+    internal static TextureLookup Gta6ModelTextures(string name, IReadOnlyList<Gta6Drawable> drawables, Gta6TextureDatabase? database)
     {
         var textures = new TextureLookup([]);
         if (database != null)

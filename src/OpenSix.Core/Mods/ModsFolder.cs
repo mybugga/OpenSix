@@ -40,7 +40,7 @@ public sealed class ModsFolder(string gameRoot)
     /// The game is run by another program, and the plugin that makes it read the mods folder goes beside that program, not
     /// in the game folder: GTA VI, run on PC by larp, with OpenSix's <see cref="RunnerPluginFile"/> beside larp.exe. It
     /// opens <c>mods\&lt;path&gt;</c> in place of any file of the game's package that has a copy there, and applies the
-    /// redirects and additions OpenSix writes (<c>mods\opensix-redirects.txt</c>).
+    /// redirects and additions OpenSix writes (one manifest file per owner in <c>mods\opensix\redirects</c>).
     /// </summary>
     public bool LoadedByRunner { get; init; }
 
@@ -53,7 +53,7 @@ public sealed class ModsFolder(string gameRoot)
     /// <summary>OpenSix's plugin is beside the runner (another program's <see cref="RunnerPluginFile"/> doesn't count).</summary>
     public bool IsRunnerPluginInstalled => RunnerFolder != null && IsOpenSixRunnerPlugin(Path.Combine(RunnerFolder, RunnerPluginFile));
 
-    /// <summary>Whether a file is OpenSix's larp plugin: it names the manifest it reads (<c>opensix-redirects.txt</c>, UTF-16).</summary>
+    /// <summary>Whether a file is OpenSix's larp plugin: it names the manifest older versions read (<c>opensix-redirects.txt</c>, UTF-16), which every version still knows.</summary>
     public static bool IsOpenSixRunnerPlugin(string path)
     {
         try
@@ -67,6 +67,141 @@ public sealed class ModsFolder(string gameRoot)
         {
             return false;
         }
+    }
+
+    /// <summary>The version of OpenSix's plugin beside the runner; null when it isn't installed.</summary>
+    public Version? RunnerPluginVersion =>
+        IsRunnerPluginInstalled ? FileVersionOf(Path.Combine(RunnerFolder!, RunnerPluginFile)) : null;
+
+    /// <summary>
+    /// OpenSix's plugin beside the runner is older than <paramref name="plugin"/> (the copy this OpenSix ships), or the
+    /// same version with other bytes (a newer build of it).
+    /// </summary>
+    public bool IsRunnerPluginOutdated(string plugin)
+    {
+        if (RunnerPluginVersion is not { } installed || !File.Exists(plugin))
+            return false;
+        var offered = FileVersionOf(plugin);
+        if (installed != offered)
+            return installed < offered;
+        try
+        {
+            return !File.ReadAllBytes(plugin).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(RunnerFolder!, RunnerPluginFile)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    static Version FileVersionOf(string path)
+    {
+        var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+        return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+    }
+
+    /// <summary>
+    /// Takes OpenSix's plugin away from the runner and puts back the <see cref="RunnerPluginFile"/> it replaced, if any.
+    /// The mods and asi folders stay. Fails while the runner is running (the file is in use).
+    /// </summary>
+    public void UninstallRunnerPlugin()
+    {
+        if (RunnerFolder == null || !IsRunnerPluginInstalled)
+            return;
+        string target = Path.Combine(RunnerFolder, RunnerPluginFile);
+        File.Delete(target);
+        if (File.Exists(target + ".opensix-backup"))
+            File.Move(target + ".opensix-backup", target);
+    }
+
+    /// <summary>larp's own folder: the one above its bin folder (VODKA keeps everything beside vodka.exe).</summary>
+    string? RunnerHome => RunnerFolder == null ? null : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(RunnerFolder));
+
+    /// <summary>
+    /// The game folder the runner is set to, read the way the plugin reads it: game_dir in larp's options.ini, else the
+    /// first line of a game-dir.txt (larp's folder, then its bin folder). Null when none names one. The plugin also
+    /// honours the OPENSIX_GAME_DIR and LARP_GAME_DIR variables of larp's own environment, which OpenSix can't see.
+    /// </summary>
+    public string? RunnerGameFolder()
+    {
+        if (RunnerFolder == null)
+            return null;
+        try
+        {
+            if (RunnerHome is { } home)
+            {
+                string options = Path.Combine(home, "options.ini");
+                if (File.Exists(options))
+                    foreach (string raw in File.ReadLines(options))
+                    {
+                        string line = raw.Trim().TrimStart('\uFEFF');
+                        int equals = line.IndexOf('=');
+                        if (line.Length > 0 && line[0] != ';' && equals > 0 &&
+                            line[..equals].Trim().Equals("game_dir", StringComparison.OrdinalIgnoreCase) && line[(equals + 1)..].Trim() is { Length: > 0 } value)
+                            return value;
+                    }
+            }
+            foreach (string folder in new[] { RunnerHome, RunnerFolder })
+                if (folder != null && Path.Combine(folder, "game-dir.txt") is var file && File.Exists(file) &&
+                    File.ReadLines(file).FirstOrDefault()?.Trim().TrimStart('\uFEFF') is { Length: > 0 } named)
+                    return named;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+        return null;
+    }
+
+    /// <summary>The runner reads a game folder other than this one (so what OpenSix puts in this mods folder won't load).</summary>
+    public bool RunnerUsesOtherGame() => RunnerGameFolder() is { } folder &&
+        !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), GameRoot, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Sets game_dir in larp's options.ini to this game folder (adding the line, or the file, when missing).</summary>
+    public void SetRunnerGameFolder()
+    {
+        if (RunnerHome is not { } home)
+            throw new InvalidOperationException("The runner's folder is not known.");
+        string options = Path.Combine(home, "options.ini");
+        var lines = File.Exists(options) ? File.ReadAllLines(options).ToList() : [];
+        int at = lines.FindIndex(raw => raw.Trim().TrimStart('\uFEFF') is var line && line.Length > 0 && line[0] != ';' &&
+            line.IndexOf('=') is > 0 and var equals && line[..equals].Trim().Equals("game_dir", StringComparison.OrdinalIgnoreCase));
+        if (at >= 0)
+            lines[at] = $"game_dir = {GameRoot}";
+        else
+            lines.Add($"game_dir = {GameRoot}");
+        File.WriteAllLines(options, lines);
+    }
+
+    /// <summary>The folder the plugin logs to (larp's logs folder, as the plugin picks it).</summary>
+    public string? RunnerLogsFolder => RunnerFolder == null ? null
+        : new[] { RunnerHome == null ? null : Path.Combine(RunnerHome, "logs"), Path.Combine(RunnerFolder, "logs") }
+            .FirstOrDefault(folder => folder != null && Directory.Exists(folder)) ?? RunnerFolder;
+
+    /// <summary>
+    /// What the plugin reported the last time the game ran (logs\opensix-status.txt): its values and the problems it
+    /// showed. Empty when the game hasn't run with a plugin that writes it.
+    /// </summary>
+    public (IReadOnlyDictionary<string, string> Values, IReadOnlyList<string> Problems) RunnerStatus()
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var problems = new List<string>();
+        string? file = RunnerLogsFolder == null ? null : Path.Combine(RunnerLogsFolder, "opensix-status.txt");
+        try
+        {
+            if (file != null && File.Exists(file))
+                foreach (string line in File.ReadLines(file))
+                    if (line.IndexOf('=') is > 0 and var equals)
+                    {
+                        if (line[..equals] == "problem")
+                            problems.Add(line[(equals + 1)..]);
+                        else
+                            values[line[..equals]] = line[(equals + 1)..];
+                    }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+        return (values, problems);
     }
 
     /// <summary>
@@ -96,10 +231,10 @@ public sealed class ModsFolder(string gameRoot)
         Directory.CreateDirectory(RunnerAsiFolder);
     }
 
-    /// <summary>The folder of a running larp.exe, if one runs: the runner, found without asking.</summary>
+    /// <summary>The folder of a running larp.exe (or vodka.exe, a larp fork), if one runs: the runner, found without asking.</summary>
     public static string? FindRunningRunner()
     {
-        foreach (var process in System.Diagnostics.Process.GetProcessesByName("larp"))
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("larp").Concat(System.Diagnostics.Process.GetProcessesByName("vodka")))
         {
             try
             {
@@ -160,16 +295,16 @@ public sealed class ModsFolder(string gameRoot)
 
     /// <summary>
     /// Copies a top-level game archive (relative to the game folder) into the mods folder. An existing copy is never
-    /// overwritten. Returns the path of the copy.
+    /// overwritten. Returns the path of the copy. Cancelling leaves no partial copy behind.
     /// </summary>
-    public string CopyToMods(string topLevelRelative, IProgress<double>? progress = null) =>
-        CopyArchive(topLevelRelative, replaceExisting: false, progress);
+    public string CopyToMods(string topLevelRelative, IProgress<double>? progress = null, CancellationToken cancellation = default) =>
+        CopyArchive(topLevelRelative, replaceExisting: false, progress, cancellation);
 
     /// <summary>Stages the full update.rpf before replacing the mods copy.</summary>
-    public string ReplaceUpdateRpf(IProgress<double>? progress = null) =>
-        CopyArchive(UpdateRpfRelativePath, replaceExisting: true, progress);
+    public string ReplaceUpdateRpf(IProgress<double>? progress = null, CancellationToken cancellation = default) =>
+        CopyArchive(UpdateRpfRelativePath, replaceExisting: true, progress, cancellation);
 
-    string CopyArchive(string topLevelRelative, bool replaceExisting, IProgress<double>? progress)
+    string CopyArchive(string topLevelRelative, bool replaceExisting, IProgress<double>? progress, CancellationToken cancellation)
     {
         var source = Path.Combine(GameRoot, topLevelRelative);
         var target = Path.Combine(Root, topLevelRelative);
@@ -188,6 +323,7 @@ public sealed class ModsFolder(string gameRoot)
                 int count;
                 while ((count = input.Read(buffer)) != 0)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     output.Write(buffer, 0, count);
                     done += count;
                     progress?.Report((double)done / length);

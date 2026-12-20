@@ -83,6 +83,71 @@ public class ModsFolderTests
     }
 
     [Fact]
+    public void RunnerPluginUninstallPutsBackTheXInputItReplaced()
+    {
+        var game = MakeGame();
+        var runner = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        File.WriteAllBytes(Path.Combine(runner, ModsFolder.RunnerPluginFile), [1, 2, 3]);
+        var plugin = Path.Combine(runner, "plugin.dll");
+        File.WriteAllBytes(plugin, Encoding.Unicode.GetBytes("opensix-redirects.txt"));
+        var mods = new ModsFolder(game) { LoadedByRunner = true, RunnerFolder = runner };
+        mods.InstallRunnerPlugin(plugin);
+
+        mods.UninstallRunnerPlugin();
+
+        Assert.False(mods.IsPluginInstalled);
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(Path.Combine(runner, ModsFolder.RunnerPluginFile)));
+        Assert.False(File.Exists(Path.Combine(runner, ModsFolder.RunnerPluginFile + ".opensix-backup")));
+        Assert.True(Directory.Exists(mods.Root));
+    }
+
+    [Fact]
+    public void RunnerGameFolderIsReadAndSetLikeThePluginReadsIt()
+    {
+        var game = MakeGame();
+        var home = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        var bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
+        var mods = new ModsFolder(game) { LoadedByRunner = true, RunnerFolder = bin };
+        Assert.Null(mods.RunnerGameFolder());
+        Assert.False(mods.RunnerUsesOtherGame());
+
+        File.WriteAllText(Path.Combine(home, "game-dir.txt"), game + "\r\n");
+        Assert.Equal(game, mods.RunnerGameFolder());
+        Assert.False(mods.RunnerUsesOtherGame());
+
+        // options.ini wins over game-dir.txt; comment lines don't count.
+        File.WriteAllText(Path.Combine(home, "options.ini"), "; game_dir = C:\\not\\this\r\ngame_dir = C:\\other game\r\nframe_rate = 60\r\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        Assert.Equal(@"C:\other game", mods.RunnerGameFolder());
+        Assert.True(mods.RunnerUsesOtherGame());
+
+        mods.SetRunnerGameFolder();
+        Assert.False(mods.RunnerUsesOtherGame());
+        var lines = File.ReadAllLines(Path.Combine(home, "options.ini"));
+        Assert.Contains("; game_dir = C:\\not\\this", lines);
+        Assert.Contains("frame_rate = 60", lines);
+    }
+
+    [Fact]
+    public void RunnerStatusReadsWhatThePluginReported()
+    {
+        var game = MakeGame();
+        var home = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        var bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
+        var logs = Directory.CreateDirectory(Path.Combine(home, "logs")).FullName;
+        var mods = new ModsFolder(game) { LoadedByRunner = true, RunnerFolder = bin };
+        Assert.Empty(mods.RunnerStatus().Problems);
+
+        File.WriteAllText(Path.Combine(logs, "opensix-status.txt"), $"plugin=1.2.3\r\ngame_dir={game}\r\nbuild=unsupported\r\nproblem=This GTA VI build is not supported.\r\n");
+        var (values, problems) = mods.RunnerStatus();
+
+        Assert.Equal(logs, mods.RunnerLogsFolder);
+        Assert.Equal("1.2.3", values["plugin"]);
+        Assert.Equal("unsupported", values["build"]);
+        Assert.Equal(["This GTA VI build is not supported."], problems);
+    }
+
+    [Fact]
     public void CopyNeverOverwritesAndUpdateRpfVersionsCompare()
     {
         var game = MakeGame();

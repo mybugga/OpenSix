@@ -36,13 +36,14 @@ public static class AppMessageBox
 
     /// <summary>
     /// A message with a check box under it (such as "Don't ask again"), in the app's own window in either appearance (Windows'
-    /// message box has no check box). <paramref name="isChecked"/> says whether it was ticked.
+    /// message box has no check box). <paramref name="isChecked"/> says whether it was ticked. <paramref name="buttonCaptions"/>
+    /// names buttons by what they do, in place of Yes / No / OK.
     /// </summary>
     public static MessageBoxResult Show(string text, string caption, MessageBoxButton button, MessageBoxImage image, string checkBoxText,
-        out bool isChecked)
+        out bool isChecked, IReadOnlyDictionary<MessageBoxResult, string>? buttonCaptions = null)
     {
         var owner = Application.Current?.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive) ?? Application.Current?.MainWindow;
-        var window = new DarkMessageWindow(owner, text, caption, button, image, MessageBoxResult.None, checkBoxText);
+        var window = new DarkMessageWindow(owner, text, caption, button, image, MessageBoxResult.None, checkBoxText, buttonCaptions);
         var result = window.Ask();
         isChecked = window.IsChecked;
         return result;
@@ -69,7 +70,7 @@ public static class AppMessageBox
         public bool IsChecked => check?.IsChecked == true;
 
         public DarkMessageWindow(Window? owner, string text, string caption, MessageBoxButton button, MessageBoxImage image,
-            MessageBoxResult defaultResult, string? checkBoxText = null)
+            MessageBoxResult defaultResult, string? checkBoxText = null, IReadOnlyDictionary<MessageBoxResult, string>? buttonCaptions = null)
         {
             if (owner is { IsVisible: true })
                 Owner = owner;
@@ -129,7 +130,7 @@ public static class AppMessageBox
             {
                 var choiceButton = new Button
                 {
-                    Content = Caption(choice), MinWidth = 82, Height = 26, Margin = new Thickness(6, 0, 0, 0),
+                    Content = buttonCaptions?.GetValueOrDefault(choice) ?? Caption(choice), MinWidth = 82, Padding = new Thickness(10, 0, 10, 0), Height = 26, Margin = new Thickness(6, 0, 0, 0),
                     IsDefault = choice == preferred,
                     IsCancel = choice == result && choices.Length > 1 || choices.Length == 1,
                 };

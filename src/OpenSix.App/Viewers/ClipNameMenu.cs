@@ -28,7 +28,7 @@ static class ClipNameMenu
         {
             if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && clips.SelectedItems.Count > 0)
             {
-                Clipboard.SetText(string.Join(Environment.NewLine, Selected()));
+                Infrastructure.SafeClipboard.SetText(string.Join(Environment.NewLine, Selected()));
                 e.Handled = true;
             }
         };
@@ -37,7 +37,7 @@ static class ClipNameMenu
         {
             var item = new MenuItem { InputGestureText = gesture ?? "" };
             item.SetResourceReference(HeaderedItemsControl.HeaderProperty, key);
-            item.Click += (_, _) => Clipboard.SetText(text());
+            item.Click += (_, _) => Infrastructure.SafeClipboard.SetText(text());
             return item;
         }
     }

@@ -373,7 +373,7 @@ bool StartModsRedirect(const std::wstring& root, const std::wstring& logPath, co
         g_root.pop_back();
     g_modsPrefix = g_root + L"\\mods\\";
     g_archivesOnly = archivesOnly;
-    g_log = _wfsopen(logPath.c_str(), L"w, ccs=UTF-8", _SH_DENYWR);
+    OpenModsLog(logPath);
     Log(L"%s %d.%d.%d for %s", title, OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH, g_root.c_str());
 
     if (MH_Initialize() != MH_OK)
@@ -401,6 +401,12 @@ bool StartModsRedirect(const std::wstring& root, const std::wstring& logPath, co
     Log(ok ? L"Ready; redirected files are listed below%s" : L"Partly ready (some hooks failed)%s",
         hasMods ? L"" : L" (there is no \"mods\" folder yet)");
     return true;
+}
+
+void OpenModsLog(const std::wstring& logPath)
+{
+    if (!g_log)
+        g_log = _wfsopen(logPath.c_str(), L"w, ccs=UTF-8", _SH_DENYWR);
 }
 
 void ModsLogLine(const wchar_t* format, ...)

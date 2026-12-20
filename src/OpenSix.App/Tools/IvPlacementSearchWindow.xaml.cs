@@ -204,7 +204,7 @@ public partial class IvPlacementSearchWindow : Window
         if (Placements.SelectedItem is Row row)
         {
             var position = row.Hit.Placement.Position;
-            Clipboard.SetText(string.Create(CultureInfo.InvariantCulture, $"{position.X}, {position.Y}, {position.Z}"));
+            Infrastructure.SafeClipboard.SetText(string.Create(CultureInfo.InvariantCulture, $"{position.X}, {position.Y}, {position.Z}"));
         }
     }
 

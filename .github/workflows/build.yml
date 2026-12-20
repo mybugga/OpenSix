@@ -49,7 +49,7 @@ jobs:
 
       - name: Build game plugins
         run: |
-          cmake -S plugins -B artifacts/plugins-build -A x64
+          cmake -S plugins -B artifacts/plugins-build -A x64 -DOPENSIX_VERSION=${{ steps.version.outputs.version }}
           cmake --build artifacts/plugins-build --config Release
 
       - name: Test game plugins
@@ -80,6 +80,12 @@ jobs:
             -p:OpenSixWebsiteUrl=$repo `
             -p:OpenSixBugReportUrl=$repo/issues `
             -p:OpenSixFeedbackUrl=$repo/issues
+          # The command line (opensix.exe) in its own folder: OpenSix.exe already takes the name beside the app.
+          dotnet publish src/OpenSix.Cli/OpenSix.Cli.csproj -c Release -r win-x64 --self-contained true `
+            -o artifacts/publish/OpenSix/cli `
+            -p:PublishSingleFile=true `
+            -p:ContinuousIntegrationBuild=true `
+            -p:Version=${{ steps.version.outputs.version }}
           Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES.md artifacts/publish/OpenSix/
           # The GTA VI mod loader (larp plugin), which OpenSix installs beside larp.exe from Edit mode.
           if (Test-Path artifacts/plugins/gta6-larp/xinput1_4.dll) {

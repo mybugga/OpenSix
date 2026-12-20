@@ -1,0 +1,119 @@
+<Window x:Class="OpenSix.App.Tools.AddonSoundsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:tools="clr-namespace:OpenSix.App.Tools"
+        Title="Addon Sounds for GTA VI" Width="820" Height="820" MinWidth="680" MinHeight="560"
+        WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
+        Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}" Closing="Window_Closing"
+        AllowDrop="True" PreviewDragEnter="Window_DragOver" PreviewDragOver="Window_DragOver" PreviewDrop="Window_Drop">
+    <Window.Resources>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
+                Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
+            <DockPanel Margin="8,0,8,0">
+                <Button DockPanel.Dock="Right" Content="Close" Width="76" Height="28" IsCancel="True" Click="Close_Click"/>
+                <TextBlock/>
+            </DockPanel>
+        </Border>
+        <DockPanel DockPanel.Dock="Bottom" Margin="8,6,8,8">
+            <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Width="76" Height="23" Margin="6,0,0,0" IsEnabled="False" Click="Cancel_Click"/>
+            <ProgressBar x:Name="Progress" Height="17" Maximum="1"/>
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="8,6,8,0">
+            <ToggleButton x:Name="LogToggle" DockPanel.Dock="Right" Height="21" Padding="8,0" Content="Show log" Checked="LogToggle_Changed" Unchecked="LogToggle_Changed"/>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Text="Add your wave banks, register them, then make the Sounds REL that names them playable."/>
+        </DockPanel>
+        <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="150" Margin="8,6,8,0" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="11"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Visibility="Collapsed"/>
+
+        <ScrollViewer Margin="8,8,8,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="Form" Margin="0,0,8,8">
+                <TextBlock Style="{StaticResource Hint}" Margin="0"
+                           Text="Addon sounds take three files from the game, extracted with OpenSix: audio.rpf › core.metadata.rpf's audioconfig (entry 2) and its bank names (entry 3), and your Sounds REL (a config\&lt;module&gt;.dat166.rel). Each step writes new copies; stage them with an asset-stage manifest (docs/formats/gta6-asset-addons.md)."/>
+
+                <TextBlock Style="{StaticResource Section}" Text="1. Wave banks"/>
+                <TextBlock Style="{StaticResource Hint}"
+                           Text="New .awc banks for the pack, in the order of their entries in the pack's archive. Drop .awc files here. Preview plays a bank's sounds."/>
+                <ListView x:Name="Banks" tools:FieldHint.Text="No wave banks yet. Drop .awc files here, or use Add .awc." Height="150" Margin="0,6,0,0" SelectionMode="Single" SelectionChanged="Banks_SelectionChanged" MouseDoubleClick="Banks_DoubleClick">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="Bank name" Width="180" DisplayMemberBinding="{Binding Name}"/>
+                            <GridViewColumn Header="File" Width="520" DisplayMemberBinding="{Binding File}"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+                <WrapPanel>
+                    <Button Content="Add .awc..." Height="23" Padding="10,0" Margin="0,6,6,0" Click="AddBanks_Click"/>
+                    <Button x:Name="RemoveButton" Content="Remove" Height="23" Padding="10,0" Margin="0,6,6,0" IsEnabled="False" Click="RemoveBank_Click"/>
+                    <Button x:Name="UpButton" Content="Up" Height="23" Padding="10,0" Margin="0,6,6,0" IsEnabled="False" Click="MoveUp_Click"/>
+                    <Button x:Name="PreviewButton" Content="Preview" Height="23" Padding="10,0" Margin="0,6,6,0" IsEnabled="False" FontWeight="Bold" Click="Preview_Click"/>
+                </WrapPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Pack"/>
+                    <TextBox x:Name="PackBox" tools:FieldHint.Text="e.g. Core.Resident" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="Core.Resident"/>
+                </Grid>
+
+                <TextBlock Style="{StaticResource Section}" Text="2. Register the banks"/>
+                <TextBlock Style="{StaticResource Hint}"
+                           Text="Gives each bank a wave slot, a slot list entry and a bank size, copying the category of a stock bank of the same pack, so the game loads it."/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Audioconfig (.dat26.rel)"/>
+                    <TextBox x:Name="ConfigBox" tools:FieldHint.Text="e.g. C:\Extracted\audioconfig.dat26.rel" LostFocus="Input_LostFocus" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    <Button Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Tag="ConfigBox" Click="BrowseInput_Click"/>
+                    <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Bank names"/>
+                    <TextBox x:Name="NamesBox" tools:FieldHint.Text="e.g. C:\Extracted\banknames.dat" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    <Button Grid.Row="1" Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Tag="NamesBox" Click="BrowseInput_Click"/>
+                    <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Like (a stock bank)"/>
+                    <TextBox x:Name="LikeBox" tools:FieldHint.Text="e.g. alarms" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="alarms"/>
+                    <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Write to folder"/>
+                    <TextBox x:Name="RegisterOutBox" tools:FieldHint.Text="e.g. C:\Extracted\registered" Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    <Button Grid.Row="3" Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Click="BrowseRegisterOut_Click"/>
+                </Grid>
+                <Button x:Name="RegisterButton" HorizontalAlignment="Left" Content="Register the banks" Height="25" Padding="14,0" Margin="0,8,0,0" Click="Register_Click"/>
+
+                <TextBlock Style="{StaticResource Section}" Text="3. Make the sounds playable"/>
+                <TextBlock Style="{StaticResource Hint}"
+                           Text="Adds the banks to the Sounds REL's encrypted bank names, wraps simple sounds that have no category in one, and puts the rows in the order the game looks names up in."/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Sounds REL (.dat166.rel)"/>
+                    <TextBox x:Name="SoundsBox" tools:FieldHint.Text="e.g. C:\Extracted\sounds_common.dat166.rel" LostFocus="Input_LostFocus" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    <Button Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Tag="SoundsBox" Click="BrowseInput_Click"/>
+                    <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Category"/>
+                    <TextBox x:Name="CategoryBox" tools:FieldHint.Text="e.g. frontend_game" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="frontend_game"/>
+                    <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Module (optional)"/>
+                    <TextBox x:Name="ModuleBox" tools:FieldHint.Text="optional, e.g. sounds_common" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Write to"/>
+                    <TextBox x:Name="SoundsOutBox" tools:FieldHint.Text="e.g. C:\Extracted\fixed\sounds_common.dat166.rel" Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                    <Button Grid.Row="3" Grid.Column="2" Content="..." Width="26" Height="22" Margin="4,6,0,0" Click="BrowseSoundsOut_Click"/>
+                </Grid>
+                <WrapPanel>
+                    <Button x:Name="FixButton" Content="Make playable" Height="25" Padding="14,0" Margin="0,8,6,0" Click="Fix_Click"/>
+                    <Button x:Name="CheckButton" Content="Check the order only" Height="25" Padding="14,0" Margin="0,8,6,0" Click="Check_Click"/>
+                </WrapPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

@@ -36,7 +36,16 @@ public sealed partial class MainViewModel
         string? target = mods.IsInMods(path) ? path : await Gta6ModsFileCopy(path, texture.Name);
         if (target == null)
             return null;
-        var pack = await Task.Run(() => Gta6TexturePack.Open(target));
+        Gta6TexturePack pack;
+        try
+        {
+            pack = await Task.Run(() => Gta6TexturePack.Open(target));
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+        {
+            AppMessageBox.Show($"{Path.GetFileName(target)} could not be read.\n\n{error.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            return null;
+        }
         if (pack.Find(hash) is not { } entry)
         {
             AppMessageBox.Show($"{texture.Name} was not found in {Path.GetFileName(target)}.", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);

@@ -91,7 +91,7 @@ public static class Gta6AddonPeds
     {
         var pso = Gta6Pso.Load(original);
         if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.RootIndex != 1 || pso.Blocks[1].Length % RowSize != 0)
-            throw new InvalidDataException("metapeds.psin is not laid out as expected (2 blocks, rows of 0x180 bytes).");
+            throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
         var rows = pso.Blocks[1];
         int rowCount = rows.Length / RowSize, psinLength = ReadBe(original, 4);
         int rootAt = pso.Blocks[0].Offset;
@@ -177,7 +177,7 @@ public static class Gta6AddonPeds
     {
         var pso = Gta6Pso.Load(original);
         if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.Blocks[1].Length % RowSize != 0)
-            throw new InvalidDataException("metapeds.psin is not laid out as expected (2 blocks, rows of 0x180 bytes).");
+            throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
         var rows = pso.Blocks[1];
         int count = rows.Length / RowSize;
         int Row(ulong hash) => Enumerable.Range(0, count).FirstOrDefault(i =>
@@ -208,7 +208,7 @@ public static class Gta6AddonPeds
     {
         var pso = Gta6Pso.Load(original);
         if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.RootIndex != 1 || pso.Blocks[1].Length % RowSize != 0)
-            throw new InvalidDataException("metapeds.psin is not laid out as expected (2 blocks, rows of 0x180 bytes).");
+            throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
         var rows = pso.Blocks[1];
         int rowCount = rows.Length / RowSize, rootAt = pso.Blocks[0].Offset;
         if (BinaryPrimitives.ReadUInt16LittleEndian(original.AsSpan(rootAt + 8)) != rowCount)
@@ -240,7 +240,7 @@ public static class Gta6AddonPeds
     {
         var pso = Gta6Pso.Load(original);
         if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.Blocks[1].Length % RowSize != 0)
-            throw new InvalidDataException("metapeds.psin is not laid out as expected (2 blocks, rows of 0x180 bytes).");
+            throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
         var rows = pso.Blocks[1];
         ulong hash = Rpf9Names.Hash(name);
         for (int i = 0; i < rows.Length / RowSize; i++)

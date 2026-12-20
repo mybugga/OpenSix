@@ -165,7 +165,7 @@ public sealed class Gta6Pso
         var chunks = Chunks(data);
         if (!chunks.TryGetValue("LRSC", out var header) || !chunks.TryGetValue("PSIN", out var psin) ||
             !chunks.TryGetValue("LSCH", out var schema) || !chunks.TryGetValue("LENM", out var enumChunk))
-            throw new InvalidDataException("A GTA VI PSO file needs PSIN, LSCH, LENM and LRSC chunks.");
+            throw new InvalidDataException("This is not GTA VI metadata OpenSix can read: a PSO file needs PSIN, LSCH, LENM and LRSC sections.");
 
         var resource = Body(header);
         if (resource.Length < 0x48 || BinaryPrimitives.ReadUInt32LittleEndian(resource) != ResourceMagic)

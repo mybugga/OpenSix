@@ -28,6 +28,30 @@ public sealed partial class MainViewModel
         new Tools.ModelPorterWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
     }
 
+    /// <summary>Tools > Import Animations: outside animations onto Jason or Lucia as a clip dictionary, previewed, then installed.</summary>
+    void ShowAnimationImport()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
+            return;
+        new Tools.AnimationImportWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
+    }
+
+    /// <summary>Tools > Port Vehicle: a GTA V vehicle as a GTA VI addon, previewed, then installed.</summary>
+    void ShowVehiclePorter()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
+            return;
+        new Tools.VehiclePortWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
+    }
+
+    /// <summary>Tools > Addon Sounds: new wave banks registered and the Sounds REL naming them made playable.</summary>
+    void ShowAddonSounds()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game)
+            return;
+        new Tools.AddonSoundsWindow(game.Folder, settings) { Owner = Application.Current.MainWindow }.Show();
+    }
+
     /// <summary>Loads the verified GTA VI keys OpenSix saved before. Like GTA V's, they are used for every archive.</summary>
     void InitializeGta6Keys()
     {

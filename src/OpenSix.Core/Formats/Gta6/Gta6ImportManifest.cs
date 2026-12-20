@@ -14,7 +14,7 @@ public sealed record Gta6ImportSlot(string File, long Offset, long Length, strin
 /// </summary>
 public sealed class Gta6ImportManifest
 {
-    public const string FileName = "opensix-ped-import.json";
+    public const string FileName = Port.Gta6ModsPaths.PedImport;
 
     public int Version { get; set; } = 1;
     public List<Gta6ImportSlot> Slots { get; set; } = [];
@@ -29,8 +29,8 @@ public sealed class Gta6ImportManifest
 
     public void Save(string modsFolder)
     {
-        Directory.CreateDirectory(modsFolder);
         string path = Path.Combine(modsFolder, FileName), temporary = path + ".tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(temporary, JsonSerializer.Serialize(this, Json));
         File.Move(temporary, path, overwrite: true);
     }

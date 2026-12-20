@@ -51,6 +51,8 @@ Check "other processes are left alone" (-not (Test-Path "$other\asiloader.log") 
 Remove-Item -Recurse -Force $other
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe finds the game folder in larp's options.ini.
+# Problems would also show a message box; the tests read them from the log and the status file instead.
+$env:OPENSIX_NO_MESSAGES = "1"
 $larpFake = Join-Path $repo "artifacts\plugins-build\test\fake_larp.exe"
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("opensix-larp-test-" + [guid]::NewGuid().ToString("N"))
 $game = "$work\game"
@@ -76,10 +78,13 @@ Check "larp loose files go to mods too" ($output -match 'peds.ttpf => MODS textu
 Check "larp file without a mods copy stays" ($output -match 'common.rpf => ORIGINAL common')
 Check "larp controller calls reach the system" ($output -match 'xinput => system')
 Check "larp log lists the redirect" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'mods\\packs.rpf')
-# Without a mods folder nothing is hooked and no log is written.
+$status = Get-Content "$work\larp\logs\opensix-status.txt" -Raw
+Check "larp status names the game folder" ($status -match [regex]::Escape("game_dir=$game") -and $status -notmatch 'problem=')
+# Without a mods folder nothing is hooked; the log says why.
 Remove-Item -Recurse -Force "$game\mods", "$work\larp\logs\opensix-mods.log"
 $output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
-Check "larp without a mods folder reads the originals" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system' -and -not (Test-Path "$work\larp\logs\opensix-mods.log"))
+Check "larp without a mods folder reads the originals" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
+Check "larp without a mods folder says so in the log" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'There is no mods folder')
 Check "larp without an asi folder loads no plugins" (-not (Test-Path "$work\larp\logs\opensix-asi.log"))
 
 # ASI plugins in <game>\asi load once the game image is mapped, with no "mods" folder needed.
@@ -95,7 +100,66 @@ Write-Host $asiLog.Trim()
 Check "larp loads asi plugins after the game image" ($output -match 'asi test.asi \(image: yes\)')
 Check "larp asi log lists the plugin" ($asiLog -match 'larp-image-test.dll' -and $asiLog -match 'Loaded ".*\\asi\\test.asi"')
 Check "larp with asi plugins still reaches the system" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
+
+# No game folder anywhere: nothing loads, and the log and status file say where it looked and what to set.
+[System.IO.File]::WriteAllText("$work\larp\options.ini", "frame_rate = 60`r`n")
+$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
+Check "larp without a game folder still reaches the system" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
+Check "larp without a game folder logs where it looked" ($log -match 'game_dir in .*options.ini: \(not set\)' -and $log -match 'PROBLEM: No GTA VI game folder')
+Check "larp without a game folder writes the problem to the status file" ((Get-Content "$work\larp\logs\opensix-status.txt" -Raw) -match 'problem=No GTA VI game folder')
+# OPENSIX_GAME_DIR names the folder when options.ini doesn't.
+New-Item -ItemType Directory -Force "$game\mods" | Out-Null
+Set-Content "$game\mods\packs.rpf" "MODS packs copy" -NoNewline
+# A bad manifest line is logged with its number and shown; a UTF-16 manifest is reported instead of read as garbage.
+Set-Content "$game\mods\opensix-redirects.txt" "# OpenSix`n  redirect 1 2 3`n" -NoNewline
+[System.IO.File]::WriteAllText("$game\mods\opensix-vehicles.txt", "myvan contender`r`n", [System.Text.Encoding]::Unicode)
+$env:OPENSIX_GAME_DIR = $game
+$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+Remove-Item Env:OPENSIX_GAME_DIR
+Check "larp takes the game folder from OPENSIX_GAME_DIR" ($output -match 'packs.rpf => MODS packs copy')
+$log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
+$status = Get-Content "$work\larp\logs\opensix-status.txt" -Raw
+Check "larp logs a bad manifest line with its number" ($log -match 'Redirects: line 2 of .*opensix-redirects.txt is not valid and was skipped: redirect 1 2 3')
+Check "larp shows the bad manifest line" ($status -match 'problem=Line 2 of .*opensix-redirects.txt is not valid')
+Check "larp reports a UTF-16 manifest" ($status -match 'problem=.*opensix-vehicles.txt is saved as UTF-16')
+Remove-Item "$game\mods\opensix-redirects.txt", "$game\mods\opensix-vehicles.txt"
+# One manifest file per owner in mods\opensix\redirects, read in name order: a later line for the same entry wins once,
+# and files that aren't *.txt are left alone.
+$redirects = "$game\mods\opensix\redirects"
+New-Item -ItemType Directory -Force $redirects | Out-Null
+$record = "00" * 20
+$redirect = "redirect 1122334455667788 40 80 $record 02 0000000000000000"
+$add = "add 1122334455667788 02 0000000000000000 73BCB72DCE74F11F=0102030405060708"
+Set-Content "$redirects\10-peds.txt" "# owner peds`n# pack peds`n$redirect`n$add`n" -NoNewline
+Set-Content "$redirects\30-anim+x.txt" "# owner anim x`n# pack anim x`n$add`nadd 1122334455667788 02 0000000000000000 73BCB72DCE74F11F=1111111111111111`n" -NoNewline
+Set-Content "$redirects\90-user.txt" "# pack mine`n$redirect`n" -NoNewline
+Set-Content "$redirects\x.txtx" "$redirect`n" -NoNewline
+Set-Content "$redirects\y.txt.tmp" "$redirect`n" -NoNewline
+$env:OPENSIX_GAME_DIR = $game
+$null = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
+$order = [regex]::Matches($log, 'Manifest: .*\\(\S+)') | ForEach-Object { $_.Groups[1].Value }
+Check "larp reads the manifest files in name order" (($order -join ',') -eq '10-peds.txt,30-anim+x.txt,90-user.txt')
+Check "larp counts a redirect named twice once" ($log -match 'Redirects: 1 entries')
+Check "larp counts an addition named twice once" ($log -match 'Additions: 2 new entries in 1 archive')
+# The single manifest of an older OpenSix is read only while the folder has none of its own.
+Set-Content "$game\mods\opensix-redirects.txt" "$redirect`n" -NoNewline
+$null = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+Check "larp ignores the old manifest beside the new ones" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'is from an older OpenSix and is ignored')
+Remove-Item -Recurse -Force "$game\mods\opensix"
+$null = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+Remove-Item Env:OPENSIX_GAME_DIR
+$log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
+Check "larp reads the old manifest when there are no new ones" ($log -match 'Manifest: .*opensix-redirects.txt' -and $log -match 'Redirects: 1 entries')
+Remove-Item "$game\mods\opensix-redirects.txt"
+# A game folder that doesn't exist is a problem, not a silent no-op.
+$env:OPENSIX_GAME_DIR = "$work\missing"
+$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+Remove-Item Env:OPENSIX_GAME_DIR
+Check "larp reports a game folder that does not exist" ((Get-Content "$work\larp\logs\opensix-status.txt" -Raw) -match 'problem=The GTA VI game folder larp is set to, .*missing, does not exist')
 Remove-Item -Recurse -Force $work
+Remove-Item Env:OPENSIX_NO_MESSAGES
 
 if ($failures -gt 0) { Write-Host "$failures failed"; exit 1 }
 Write-Host "all passed"

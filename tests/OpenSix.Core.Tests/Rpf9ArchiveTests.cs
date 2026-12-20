@@ -11,7 +11,7 @@ public class Rpf9ArchiveTests
 {
     // Synthetic cipher material: identity input S-boxes and T-tables that move whole bytes, so with zero round keys every
     // schedule is a byte permutation, and each schedule's output S-boxes add its own constant. Nothing of the game's.
-    static readonly Lazy<Rpf9Keys> Synthetic = new(() =>
+    internal static readonly Lazy<Rpf9Keys> Synthetic = new(() =>
     {
         int[] shifts = [24, 16, 8, 0, 24, 16, 8, 0, 24, 16, 8, 0, 24, 16, 8, 0];
         foreach (var (table, shift) in new[] { (10, 8), (13, 16), (0, 24), (7, 0), (1, 16), (14, 8), (4, 24), (11, 0),
@@ -72,14 +72,17 @@ public class Rpf9ArchiveTests
 
     static ReadOnlySpan<byte> Rpf9CipherIv => Convert.FromHexString("C17AAD4C53D60EFAD601D6AEBA5FC60E");
 
-    sealed record Payload(byte[] Stored, long DeclaredSize, uint Flags = 0xFF00, string? Path = null);
+    internal sealed record Payload(byte[] Stored, long DeclaredSize, uint Flags = 0xFF00, string? Path = null);
 
     // The 8-byte column name hashes the game's tables use for the file records and the path hashes beside them.
     static ReadOnlySpan<byte> FileColumnHash => [0x89, 0x09, 0xC5, 0xF2, 0xFA, 0x0D, 0xF7, 0x33];
     static ReadOnlySpan<byte> NameColumnHash => [0x1F, 0xF1, 0x74, 0xCE, 0x2D, 0xB7, 0xBC, 0x73];
 
     /// <summary>Builds an archive as the game lays them out: header, encrypted table, then 16-byte aligned payloads.</summary>
-    static byte[] BuildArchive(int schedule, params Payload[] payloads)
+    static byte[] BuildArchive(int schedule, params Payload[] payloads) => BuildArchive(schedule, 0x1122334455667788, payloads);
+
+    /// <summary><see cref="BuildArchive(int, Payload[])"/> with an archive id of its own.</summary>
+    internal static byte[] BuildArchive(int schedule, ulong archiveId, params Payload[] payloads)
     {
         const int tablePrefix = 0x170;
         // Long tables push the payloads back, in 1 KB steps.
@@ -97,7 +100,7 @@ public class Rpf9ArchiveTests
         BinaryPrimitives.WriteUInt32LittleEndian(header, Rpf9Archive.Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(header[0x04..], (uint)payloadStart);
         BinaryPrimitives.WriteUInt32LittleEndian(header[0x08..], (uint)payloadStart - 0x20);
-        BinaryPrimitives.WriteUInt64LittleEndian(header[0x10..], 0x1122334455667788);
+        BinaryPrimitives.WriteUInt64LittleEndian(header[0x10..], archiveId);
         BinaryPrimitives.WriteUInt32LittleEndian(header[0x18..], 0x47A00);
         BinaryPrimitives.WriteUInt32LittleEndian(header[0x1C..], 0x150);
         BinaryPrimitives.WriteUInt16LittleEndian(header[0x20..], 6);

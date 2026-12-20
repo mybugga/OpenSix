@@ -15,7 +15,7 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done.
 | GTA V (PS3, Xbox 360, PS4) | Big-endian and Orbis RPF7 | RSC7 | yes | [~] console install selection, read-only nested browsing and extraction with local AES keys |
 | GTA V Enhanced **(new)** | RPF7 (NG) | Gen9 RSC7 | no | [~] archive editing, texture editing, model and spatial viewers, XML metadata, and vehicle animation playback |
 | RDR2 (PC) | RPF8 | RSC8 | yes | [~] select, browse and search nested archives, extract files and resources, view, edit and convert YLDB, view or export YTD, audio and metadata. One current Steam archive key and additional format support remain |
-| GTA VI (Xbox Series) **(new)** | RPF9 | not yet identified | no | [~] select a folder copied from the console, browse and extract top-level and nested archives read-only with keys found in the user's executable, with real file names resolved from the install where possible. See [GTA VI](#gta-vi-xbox-series) |
+| GTA VI (Xbox Series) **(new)** | RPF9 | GTA VI resources (`z*`) | no | [~] select a folder copied from the console, browse, extract and edit archives with keys found in the user's executable, real file names resolved where possible; textures, models, audio, animations and more open in viewers; mods load through larp. See [GTA VI](#gta-vi-xbox-series) |
 | RDR1 **(new)** | RPF6 | RSC6 | no | [ ] |
 
 ## Main window
@@ -776,8 +776,8 @@ Series". The game can't be run from OpenSix.
       `.zkit`, `.zscript` compiled scripts, ...). The IDs agree with every resolved name checked (clip dictionaries under
       `ambient@scenarios@...` are 67, `*_metadata` archetypes 74, `ocean_control_maps` textures 5, `core` particles 72,
       `bicycle`/`player` frame filters 86, `*_batchlod` batch drawables 15). The browser describes a `z` type as its `y`
-      counterpart (`.zdr` is a drawable object). They open as hex: no GTA VI resource format is parsed yet, and GTA V's
-      viewers are not offered for them.
+      counterpart (`.zdr` is a drawable object). Many now open in their own viewers (textures, models,
+      audio, clip dictionaries); the rest open as hex.
 - [x] The tables hold each entry's path only as a hash (MurmurHash3 x64 128-bit, first half, seed 0, of the lower-case
       forward-slash path from the mount root, such as `data/levels/americas/weather.xml`). OpenSix resolves the real
       paths from the user's own install and shows them in the tree and file list; entries whose hash is not resolved

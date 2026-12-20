@@ -27,7 +27,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception error) when (IsOpenFormatsFileError(error))
         {
-            StatusMessage = $"Can't open {node.Name}. {error.Message}";
+            ReportOpenFailure(node.Name, error);
         }
         return true;
     }

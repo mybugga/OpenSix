@@ -8,7 +8,9 @@
 # The same build makes artifacts/native/xmem.dll from src/OpenSix.Core/Media/Native/xmem.c, which OpenSix.Core
 # embeds so the user's own GTA VI Bink 2 library can load on Windows.
 cmake_minimum_required(VERSION 3.20)
-project(OpenSixPlugins VERSION 1.0.0 LANGUAGES C CXX ASM_MASM RC)
+# CI passes the app's version (-DOPENSIX_VERSION=1.2.0), so OpenSix can tell an older plugin from its own.
+set(OPENSIX_VERSION "1.0.0" CACHE STRING "Version stamped into the plugins")
+project(OpenSixPlugins VERSION ${OPENSIX_VERSION} LANGUAGES C CXX ASM_MASM RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "GTA V is 64-bit: configure with -A x64")
@@ -22,6 +24,8 @@ set(OUTPUT_DIR "${CMAKE_SOURCE_DIR}/../artifacts/plugins/gtav")
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
     OPENSIX_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} OPENSIX_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     OPENSIX_VERSION_PATCH=${PROJECT_VERSION_PATCH})
+configure_file(version.h.in "${CMAKE_BINARY_DIR}/opensix_version.h")
+include_directories("${CMAKE_BINARY_DIR}")
 
 add_library(minhook STATIC
     third_party/minhook/src/buffer.c
@@ -51,8 +55,8 @@ target_link_libraries(opensix_asi PRIVATE minhook)
 opensix_plugin(opensix_asi OpenSix .asi)
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
-add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def loader/loader.rc
-    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp)
+add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def larp/larp.rc
+    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp)
 target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll")
 target_link_libraries(larp_xinput PRIVATE minhook psapi)
 set_target_properties(larp_xinput PROPERTIES

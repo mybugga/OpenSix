@@ -32,7 +32,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception error) when (IsAnimationLoadError(error))
         {
-            StatusMessage = $"Can't open {node.Name}: {error.Message}";
+            ReportOpenFailure(node.Name, error);
             return;
         }
         var segments = YcdClipSegment.List(dictionary);

@@ -8,8 +8,8 @@ namespace OpenSix.Core.Archives.Rpf9;
 /// it, then reads each entry's record and chunk list from its decrypted copy in memory when it loads the entry (proven
 /// 2026-12-10: a deer's body redirected to another's data, different page flags, offset and streams). So new data is
 /// appended to the archive file (its trailer moved to the new end, which the game accepts) and OpenSix's larp plugin
-/// patches the copy once the archive is mounted (plugins/larp/larp_redirects.cpp), from the lines of
-/// <c>mods\opensix-redirects.txt</c> this writes.
+/// patches the copy once the archive is mounted (plugins/larp/larp_redirects.cpp), from the manifest lines
+/// (<see cref="ToLine"/>) each tool writes to its own file (<see cref="Rpf9Manifest"/>).
 /// </summary>
 /// <param name="ArchiveId">The archive's id (header +0x10), how the plugin recognises its table in memory.</param>
 /// <param name="RecordAt">The entry's record, from the table's start.</param>
@@ -20,8 +20,6 @@ namespace OpenSix.Core.Archives.Rpf9;
 /// <param name="Items">The chunk items (see <see cref="ChunkItem"/>), 8 bytes each.</param>
 public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt, byte[] Record, byte RowKind, byte[] Items)
 {
-    public const string ManifestName = "opensix-redirects.txt";
-
     /// <summary>
     /// A chunk item: one zlib stream of an entry as the game requests it: u32 inflated size / 16, the stored size / 16
     /// rounded up in 24 bits (u16 then a byte; the game's own multi-megabyte streams use the high byte), and 0xC0 | the
@@ -65,94 +63,6 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
             int.Parse(record, NumberStyles.HexNumber, CultureInfo.InvariantCulture),
             row == "-" ? -1 : int.Parse(row, NumberStyles.HexNumber, CultureInfo.InvariantCulture),
             Convert.FromHexString(bytes), Convert.FromHexString(kind)[0], items == "-" ? [] : Convert.FromHexString(items));
-    }
-
-    /// <summary>Adds the redirects to the mods folder's manifest, replacing earlier ones for the same entries.</summary>
-    public static void Save(string modsFolder, IEnumerable<Rpf9Redirect> redirects)
-    {
-        string path = Path.Combine(modsFolder, ManifestName);
-        var added = redirects.ToList();
-        var keep = File.Exists(path)
-            ? File.ReadAllLines(path).Where(line => !added.Any(r => line.StartsWith(string.Create(CultureInfo.InvariantCulture,
-                $"redirect {r.ArchiveId:X16} {r.RecordAt:X} "), StringComparison.Ordinal))).ToList()
-            : ["# OpenSix: archive entries the larp plugin redirects at run time. One line each:",
-               "# redirect <archive id> <record at> <chunk row at> <record> <row kind> <chunk items> (- = none)"];
-        File.WriteAllLines(path, [.. keep, .. added.Select(r => r.ToLine())]);
-    }
-
-    /// <summary>
-    /// Writes the whole manifest: the redirects and new entries of each group (an addon pack) under a <c># pack &lt;group&gt;</c>
-    /// line. Lines of other tools are not kept: the addon installer owns the file.
-    /// </summary>
-    public static void SaveAll(string modsFolder, IEnumerable<(string Group, Rpf9Redirect Redirect)> redirects,
-        IEnumerable<(string Group, Rpf9Addition Addition)>? additions = null)
-    {
-        var lines = new List<string>
-        {
-            "# OpenSix: archive entries the larp plugin redirects or adds at run time. One line each:",
-            "# redirect <archive id> <record at> <chunk row at> <record> <row kind> <chunk items> (- = none)",
-            "# add <archive id> <row kind> <chunk items> <column id>=<row> ...",
-        };
-        var all = redirects.Select(r => (r.Group, Line: r.Redirect.ToLine()))
-            .Concat((additions ?? []).Select(a => (a.Group, Line: a.Addition.ToLine())));
-        foreach (var group in all.GroupBy(r => r.Group))
-        {
-            lines.Add($"# pack {group.Key}");
-            lines.AddRange(group.Select(r => r.Line));
-        }
-        // Vehicle groups belong to the vehicle installer (their data is in levels.rpf, which this rebuild doesn't touch).
-        foreach (var (group, groupLines) in Groups(modsFolder).Where(g => g.Group.StartsWith(VehicleGroup, StringComparison.Ordinal)))
-        {
-            lines.Add($"# pack {group}");
-            lines.AddRange(groupLines);
-        }
-        File.WriteAllLines(Path.Combine(modsFolder, ManifestName), lines);
-    }
-
-    /// <summary>The start of the groups the vehicle installer owns (<c># pack vehicle...</c>).</summary>
-    public const string VehicleGroup = "vehicle";
-
-    /// <summary>The manifest's groups (<c># pack &lt;group&gt;</c> sections) and their lines.</summary>
-    public static IReadOnlyList<(string Group, List<string> Lines)> Groups(string modsFolder)
-    {
-        string path = Path.Combine(modsFolder, ManifestName);
-        var groups = new List<(string, List<string>)>();
-        if (!File.Exists(path))
-            return groups;
-        List<string>? current = null;
-        foreach (string line in File.ReadAllLines(path))
-            if (line.StartsWith("# pack ", StringComparison.Ordinal))
-                groups.Add((line["# pack ".Length..], current = []));
-            else if (current != null && line.Length > 0 && !line.StartsWith('#'))
-                current.Add(line);
-        return groups;
-    }
-
-    /// <summary>Replaces one group of the manifest (none when it has no lines), keeping the others.</summary>
-    public static void SaveGroup(string modsFolder, string group, IEnumerable<Rpf9Redirect> redirects, IEnumerable<Rpf9Addition>? additions = null)
-    {
-        string path = Path.Combine(modsFolder, ManifestName);
-        var lines = new List<string>();
-        bool skipping = false;
-        if (File.Exists(path))
-            foreach (string line in File.ReadAllLines(path))
-            {
-                if (line.StartsWith("# pack ", StringComparison.Ordinal))
-                    skipping = line == $"# pack {group}";
-                if (!skipping)
-                    lines.Add(line);
-            }
-        else
-            lines.AddRange(["# OpenSix: archive entries the larp plugin redirects or adds at run time. One line each:",
-                "# redirect <archive id> <record at> <chunk row at> <record> <row kind> <chunk items>",
-                "# add <archive id> <row kind> <chunk items> <column id>=<row> ..."]);
-        var added = redirects.Select(r => r.ToLine()).Concat((additions ?? []).Select(a => a.ToLine())).ToList();
-        if (added.Count > 0)
-        {
-            lines.Add($"# pack {group}");
-            lines.AddRange(added);
-        }
-        File.WriteAllLines(path, lines);
     }
 
     /// <summary>Where an archive file's data ends (its trailer starts).</summary>
@@ -258,8 +168,8 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
 /// file as for a redirect.
 /// </summary>
 /// <param name="ArchiveId">The archive's id (header +0x10).</param>
-/// <param name="RowKind">The chunk row's last byte: 2 resource, 3 file.</param>
-/// <param name="Items">The chunk items, 8 bytes each.</param>
+/// <param name="RowKind">The chunk row's last byte: 2 resource, 3 chunked file, or 0 when the entry has no chunk row.</param>
+/// <param name="Items">The chunk items, 8 bytes each, or an empty array for an uncompressed file.</param>
 /// <param name="Rows">The entry's row in each column but the chunk list (name, joaat, resource record...); a column not
 /// listed has no row for it.</param>
 public sealed record Rpf9Addition(ulong ArchiveId, byte RowKind, byte[] Items, IReadOnlyList<(ulong Column, byte[] Row)> Rows)
@@ -270,9 +180,11 @@ public sealed record Rpf9Addition(ulong ArchiveId, byte RowKind, byte[] Items, I
     public const ulong JoaatColumn = 0xB7076B6245D35FB5;
     /// <summary>The resource record, 20 bytes.</summary>
     public const ulong ResourceColumn = 0xBA180AFB232D1B4B;
+    /// <summary>A file's record, 24 bytes.</summary>
+    public const ulong FileColumn = 0x33F70DFAF2C50989;
     /// <summary>The chunk list (set by the plugin from <see cref="Items"/>).</summary>
     public const ulong ChunkColumn = 0xE0C12D7A5D4884C5;
 
     public string ToLine() => string.Create(CultureInfo.InvariantCulture,
-        $"add {ArchiveId:X16} {RowKind:X2} {Convert.ToHexString(Items)} {string.Join(" ", Rows.Select(r => $"{r.Column:X16}={Convert.ToHexString(r.Row)}"))}");
+        $"add {ArchiveId:X16} {RowKind:X2} {(Items.Length == 0 ? "-" : Convert.ToHexString(Items))} {string.Join(" ", Rows.Select(r => $"{r.Column:X16}={Convert.ToHexString(r.Row)}"))}");
 }

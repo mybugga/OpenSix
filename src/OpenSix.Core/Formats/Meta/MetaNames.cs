@@ -125,7 +125,15 @@ public sealed class MetaNames
     {
         var names = new MetaNames();
         names.LoadWellKnown();
-        names.LoadCatalogue(Path.Combine(DefaultDirectory, "catalogue.json"));
+        try
+        {
+            names.LoadCatalogue(Path.Combine(DefaultDirectory, "catalogue.json"));
+        }
+        catch (JsonException error)
+        {
+            // The catalogue is optional: a damaged one costs its names, not the metadata viewer.
+            System.Diagnostics.Trace.WriteLine($"catalogue.json was not read: {error.Message}");
+        }
         names.LoadList(Path.Combine(DefaultDirectory, "names.txt"));
         names.LoadList(Path.Combine(DefaultDirectory, "user.txt"));
         return names;

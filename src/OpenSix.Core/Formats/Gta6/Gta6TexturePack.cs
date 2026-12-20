@@ -159,7 +159,7 @@ public sealed class Gta6TexturePack
         bool compressed = probe.IsBlockCompressed;
         int unit = compressed ? probe.BlockSize : probe.BytesPerPixel;
         if (unit == 0)
-            throw new InvalidDataException($"{name} uses DXGI format {entry.DxgiFormat}, which OpenSix does not read.");
+            throw new InvalidDataException($"{name} uses a texture format OpenSix can't show yet (DXGI format {entry.DxgiFormat}).");
         bool volume = entry.Dimension == 3;
         var layout = new Gta6SwizzleLayout(entry.Width, entry.Height, entry.Depth, entry.Levels, unit, compressed, volume, entry.Tiles64K);
         int slices = volume ? 1 : entry.Depth;
@@ -179,7 +179,7 @@ public sealed class Gta6TexturePack
         while (first < lastLevel && !LevelIsRead(layout, first, slices, volume, unread))
             first++;
         if (first == lastLevel)
-            throw new InvalidDataException($"{name} is stored with the Xbox's BCPack codec, which OpenSix does not decode.");
+            throw new InvalidDataException($"{name} is compressed with the Xbox's BCPack, which OpenSix can't decode yet.");
 
         int width = Math.Max(1, entry.Width >> first), height = Math.Max(1, entry.Height >> first);
         var texture = new Texture
@@ -214,7 +214,7 @@ public sealed class Gta6TexturePack
         List<(long Offset, long Length)>? written = null)
     {
         var pack = Open(path);
-        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
         if (entry.Width != width || entry.Height != height)
             throw new ArgumentException($"The texture is {entry.Width}x{entry.Height}, not {width}x{height}.");
         var levels = new List<byte[]> { bgra };
@@ -238,7 +238,7 @@ public sealed class Gta6TexturePack
         List<(long Offset, long Length)>? written = null)
     {
         var pack = Open(path);
-        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
         bool bc7 = entry.DxgiFormat is 98 or 99;
         if (entry.DxgiFormat is not (71 or 72 or 98 or 99) || entry.Dimension != 1 || entry.Depth != 1 || entry.IsArray)
             throw new NotSupportedException("Only single 2D BC1 and BC7 textures can be replaced.");
@@ -326,7 +326,7 @@ public sealed class Gta6TexturePack
     public static void ReplaceTextureBlocks(string path, ulong hash, IReadOnlyList<byte[]> levels, List<(long Offset, long Length)>? written = null)
     {
         var pack = Open(path);
-        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
         if (entry.Dimension != 1 || entry.Depth != 1 || entry.IsArray)
             throw new NotSupportedException("Only single 2D textures can be replaced.");
         var format = TextureDictionary.FromDxgi(entry.DxgiFormat, $"0x{hash:X16}");
@@ -373,7 +373,7 @@ public sealed class Gta6TexturePack
         List<(long Offset, long Length)>? written = null)
     {
         var pack = Open(path);
-        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"The texture 0x{hash:X16} is not in {path}.");
+        var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
         if (entry.DxgiFormat is not (98 or 99))
             throw new NotSupportedException("Only BC7 textures can be recoloured by their blocks.");
         var texture = pack.ReadTexture(entry, $"0x{hash:X16}", out int firstLevel);

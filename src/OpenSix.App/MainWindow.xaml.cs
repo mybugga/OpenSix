@@ -289,13 +289,13 @@ public partial class MainWindow : Window
     void TreeCopyName_Click(object sender, RoutedEventArgs e)
     {
         if (treeMenuNode != null)
-            Clipboard.SetText(treeMenuNode.Name);
+            Infrastructure.SafeClipboard.SetText(treeMenuNode.Name);
     }
 
     void TreeCopyPath_Click(object sender, RoutedEventArgs e)
     {
         if (treeMenuNode != null)
-            Clipboard.SetText(treeMenuNode.DisplayPath);
+            Infrastructure.SafeClipboard.SetText(treeMenuNode.DisplayPath);
     }
 
     void TreeToMods_Click(object sender, RoutedEventArgs e)

@@ -472,29 +472,28 @@ public sealed record Gta6InstalledVehicle(string Name, string Donor, string Clas
 public sealed class Gta6VehicleAddonState
 {
     public int Version { get; set; } = 1;
-    /// <summary>Where levels.rpf's data ended before the vehicles' was added; -1 until the first install.</summary>
-    public long RegionStart { get; set; } = -1;
     /// <summary>Whether the donor's body entries are redirected to the addon's body too (until the game links the addon's own).</summary>
     public bool DonorRedirect { get; set; } = true;
-    /// <summary>Where mods\packs.rpf's data ended before the vehicles' metadata was added, when no addon pack sets it; -1 until then.</summary>
-    public long PacksRegionStart { get; set; } = -1;
     /// <summary>Whether addons get their own vehicleinfo listed with the merged metadata files (the game makes them), rather than the larp plugin copying their donor's at run time.</summary>
     public bool NativeMetadata { get; set; } = true;
-    /// <summary>Where data.rpf's data ended before the vehicles' text was added; -1 until then.</summary>
-    public long DataRegionStart { get; set; } = -1;
     public List<Gta6InstalledVehicle> Vehicles { get; set; } = [];
 }
 
 /// <summary>
-/// Installs vehicle packs: each pack's body entries are appended to levels.rpf (after where its data ended before any
-/// vehicle) as new entries named after the model, beside the donor's (<c># pack vehicle:&lt;name&gt;</c> "add" lines in
-/// the redirect manifest); the model's name goes into <c>opensix-vehicles.txt</c> with its donor, for the larp plugin to
-/// register with the donor's presets. The donor itself is not changed. Every install or
-/// uninstall rebuilds all of it, so levels.rpf never grows past what the installed packs need.
+/// Installs vehicle packs: each pack's body entries are appended to the mods copy of levels.rpf as new entries named after
+/// the model, beside the donor's ("add" lines in the manifest file of owner <c>vehicle:&lt;name&gt;</c>); the model's name
+/// goes into <see cref="Gta6ModsPaths.VehicleNames"/> with its donor, for the larp plugin to register with the donor's
+/// presets. The donor itself is not changed. Every install or uninstall rebuilds all of it from where the vehicles' data
+/// starts (<see cref="Gta6ModsRewind"/> moves other tools' data out of the way and back), so the archives never grow past
+/// what the installed packs need. The game's own archives are never written: levels.rpf and data.rpf are copied into the
+/// mods folder first.
 /// </summary>
 public static class Gta6VehicleInstaller
 {
-    public const string StateFile = "opensix-vehicle-addons.json", NamesFile = "opensix-vehicles.txt";
+    public const string StateFile = Gta6ModsPaths.VehicleState, NamesFile = Gta6ModsPaths.VehicleNames;
+    /// <summary>The start of every manifest owner of the vehicle installer (<c>vehicle:&lt;name&gt;</c>, <c>vehicle:registry:...</c>,
+    /// <c>vehicle:meta:...</c>, <c>vehicle:meta-manifest</c>, <c>vehicle:text</c>).</summary>
+    public const string OwnerPrefix = "vehicle:";
 
     public static Gta6VehicleAddonState Load(string modsFolder)
     {
@@ -502,15 +501,32 @@ public static class Gta6VehicleInstaller
         return File.Exists(path) ? JsonSerializer.Deserialize<Gta6VehicleAddonState>(File.ReadAllText(path), Gta6PortOptions.Json) ?? new() : new();
     }
 
-    static void Save(string modsFolder, Gta6VehicleAddonState state) =>
+    static void Save(string modsFolder, Gta6VehicleAddonState state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(modsFolder, StateFile))!);
         File.WriteAllText(Path.Combine(modsFolder, StateFile), JsonSerializer.Serialize(state, Gta6PortOptions.Json));
+    }
 
-    /// <summary>levels.rpf as the game reads it: the mods folder's copy when there is one, else the game's own.</summary>
-    public static string LevelsPath(string gameFolder, string modsFolder) =>
-        File.Exists(Path.Combine(modsFolder, "levels.rpf")) ? Path.Combine(modsFolder, "levels.rpf") : Path.Combine(gameFolder, "levels.rpf");
+    /// <summary>
+    /// The mods folder's copy of one of the game's archives, copied from the game first when there is none (levels.rpf is
+    /// about 75 GB): the vehicle installer only ever appends to the copy.
+    /// </summary>
+    public static string ModsCopy(string gameFolder, string modsFolder, string name, List<string> log)
+    {
+        string copy = Path.Combine(modsFolder, name);
+        if (File.Exists(copy))
+            return copy;
+        log.Add($"Copying {name} into the mods folder (once; the game's own stays as it is)...");
+        Directory.CreateDirectory(modsFolder);
+        string temporary = copy + ".opensix-copy";
+        File.Copy(Path.Combine(gameFolder, name), temporary, overwrite: true);
+        File.Move(temporary, copy);
+        return copy;
+    }
 
     public static IReadOnlyList<string> Install(string packFile, string gameFolder, string modsFolder, Rpf9Keys keys, bool? donorRedirect = null)
     {
+        Gta6ModsLayout.Prepare(modsFolder);
         var (manifest, _) = Gta6VehiclePackManifest.Read(packFile);
         var state = Load(modsFolder);
         if (donorRedirect is bool redirect)
@@ -531,6 +547,7 @@ public static class Gta6VehicleInstaller
 
     public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
+        Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
         if (state.Vehicles.RemoveAll(v => v.Name == name) == 0)
             throw new InvalidOperationException($"{name} is not installed.");
@@ -546,23 +563,20 @@ public static class Gta6VehicleInstaller
 
     public static IReadOnlyList<string> Rebuild(string gameFolder, string modsFolder, Rpf9Keys keys)
     {
-        var log = new List<string>();
+        var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         var state = Load(modsFolder);
-        string levels = LevelsPath(gameFolder, modsFolder);
-        if (state.RegionStart < 0)
-        {
-            state.RegionStart = Rpf9Redirect.DataEnd(levels);
-            Save(modsFolder, state);
-        }
-        else
-            Rpf9Redirect.Truncate(levels, state.RegionStart);
+        string levels = ModsCopy(gameFolder, modsFolder, "levels.rpf", log);
+        // The vehicles' own owners in levels.rpf: each vehicle and each class registry (metadata and names are in other archives).
+        static bool InLevels(string owner) => owner.StartsWith(OwnerPrefix, StringComparison.Ordinal) && !owner.StartsWith(MetadataOwnerPrefix, StringComparison.Ordinal)
+            && owner != MetadataManifestOwner && owner != TextOwner;
+        using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, levels, InLevels);
 
         var classes = state.Vehicles.GroupBy(v => v.Class, StringComparer.OrdinalIgnoreCase).ToList();
-        string RegistryGroup(string vehicleClass) => $"{Rpf9Redirect.VehicleGroup}:registry:{vehicleClass.ToLowerInvariant()}";
-        var installed = state.Vehicles.Select(v => Rpf9Redirect.VehicleGroup + ":" + v.Name).Concat(classes.Select(c => RegistryGroup(c.Key))).ToHashSet();
-        foreach (var (group, _) in Rpf9Redirect.Groups(modsFolder))
-            if (group.StartsWith(Rpf9Redirect.VehicleGroup + ":", StringComparison.Ordinal) && !installed.Contains(group))
-                Rpf9Redirect.SaveGroup(modsFolder, group, [], []);
+        string RegistryGroup(string vehicleClass) => $"{OwnerPrefix}registry:{vehicleClass.ToLowerInvariant()}";
+        var installed = state.Vehicles.Select(v => OwnerPrefix + v.Name).Concat(classes.Select(c => RegistryGroup(c.Key))).ToHashSet();
+        foreach (string owner in Rpf9Manifest.Owners(modsFolder, OwnerPrefix))
+            if (InLevels(owner) && !installed.Contains(owner))
+                Rpf9Manifest.Remove(modsFolder, owner);
 
         // Each class registry with the addons' own vehicle records and archetypes (copies of their donors'), naming their
         // own body entries.
@@ -576,7 +590,7 @@ public static class Gta6VehicleInstaller
             var registryLog = new List<string>();
             var edited = Gta6VehicleRegistry.AddVehicles(original, [.. vehicles.Select(v => (v.Name, v.Donor))], registryLog);
             var (redirect, _) = Gta6AddonParts.RedirectNestedFile(levels, keys, nested, path, edited);
-            Rpf9Redirect.SaveGroup(modsFolder, RegistryGroup(vehicles.Key), [redirect], []);
+            Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Vehicles, RegistryGroup(vehicles.Key), [redirect]);
             log.AddRange(registryLog.Select(line => $"{path}: {line}"));
         }
 
@@ -604,48 +618,36 @@ public static class Gta6VehicleInstaller
                 redirects.Add(redirect);
                 log.Add($"{manifest.Name}: {own} added and {entry.Entry} redirected to it ({files[entry.File].Length:N0} bytes, {chunks} streams).");
             }
-            Rpf9Redirect.SaveGroup(modsFolder, Rpf9Redirect.VehicleGroup + ":" + manifest.Name, redirects, additions);
+            Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Vehicles, OwnerPrefix + manifest.Name, redirects, additions);
         }
+        rewind.Finish();
 
         log.Add($"{state.Vehicles.Count} vehicle pack(s) installed; levels.rpf ends at {new FileInfo(levels).Length:N0} bytes.");
         log.AddRange(RebuildPacks(gameFolder, modsFolder, keys));
         return log;
     }
 
-    public static string MetadataGroup(string name) => $"{Rpf9Redirect.VehicleGroup}:meta:{name.ToLowerInvariant()}";
+    const string MetadataOwnerPrefix = OwnerPrefix + "meta:", MetadataManifestOwner = OwnerPrefix + "meta-manifest", TextOwner = OwnerPrefix + "text";
+
+    public static string MetadataGroup(string name) => $"{MetadataOwnerPrefix}{name.ToLowerInvariant()}";
 
     /// <summary>
-    /// The addons' own per-vehicle metadata (<see cref="Gta6VehicleMetadata"/>) in mods\packs.rpf, after the addon packs' data
-    /// (the packs' rebuild cuts packs.rpf back to where they start, then calls this), and the names file the larp plugin reads:
+    /// The addons' own per-vehicle metadata (<see cref="Gta6VehicleMetadata"/>) in mods\packs.rpf (rebuilt from where it starts
+    /// there, the addon packs' and other tools' data moved out of the way and back), and the names file the larp plugin reads:
     /// <c>&lt;name&gt; &lt;donor&gt; [&lt;donor file joaat&gt;=&lt;addon file joaat&gt;]...</c>.
     /// </summary>
     public static IReadOnlyList<string> RebuildPacks(string gameFolder, string modsFolder, Rpf9Keys keys)
     {
         var log = new List<string>();
         var state = Load(modsFolder);
-        string packs = Path.Combine(modsFolder, "packs.rpf");
-        var peds = Gta6AddonInstaller.Load(modsFolder);
-        if (peds.Packs.Count > 0 && peds.RegionEnd < 0)
-        {
-            // Where the packs' data ends isn't recorded yet: their rebuild records it and calls back here.
-            log.AddRange(Gta6AddonInstaller.Rebuild(gameFolder, modsFolder, keys));
-            return log;
-        }
-        if (!File.Exists(packs))
-            File.Copy(Path.Combine(gameFolder, "packs.rpf"), packs);
-        long start = peds.RegionEnd >= 0 ? peds.RegionEnd : state.PacksRegionStart;
-        if (start < 0)
-        {
-            state.PacksRegionStart = start = Rpf9Redirect.DataEnd(packs);
-            Save(modsFolder, state);
-        }
-        if (new FileInfo(packs).Length > start)
-            Rpf9Redirect.Truncate(packs, start);
+        string packs = ModsCopy(gameFolder, modsFolder, "packs.rpf", log);
+        using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, packs,
+            owner => owner.StartsWith(MetadataOwnerPrefix, StringComparison.Ordinal) || owner == MetadataManifestOwner);
 
         var installed = state.Vehicles.Select(v => MetadataGroup(v.Name)).ToHashSet();
-        foreach (var (group, _) in Rpf9Redirect.Groups(modsFolder))
-            if (group.StartsWith(Rpf9Redirect.VehicleGroup + ":meta:", StringComparison.Ordinal) && !installed.Contains(group))
-                Rpf9Redirect.SaveGroup(modsFolder, group, [], []);
+        foreach (string owner in Rpf9Manifest.Owners(modsFolder, MetadataOwnerPrefix))
+            if (!installed.Contains(owner))
+                Rpf9Manifest.Remove(modsFolder, owner);
         var dependencies = new Dictionary<string, List<Gta6VehicleDependency>>(StringComparer.OrdinalIgnoreCase);
         var merged = new List<string>();
         var shared = state.NativeMetadata && state.Vehicles.Count > 0 ? Gta6VehicleMetadata.SharedNames(packs, keys) : [];
@@ -693,18 +695,18 @@ public static class Gta6VehicleInstaller
                 merged.Add(entry);
                 log.Add($"{vehicle.Name}: {entry} added ({copy.Length:N0} bytes).");
             }
-            Rpf9Redirect.SaveGroup(modsFolder, MetadataGroup(vehicle.Name), [], additions);
+            Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Vehicles, MetadataGroup(vehicle.Name), [], additions);
         }
-        string manifestGroup = $"{Rpf9Redirect.VehicleGroup}:meta-manifest";
         if (merged.Count > 0)
         {
             var (manifest, _, _, _) = Gta6VehicleMetadata.Extract(packs, keys, Gta6VehicleInfo.ManifestPath, resource: false);
             var edited = Gta6VehicleInfo.AddMerged(manifest, merged, log);
             var (redirect, _) = Gta6AddonParts.RedirectNestedFile(packs, keys, Gta6VehicleMetadata.NestedPath, Gta6VehicleInfo.ManifestPath, edited);
-            Rpf9Redirect.SaveGroup(modsFolder, manifestGroup, [redirect], []);
+            Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Vehicles, MetadataManifestOwner, [redirect]);
         }
         else
-            Rpf9Redirect.SaveGroup(modsFolder, manifestGroup, [], []);
+            Rpf9Manifest.Remove(modsFolder, MetadataManifestOwner);
+        rewind.Finish();
 
         // The model names the larp plugin registers (each on its donor, with its own metadata files); other lines stay.
         string namesPath = Path.Combine(modsFolder, NamesFile);
@@ -715,31 +717,28 @@ public static class Gta6VehicleInstaller
         if (!state.NativeMetadata)
             lines.AddRange(state.Vehicles.Select(v => string.Join(' ', new[] { v.Name, v.Donor }
                 .Concat(dependencies[v.Name].Select(d => $"{d.Donor:X8}={d.Addon:X8}")))));
+        Directory.CreateDirectory(Path.GetDirectoryName(namesPath)!);
         File.WriteAllLines(namesPath, lines);
         log.Add($"Vehicle metadata: packs.rpf ends at {new FileInfo(packs).Length:N0} bytes.");
-        log.AddRange(RebuildText(gameFolder, modsFolder, keys, state, labels));
+        log.AddRange(RebuildText(gameFolder, modsFolder, keys, labels));
         return log;
     }
 
     // The addons' names: their labels added to every language's global text (data.rpf/data/lang/<language>_final.rpf/
-    // global.zldbmt, where the game finds a vehicle's name and make), appended to data.rpf after where its data ended
-    // before any (truncated back on every rebuild).
-    static List<string> RebuildText(string gameFolder, string modsFolder, Rpf9Keys keys, Gta6VehicleAddonState state, Dictionary<uint, string> labels)
+    // global.zldbmt, where the game finds a vehicle's name and make), appended to the mods copy of data.rpf (rebuilt from
+    // where they start there, other tools' data moved out of the way and back).
+    static List<string> RebuildText(string gameFolder, string modsFolder, Rpf9Keys keys, Dictionary<uint, string> labels)
     {
         var log = new List<string>();
-        string data = File.Exists(Path.Combine(modsFolder, "data.rpf")) ? Path.Combine(modsFolder, "data.rpf") : Path.Combine(gameFolder, "data.rpf");
-        string group = Rpf9Redirect.VehicleGroup + ":text";
-        if (state.DataRegionStart >= 0)
-            Rpf9Redirect.Truncate(data, state.DataRegionStart);
+        if (labels.Count == 0 && Rpf9Manifest.Find(modsFolder, TextOwner) == null)
+            return log;
+        string data = ModsCopy(gameFolder, modsFolder, "data.rpf", log);
+        using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, data, owner => owner == TextOwner);
         if (labels.Count == 0)
         {
-            Rpf9Redirect.SaveGroup(modsFolder, group, [], []);
+            Rpf9Manifest.Remove(modsFolder, TextOwner);
+            rewind.Finish();
             return log;
-        }
-        if (state.DataRegionStart < 0)
-        {
-            state.DataRegionStart = Rpf9Redirect.DataEnd(data);
-            Save(modsFolder, state);
         }
         var languages = new List<(string Nested, byte[] Data, ulong Flags, uint Kind)>();
         using (var archive = Rpf9Archive.Open(data, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
@@ -766,7 +765,8 @@ public static class Gta6VehicleInstaller
                 a => a.Entries.FirstOrDefault(e => e.IsResource && string.Equals(e.Path, "global.zldbmt", StringComparison.OrdinalIgnoreCase)), edited, flags, kind, wholeChunks: true);
             redirects.Add(redirect);
         }
-        Rpf9Redirect.SaveGroup(modsFolder, group, redirects, []);
+        Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Vehicles, TextOwner, redirects);
+        rewind.Finish();
         log.Add($"Vehicle names: {labels.Count} labels ({string.Join(", ", labels.Values)}) added to {redirects.Count} of {languages.Count} languages' global text.");
         return log;
     }

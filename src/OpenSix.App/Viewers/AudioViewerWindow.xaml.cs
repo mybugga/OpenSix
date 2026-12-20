@@ -235,7 +235,7 @@ public partial class AudioViewerWindow : Window
     void CopyName_Click(object sender, RoutedEventArgs e)
     {
         if (Tracks.SelectedItem is AudioChoice choice)
-            Clipboard.SetText(choice.SortName);
+            Infrastructure.SafeClipboard.SetText(choice.SortName);
     }
 
     async void PlayOnFirstLoad(object sender, RoutedEventArgs e)

@@ -11,6 +11,7 @@
 #include <MinHook.h>
 
 #include "../opensix_asi/mods_redirect.h"
+#include "larp_manifest.h"
 #include "larp_vehicles.h"
 #include "larp_watch.h"
 
@@ -453,7 +454,7 @@ constexpr uint8_t kPresetCheckSig[] = { 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30
 using PresetCheck = uint8_t(__fastcall*)(uint32_t flag, uint32_t presetKey, uint32_t configKey, uint64_t model);
 PresetCheck g_presetCheck;
 
-// Research switch (mods\opensix-vehicles-ownlook.txt present): an addon with an asset of its own is left to load its own
+// Research switch (mods\opensix\dev\vehicles-ownlook.txt present): an addon with an asset of its own is left to load its own
 // model instead of borrowing its donor's at the spawn (whose check runs before anything has streamed), and its model
 // info's loaded model (+0x140), asset (+0x58) and ray-tracing BVH (+0x78, BvhFragmentStore) are logged as they change.
 bool g_ownLook;
@@ -768,21 +769,9 @@ DWORD WINAPI Worker(LPVOID)
 std::vector<AddonVehicle> Load(const std::wstring& path)
 {
     std::vector<AddonVehicle> list;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return list;
-    LARGE_INTEGER size{};
-    GetFileSizeEx(file, &size);
-    std::string text(static_cast<size_t>(size.QuadPart), '\0');
-    DWORD read = 0;
-    ReadFile(file, text.data(), static_cast<DWORD>(text.size()), &read, nullptr);
-    CloseHandle(file);
-    text.resize(read);
-    for (size_t at = 0; at < text.size();)
+    for (const ManifestLine& manifestLine : ReadManifest(path))
     {
-        size_t end = text.find('\n', at);
-        std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
-        at = end == std::string::npos ? text.size() : end + 1;
+        const std::string& line = manifestLine.text;
         if (line.empty() || line[0] == '#')
             continue;
         // <name> <donor> [<donor file joaat>=<own file joaat>]... (hex): the metadata files its model streams, swapped.
@@ -796,8 +785,11 @@ std::vector<AddonVehicle> Load(const std::wstring& path)
             words.push_back(line.substr(s, e == std::string::npos ? std::string::npos : e - s));
             w = e == std::string::npos ? line.size() : e;
         }
-        if (words.size() < 2)
+        if (words.size() < 2 || words[0].size() >= 60)
+        {
+            ReportBadLine(L"Vehicles", path, manifestLine);
             continue;
+        }
         AddonVehicle v;
         v.name = words[0];
         v.donor = words[1];
@@ -810,21 +802,19 @@ std::vector<AddonVehicle> Load(const std::wstring& path)
         }
         v.nameHash = ModelHash(v.name);
         v.donorHash = ModelHash(v.donor);
-        if (!v.name.empty() && v.name.size() < 60 && !v.donor.empty())
-            list.push_back(std::move(v));
+        list.push_back(std::move(v));
     }
     return list;
 }
 } // namespace
 
-void StartAddonVehicles(const std::wstring& path)
+void StartAddonVehicles(const std::wstring& path, const std::wstring& ownLookSwitch)
 {
     auto list = Load(path);
     if (list.empty())
         return;
     g_vehicles = new std::vector<AddonVehicle>(std::move(list));
-    std::wstring folder = path.substr(0, path.find_last_of(L"\\/") + 1);
-    g_ownLook = GetFileAttributesW((folder + L"opensix-vehicles-ownlook.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    g_ownLook = GetFileAttributesW(ownLookSwitch.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (g_ownLook)
         ModsLogLine(L"Vehicles: research switch on: addons with an asset of their own load their own model");
     if (HANDLE thread = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr))

@@ -10,12 +10,15 @@
 <p align="center">
   <a href="https://github.com/mybugga/OpenSix/actions/workflows/build.yml"><img src="https://github.com/mybugga/OpenSix/actions/workflows/build.yml/badge.svg" alt="Build"></a>
   <a href="https://github.com/mybugga/OpenSix/releases/latest"><img src="https://img.shields.io/github/v/release/mybugga/OpenSix?include_prereleases&label=download" alt="Download"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 licence"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D6" alt="Windows x64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
 </p>
 
 ![OpenSix browsing a GTA VI vehicle archive](docs/images/browser-gta6.png)
+
+**Using OpenSix?** Start with the [user guide](docs/user-guide/README.md): getting started, the "mods" folder and
+the GTA VI mod loader, troubleshooting, and the command line.
 
 ## What it is
 
@@ -66,8 +69,10 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 - **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a plugin for the
   larp runner (`xinput1_4.dll`, in the download and as its own `OpenSix-GTA6-Mod-Loader` zip) that reads the `mods`
   folder, loads `*.asi` plugins from the game's `asi` folder and adds addon peds and vehicles, a GTA V to GTA VI model
-  porter (**Tools > Port Model to GTA VI**, **Tools > Import GTA V Ped**) and a vehicle porter (beta, command line).
-  Results in game are experimental.
+  porter (**Tools > Port Model to GTA VI**, **Tools > Import GTA V Ped**), a vehicle porter (beta, **Tools > Port
+  Vehicle to GTA VI**), an animation importer (**Tools > Import Animations to GTA VI**: FBX, glTF, BVH, Unreal PSA
+  or GTA V clips onto Jason or Lucia, previewed before install) and addon sounds (**Tools > Addon Sounds for
+  GTA VI**). Each tool previews its result first. Results in game are experimental.
 - **Package installer** for `.oiv` packages (format 2.x for GTA V, 1.x for GTA IV, EFLC and Max Payne 3), with
   pre-flight checks and an installation log.
 - **Viewers and editors**
@@ -79,7 +84,8 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   - Text: XML, meta, PSO and RBF metadata as editable XML, GXT/GXT2/YLDB text tables, script disassembly, with syntax
     highlighting and search.
 - **openFormats** import and export (ODR, ODD, OFT, OTD, OBN, OAC, OXT and more) for working with 3D and texture tools.
-- **Command-line tool** (`OpenSix.Cli`) for listing, extracting and converting files in scripts.
+- **Command-line tool** (`opensix.exe`, in the download) for listing, extracting, converting and editing files in
+  scripts; see the [command-line guide](docs/user-guide/cli.md).
 - Light and dark themes, and an interface in 17 languages.
 
 ## Download
@@ -144,9 +150,10 @@ Set `OPENSIX_DATA_FOLDER` to a scratch folder to keep test or development runs a
 ```
 src/OpenSix.Core        Formats, crypto and archive I/O (no UI)
 src/OpenSix.App         WPF desktop app
-src/OpenSix.Cli         Command-line tool
+src/OpenSix.Cli         Command-line tool (opensix.exe)
 tests/OpenSix.Core.Tests
 plugins/                C++ game plugins: GTA V ASI loader, OpenSix.asi (mods folder), GTA VI mod loader, xmem.dll
+docs/user-guide/        The user guide
 docs/                   Feature checklist, release notes, licences and screenshots
 ```
 
@@ -167,7 +174,8 @@ OpenSix is **not** derived from OpenIV's code:
 
 ## Licence
 
-OpenSix is released under the [MIT licence](LICENSE). Third-party code and libraries keep their own licences; see
+OpenSix is released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0), since version 0.5.0; earlier
+versions were released under the MIT licence. Third-party code and libraries keep their own licences; see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Credits
@@ -176,7 +184,8 @@ OpenSix builds on the work of others: [forge9](https://github.com/nineforge0/for
 [bcdec](https://github.com/iOrange/bcdec) (block texture decoding), [MinHook](https://github.com/TsudaKageyu/minhook),
 [AvalonEdit](https://github.com/icsharpcode/AvalonEdit), [NLayer](https://github.com/naudio/NLayer),
 [NVorbis](https://github.com/NVorbis/NVorbis), [Concentus](https://github.com/lostromb/concentus) and
-[PCRE.NET](https://github.com/ltrzesniewski/pcre-net). GTA V `.ysc` decompilation uses your own copy of njames93's
+[PCRE.NET](https://github.com/ltrzesniewski/pcre-net). The GTA VI animation importer's retargeting, clip encoding and
+Unreal PSA reading are ported from the GTA-6-Webshooters converter (GPL-3.0). GTA V `.ysc` decompilation uses your own copy of njames93's
 [GTA V Script Decompiler](https://github.com/njames93/GTA-V-Script-Decompiler); it is not bundled.
 
 ## Disclaimer

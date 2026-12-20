@@ -9,7 +9,8 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 /// game's own archives).</param>
 /// <param name="Location">The entry: its index in <see cref="Archive"/>, or the nested archive's index there and the entry's in it.</param>
 /// <param name="Name">The entry's name, for people.</param>
-/// <param name="Data">The new contents, relative to the mods folder (kept so the edit can be written again).</param>
+/// <param name="Data">The new contents, relative to the mods folder (<see cref="Gta6ModsPaths.EditData"/>, kept so the edit
+/// can be written again).</param>
 /// <param name="Flags">A resource's page flags (its section sizes); null for a file.</param>
 /// <param name="At">Where the contents were appended to the archive file (an offset in it).</param>
 /// <param name="Line">The redirect line the larp plugin applies (<see cref="Rpf9Redirect.ToLine"/>).</param>
@@ -19,15 +20,16 @@ public sealed record Gta6ModsEdit(string Archive, int[] Location, string Name, s
 /// <summary>
 /// The user's replacements of files in GTA VI archive copies in the "mods" folder, made with no size limit and without
 /// rewriting the archive's table: the new contents are appended to the copy and the larp plugin points the entry at them
-/// once the game mounts the archive (<see cref="Rpf9Redirect"/>). Listed in <c>mods\opensix-edits.json</c>, with each
-/// edit's contents in <c>mods\opensix-edits\</c>, so they outlive the addon installer, which cuts packs.rpf back and
-/// rewrites the redirect manifest each time (<see cref="Reapply"/> puts them back).
+/// once the game mounts the archive (<see cref="Rpf9Redirect"/>). Listed in <see cref="Gta6ModsPaths.Edits"/>, with each
+/// edit's contents in <see cref="Gta6ModsPaths.EditData"/>, and in their own manifest file (owner <see cref="Owner"/>, loaded
+/// last so the user's edits win). A tool that rebuilds an archive moves the edits' data out of its way and back
+/// (<see cref="Gta6ModsRewind"/>), which updates this list (<see cref="Moved"/>).
 /// </summary>
 public static class Gta6ModsEdits
 {
-    public const string ListName = "opensix-edits.json";
-    public const string DataFolder = "opensix-edits";
-    public const string Group = "edits";
+    public const string ListName = Gta6ModsPaths.Edits;
+    public const string DataFolder = Gta6ModsPaths.EditData;
+    public const string Owner = "edits";
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -37,8 +39,22 @@ public static class Gta6ModsEdits
         return File.Exists(path) ? JsonSerializer.Deserialize<List<Gta6ModsEdit>>(File.ReadAllText(path), Json) ?? [] : [];
     }
 
-    static void Save(string modsFolder, IEnumerable<Gta6ModsEdit> edits) =>
+    static void Save(string modsFolder, IEnumerable<Gta6ModsEdit> edits)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(modsFolder, ListName))!);
         File.WriteAllText(Path.Combine(modsFolder, ListName), JsonSerializer.Serialize(edits.ToList(), Json));
+    }
+
+    /// <summary>Writes the edits' manifest file from the list (none when there are no edits).</summary>
+    public static void WriteManifest(string modsFolder) =>
+        Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Edits, Owner, [new Rpf9ManifestSection(Owner, [.. Load(modsFolder).Select(edit => edit.Line)])]);
+
+    /// <summary>Another tool moved edits' data (old line -> new line and where the data is now in its archive file).</summary>
+    public static void Moved(string modsFolder, IReadOnlyDictionary<string, (string Line, long At)> moved)
+    {
+        var edits = Load(modsFolder).Select(edit => moved.TryGetValue(edit.Line, out var now) ? edit with { Line = now.Line, At = now.At } : edit).ToList();
+        Save(modsFolder, edits);
+    }
 
     /// <summary>
     /// Replaces an entry of an archive copy in the mods folder: <paramref name="data"/> is appended to the copy and the
@@ -49,6 +65,7 @@ public static class Gta6ModsEdits
     public static (Gta6ModsEdit Edit, string? Note) Replace(string modsFolder, string archivePath, IReadOnlyList<int> location, byte[] data,
         Rpf9Keys keys, ulong? flags = null, uint? kind = null)
     {
+        Gta6ModsLayout.Prepare(modsFolder);
         string full = Path.GetFullPath(archivePath), archive = Path.GetRelativePath(modsFolder, full);
         var (redirect, at, name, usedFlags, note) = Build(full, keys, location, data, flags, kind);
         var edits = Load(modsFolder).Where(e => !(string.Equals(e.Archive, archive, StringComparison.OrdinalIgnoreCase) && e.Location.SequenceEqual(location))).ToList();
@@ -59,40 +76,8 @@ public static class Gta6ModsEdits
         edits.Add(edit);
         Save(modsFolder, edits);
         DeleteUnused(modsFolder, edits);
-        Rpf9Redirect.Save(modsFolder, [redirect]);
+        WriteManifest(modsFolder);
         return (edit, note);
-    }
-
-    /// <summary>
-    /// The redirects of every edit, for the addon installer's manifest: an edit whose appended contents are gone (its
-    /// archive was cut back or restored below <see cref="Gta6ModsEdit.At"/>) is written again.
-    /// </summary>
-    public static IReadOnlyList<Rpf9Redirect> Reapply(string modsFolder, Rpf9Keys keys, List<string>? log = null)
-    {
-        var edits = Load(modsFolder).ToList();
-        var redirects = new List<Rpf9Redirect>();
-        for (int i = 0; i < edits.Count; i++)
-        {
-            var edit = edits[i];
-            string archive = Path.Combine(modsFolder, edit.Archive), dataFile = Path.Combine(modsFolder, edit.Data);
-            if (!File.Exists(archive) || !File.Exists(dataFile))
-            {
-                log?.Add($"{edit.Name}: its archive or contents are missing; the edit is dropped.");
-                edits.RemoveAt(i--);
-                continue;
-            }
-            if (Rpf9Redirect.DataEnd(archive) > edit.At)
-            {
-                redirects.Add(Rpf9Redirect.Parse(edit.Line));
-                continue;
-            }
-            var (redirect, at, _, _, _) = Build(archive, keys, edit.Location, File.ReadAllBytes(dataFile), edit.Flags, edit.Kind);
-            edits[i] = edit with { At = at, Line = redirect.ToLine() };
-            redirects.Add(redirect);
-            log?.Add($"{edit.Name}: written again in {edit.Archive}.");
-        }
-        Save(modsFolder, edits);
-        return redirects;
     }
 
     /// <summary>The edit of an entry, if it has one.</summary>
@@ -108,9 +93,7 @@ public static class Gta6ModsEdits
         var edits = Load(modsFolder).Where(e => e != edit && !(e.Archive == edit.Archive && e.Location.SequenceEqual(edit.Location))).ToList();
         Save(modsFolder, edits);
         DeleteUnused(modsFolder, edits);
-        string manifest = Path.Combine(modsFolder, Rpf9Redirect.ManifestName);
-        if (File.Exists(manifest))
-            File.WriteAllLines(manifest, File.ReadAllLines(manifest).Where(line => line != edit.Line));
+        WriteManifest(modsFolder);
     }
 
     static void DeleteUnused(string modsFolder, List<Gta6ModsEdit> edits)
