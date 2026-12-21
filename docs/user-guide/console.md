@@ -4,6 +4,8 @@ OpenSix's GTA VI plugin (the mods support beside larp.exe or vodka.exe) can add 
 over the top of the screen, where you type commands to spawn vehicles, peds and objects, give weapons, teleport, change
 the time and weather, and check whether a model is in the game.
 
+![The in-game console completing a spawn command with addon vehicle names](../images/console-gta6.jpg)
+
 ## Turning it on
 
 When you install mods support, OpenSix asks which key opens the console. The suggested key is **`** (the key left of 1);

@@ -4,7 +4,8 @@
 
 <p align="center">
   <b>An open-source, OpenIV-style modding toolkit and mod loader for Rockstar's RAGE-engine games.</b><br>
-  Browse, view, extract and edit the archives of GTA VI, GTA V, GTA IV, Red Dead Redemption 2 and Max Payne 3.
+  Browse, view, extract and edit the archives of GTA VI, GTA V, GTA IV, Red Dead Redemption 2 and Max Payne 3,<br>
+  and bring GTA V vehicles, peds, models and animations into GTA VI.
 </p>
 
 <p align="center">
@@ -18,7 +19,7 @@
 ![OpenSix browsing a GTA VI vehicle archive](docs/images/browser-gta6.png)
 
 **Using OpenSix?** Start with the [user guide](docs/user-guide/README.md): getting started, the "mods" folder and
-the GTA VI mod loader, troubleshooting, and the command line.
+the GTA VI mod loader, the in-game console, troubleshooting, and the command line.
 
 ## What it is
 
@@ -26,11 +27,77 @@ OpenSix is a desktop app for Windows that opens the archives Rockstar's RAGE-eng
 files inside them: models, textures, animations, audio, text tables and metadata. It works the way OpenIV does: a
 folder tree and file list over the game folder, read-only by default, an **Edit mode** for changing archives in place,
 a **mods folder** so the original game files stay untouched, an **ASI manager** and an **`.oiv` package installer**.
-For GTA VI it also comes with the **OpenSix mod loader**, which loads the mods folder, ASI plugins, addon peds and
-addon vehicles.
+For GTA VI it also comes with the **OpenSix mod loader** and tools that port GTA V vehicles, peds and any 3D model,
+import animations and sounds, and share the result as one `.o6mod` file; see [GTA VI modding](#gta-vi-modding).
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.
+
+## GTA VI modding
+
+GTA VI runs on PC through larp or VODKA. The OpenSix mod loader (`xinput1_4.dll`, installed from **Tools > ASI
+Manager**) loads the game's `mods` folder, the `*.asi` plugins in its `asi` folder, and the peds, vehicles, animations
+and sounds the tools below install. Each tool shows its result before anything is installed, and everything it installs
+can be uninstalled again. These tools are experimental: how a port looks in game varies by model.
+
+### Vehicle porter (beta)
+
+**Tools > Port Vehicle to GTA VI** turns a GTA V vehicle (its `.yft` files, their folder, a `dlc.rpf` or a `.zip`) into an
+addon vehicle built on the GTA VI vehicle that fits it best (wheels, seat and steering wheel). Blender bakes its
+materials, the preview shows the finished body with its textures, and installed vehicles can be previewed, uninstalled
+or saved as a pack to share.
+
+| | |
+|---|---|
+| ![A ported BMW M4 in the vehicle porter's preview](docs/images/vehicle-porter-gta6.png) | ![The ported BMW M4 driving in GTA VI](docs/images/vehicle-port-ingame-drive.jpg) |
+| The vehicle porter, previewing a ported BMW M4 | The same M4 on the road in GTA VI |
+| ![The ported BMW M4 with its trunk open](docs/images/vehicle-port-ingame-trunk.jpg) | ![The ported BMW M4 with its doors, hood and trunk open](docs/images/vehicle-port-ingame-open.jpg) |
+| Trunk, lamps and badges in game | Doors, hood and trunk open on their own hinges |
+
+### Peds and any 3D model
+
+**Tools > Port Model to GTA VI** ports GTA V peds (their folder, their `.ydd`, `.ytd` and `.yft` files or a `dlc.rpf`) and
+any model file: FBX, glTF/GLB, VRM, .blend, OBJ, Collada, USD, 3DS, PLY or STL, rigged or not. A model's own skeleton is
+matched to GTA V's by its bone names (Mixamo, Unreal, VRoid, Rigify, Daz, Character Creator, Biped, MMD and more); a
+model without one gets a new skeleton with skin weights from the auto-rigger. Ported peds spawn as addon peds.
+
+![A glTF model fitted to GTA VI in the model porter's Advanced Port tab](docs/images/model-porter-gta6.png)
+
+### Animations
+
+**Tools > Import Animations to GTA VI** puts FBX, DAE, glTF/GLB, BVH, Unreal PSA or GTA V `.ycd` animations onto Jason or
+Lucia as one clip dictionary. Mixamo, HumanIK / Rokoko, Unreal, Biped, CMU and GTA rigs map by bone name, every clip
+plays on the ped before you install it, and installed clips show in the in-game menu under **Animations > Addons**.
+
+![GTA V nightclub dances playing on Jason in the animation importer](docs/images/animation-importer-gta6.png)
+
+### Addon sounds
+
+**Tools > Addon Sounds for GTA VI** adds new wave banks, registers them in the game's audio config and makes the sounds
+in them playable by name.
+
+### Mod packages (`.o6mod`)
+
+A whole mod fits in one `.o6mod` file: ped and vehicle packs, replacements of game files, textures, animation
+dictionaries and ASI plugins. Players install it with a double-click or by dropping it on OpenSix. The installer says in
+plain words what the package installs, warns when it holds ASI plugins and checks it against the player's game first; a
+failed or cancelled install takes out what it had put in, and **Tools > Installed GTA VI packages** uninstalls it again.
+Packages are made in **Tools > GTA VI package builder**, and the vehicle porter's **Add to package** puts a ported
+vehicle straight into it.
+
+| | |
+|---|---|
+| ![A vehicle package in the GTA VI package builder](docs/images/package-builder-gta6.png) | ![The same package in the Package Installer](docs/images/package-installer-gta6.png) |
+| Package builder: details, icon, licence, items, and a check against your own game | Package installer: what the package installs, checked before anything changes |
+
+### In-game console
+
+The mod loader can add a drop-down console over the game, opened with the key left of 1 or one you choose: spawn
+vehicles, peds and objects, give weapons, teleport, set the time and weather, check whether a model is in the game, try
+installed animations and sounds, and read the mod loader's status and log. It has Tab completion, hints as you type,
+history, binds and aliases. See the [console guide](docs/user-guide/console.md).
+
+![The in-game console completing a spawn command with addon vehicle names](docs/images/console-gta6.jpg)
 
 ## Previews
 
@@ -52,7 +119,7 @@ keys: everything is read from your own copy of the game.
 | Red Dead Redemption 2 | PC | RPF8 | Browse nested archives, search, extract; textures, audio, metadata and YLDB text tables |
 | GTA IV / Episodes from Liberty City | PC | IMG3, RPF2, RPF3 | Browse, search, extract, edit; GXT text, textures, models, animations, collisions, `.oiv` 1.x packages |
 | Max Payne 3 | PC | RPF4 | Browse, search, extract, edit; textures, models, audio, text |
-| GTA VI | Xbox Series | RPF9 | Browsing and extraction, viewers for some formats; experimental: mods folder, in-place archive editing, GTA V model import |
+| GTA VI | Xbox Series | RPF9 | Browse and extract; textures, models, audio, animations and more open in viewers; experimental: mods folder, in-place archive editing, the [GTA VI mod loader and tools](#gta-vi-modding) (vehicle, ped and model porters, animation and sound import, `.o6mod` packages, in-game console) |
 
 The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and what is still missing for each game.
 
@@ -66,16 +133,10 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   plugin while the originals stay untouched.
 - **ASI Manager**: installs OpenSix's own open-source ASI loader (`dinput8.dll` for GTA V Legacy, `version.dll` for
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
-- **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a plugin for the
-  larp runner (`xinput1_4.dll`, in the download and as its own `OpenSix-GTA6-Mod-Loader` zip) that reads the `mods`
-  folder, loads `*.asi` plugins from the game's `asi` folder, adds addon peds and vehicles and can add an in-game
-  console, a model porter for GTA V peds and any model file, rigged or not (**Tools > Port Model to GTA VI**,
-  **Tools > Import GTA V Ped**), a vehicle porter (beta, **Tools > Port Vehicle to GTA VI**), an animation importer
-  (**Tools > Import Animations to GTA VI**: FBX, glTF, BVH, Unreal PSA or GTA V clips onto Jason or Lucia, previewed
-  before install) and addon sounds (**Tools > Addon Sounds for GTA VI**). Each tool previews its result first.
-  Results in game are experimental.
-- **GTA VI mod packages** (`.o6mod`): one file that installs with a double-click and uninstalls again, made with
-  **Tools > GTA VI package builder** and listed in **Tools > Installed GTA VI packages**.
+- **GTA VI modding** (experimental): a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives,
+  the OpenSix mod loader for larp and VODKA (in the download and as its own `OpenSix-GTA6-Mod-Loader` zip), porters for
+  GTA V vehicles, peds and any 3D model, animation and sound import, `.o6mod` packages and an in-game console. See
+  [GTA VI modding](#gta-vi-modding).
 - **Package installer** for `.oiv` packages (format 2.x for GTA V, 1.x for GTA IV, EFLC and Max Payne 3), with
   pre-flight checks and an installation log.
 - **Viewers and editors**
