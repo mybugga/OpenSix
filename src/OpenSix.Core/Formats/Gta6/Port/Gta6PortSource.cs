@@ -42,7 +42,10 @@ public static class Gta6PortSource
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex ComponentTexture = new(@"^(?:(?<ped>.+)\^)?(?<name>(?:head|berd|hair|uppr|lowr|hand|feet|teef|accs|task|decl|jbib)_(?:diff|normal|spec)_\d{3}.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static readonly string[] ModelExtensions = [".fbx", ".obj", ".glb", ".gltf"];
+    /// <summary>The model files the porter imports (through Blender), rigged or not.</summary>
+    public static readonly string[] ModelExtensions = [".fbx", ".glb", ".gltf", ".vrm", ".blend", ".obj", ".dae", ".usd", ".usda", ".usdc", ".usdz", ".3ds", ".ply", ".stl"];
+    /// <summary>The model files Blender no longer imports: OpenSix reads them into a .blend first (import_legacy.py).</summary>
+    public static readonly string[] LegacyExtensions = [".dae", ".3ds"];
     static readonly string[] PedExtensions = [".ydd", ".ytd", ".yft", ".ymt"];
 
     static Dictionary<uint, string>? componentNames;
@@ -74,7 +77,7 @@ public static class Gta6PortSource
             return new Gta6PreparedSource(Gta6PortSourceKind.Packs, [], packs, [$"{packs.Count} model pack(s) to install."]);
         var model = dropped.FirstOrDefault(p => File.Exists(p) && ModelExtensions.Contains(Path.GetExtension(p).ToLowerInvariant()));
         if (model != null)
-            return new Gta6PreparedSource(Gta6PortSourceKind.Model, [], [model], [$"A model file: {Path.GetFileName(model)} (imported with Blender; its bones should have GTA V names)."]);
+            return new Gta6PreparedSource(Gta6PortSourceKind.Model, [], [model], [$"A model file: {Path.GetFileName(model)} (imported with Blender; its skeleton is matched to GTA V's by its bones' names, or made when it has none)."]);
 
         // Everything else: gather the ped files (archives extracted) into one place, then find the peds.
         string gathered = Path.Combine(work, "dropped");

@@ -26,6 +26,10 @@ opensix gta6 port-auto "C:\Downloads\my-ped" --install
 opensix gta6 pack-list
 opensix gta6 pack-uninstall <name>
 
+# Give any model file (FBX, glTF, VRM, .blend, OBJ, Collada, USD, 3DS, PLY, STL) GTA V's skeleton, rigged or not,
+# and check it in Blender (docs/formats/gta6-model-import.md)
+opensix gta6 rig-model character.fbx --out .\character-rig
+
 # Import animations onto Jason as one dictionary, into the mods folder
 opensix gta6 import-anim dance.fbx walk.bvh --dict my_moves --install
 
@@ -35,7 +39,7 @@ opensix gta6 blender-check
 
 ## Vehicle porter (beta)
 
-`opensix gta6 vehicle-port <model.yft|folder> --install` ports a GTA V vehicle onto the GTA VI vehicle that fits it best.
+`opensix gta6 vehicle-port <model.yft|folder|dlc.rpf|.zip> --install` ports a GTA V vehicle onto the GTA VI vehicle that fits it best.
 Results vary by model: some come out with flickering detail (cab, underbody, dashboard), wrong lamp colours, the game's
 own wheels, or the donor's name. Close the game before installing (`vehicle-install`) or removing (`vehicle-uninstall`)
 a vehicle.

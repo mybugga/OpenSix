@@ -198,8 +198,8 @@ public static class Gta6AddonInstaller
                 cancellation.ThrowIfCancellationRequested();
                 string relative = string.Format(CultureInfo.InvariantCulture, Gta6AddonParts.PedTextureShard, shard.Key);
                 string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative);
-                if (!File.Exists(copy + Gta6AddonParts.BeforeAddonsSuffix))
-                    File.Copy(copy, copy + Gta6AddonParts.BeforeAddonsSuffix);
+                if (Gta6ModsPaths.TextureBackup(modsFolder, relative, Gta6AddonParts.BeforeAddonsSuffix) is var pristine && !File.Exists(pristine))
+                    File.Copy(copy, pristine);
                 long before = Gta6AddonParts.DataStart(copy);
                 var list = shard.Select(t => (Rpf9Names.Hash(t.Texture.Name), t.Pack.Read(t.Texture.File), t.Texture.Width, t.Texture.Height)).ToList();
                 log.AddRange(Gta6TexturePack.AddTextures(copy, list, normals));
@@ -210,7 +210,8 @@ public static class Gta6AddonInstaller
                         ? slot with { Offset = slot.Offset + shift } : slot)];
                     importManifest.Save(modsFolder);
                 }
-                File.WriteAllText(copy + Gta6AddonParts.AddonShiftSuffix, string.Create(CultureInfo.InvariantCulture, $"{before} {Gta6AddonParts.DataStart(copy) - before}"));
+                File.WriteAllText(Gta6ModsPaths.TextureBackup(modsFolder, relative, Gta6AddonParts.AddonShiftSuffix),
+                    string.Create(CultureInfo.InvariantCulture, $"{before} {Gta6AddonParts.DataStart(copy) - before}"));
             }
             progress?.Report(new("Registering the textures", 0.75));
             using (var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys))

@@ -101,6 +101,7 @@ public sealed class Gta6ModsRewind : IDisposable
         string folder = Path.Combine(modsFolder, Gta6ModsPaths.Rewind);
         var moved = new Dictionary<string, Dictionary<string, string>>();
         var editsMoved = new Dictionary<string, (string Line, long At)>();
+        var editOwners = Gta6ModsEdits.Owners(modsFolder);
         foreach (var shared in journal.Survivors.GroupBy(s => s.Blob).OrderBy(g => g.First().Start))
         {
             var first = shared.First();
@@ -114,7 +115,7 @@ public sealed class Gta6ModsRewind : IDisposable
                 if (!moved.TryGetValue(survivor.Owner, out var lines))
                     moved[survivor.Owner] = lines = [];
                 lines[survivor.Line] = line;
-                if (survivor.Owner == Gta6ModsEdits.Owner)
+                if (survivor.Owner == Gta6ModsEdits.Owner || editOwners.Contains(survivor.Owner))
                     editsMoved[survivor.Line] = (line, at);
             }
         }

@@ -16,6 +16,7 @@
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
 #include "larp_asi.h"
+#include "larp_console.h"
 #include "larp_redirects.h"
 #include "larp_status.h"
 #include "larp_vehicles.h"
@@ -139,6 +140,29 @@ std::wstring PickExisting(const std::wstring& current, const std::wstring& legac
 {
     return !IsFile(current) && IsFile(legacy) ? legacy : current;
 }
+
+// Where this plugin runs from (beside the runner's exe) and its version, written into the mods folder at every start,
+// so OpenSix finds an install it didn't make itself (mods\opensix\state\loader.txt, read by ModsFolder).
+void RecordLoader(const std::wstring& mods, const std::wstring& runnerFolder)
+{
+    std::wstring state = mods + L"\\opensix\\state";
+    CreateDirectoryW((mods + L"\\opensix").c_str(), nullptr);
+    CreateDirectoryW(state.c_str(), nullptr);
+    wchar_t text[MAX_PATH * 2 + 64];
+    int length = swprintf_s(text, L"folder=%s\r\nversion=%d.%d.%d\r\n", runnerFolder.c_str(),
+        OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH);
+    if (length <= 0)
+        return;
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
+    std::string utf8(static_cast<size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, length, utf8.data(), bytes, nullptr, nullptr);
+    HANDLE file = CreateFileW((state + L"\\loader.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+    CloseHandle(file);
+}
 } // namespace
 
 void ModsAttach()
@@ -203,6 +227,7 @@ void ModsAttach()
     }
     if (IsFolder(game + L"\\asi"))
         StartAsiLoader(game + L"\\asi", logs + L"\\opensix-asi.log");
+    StartConsole(game, logs);
     if (!IsFolder(game + L"\\mods"))
     {
         ModsLogLine(L"There is no mods folder at %s\\mods, so nothing is redirected", game.c_str());
@@ -211,6 +236,7 @@ void ModsAttach()
         return;
     }
     StatusSet(L"mods", game + L"\\mods");
+    RecordLoader(game + L"\\mods", bin);
     if (!StartModsRedirect(game, logs + L"\\opensix-mods.log", L"OpenSix mods for larp", false))
         StatusProblem(L"The plugin could not hook the game's file reads, so the files in \"mods\" are not used.");
     // Prepare the additions before installing the mount hooks. Additions-only manifests also need these hooks.

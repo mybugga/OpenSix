@@ -17,7 +17,7 @@ public sealed record Gta6ImportedClip(string Name, string Source, int Frames, fl
 /// </summary>
 public static class Gta6AnimationImporter
 {
-    public const string CatalogName = "opensix-animation-addons.json";
+    public const string CatalogName = Port.Gta6ModsPaths.AnimationCatalog;
     /// <summary>The start of an installed dictionary's manifest owner (<c>anim &lt;dictionary&gt;</c>).</summary>
     public const string GroupPrefix = "anim ";
 
@@ -140,6 +140,28 @@ public static class Gta6AnimationImporter
         return log;
     }
 
+    /// <summary>
+    /// Takes an installed dictionary out of a larp mods folder: its data out of anim.rpf (other dictionaries' data after it
+    /// moved back in its place by <see cref="Port.Gta6ModsRewind"/>), its manifest file, and its clips out of the menu's
+    /// animation catalog.
+    /// </summary>
+    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, string dictionary)
+    {
+        var log = new List<string>(Port.Gta6ModsLayout.Prepare(modsFolder));
+        string anim = Path.Combine(modsFolder, "anim.rpf"), owner = GroupPrefix + dictionary;
+        if (File.Exists(anim))
+        {
+            using var rewind = Port.Gta6ModsRewind.Begin(modsFolder, keys, anim, o => o == owner);
+            Rpf9Manifest.Remove(modsFolder, owner);
+            rewind.Finish();
+        }
+        else
+            Rpf9Manifest.Remove(modsFolder, owner);
+        WriteCatalog(modsFolder, dictionary, []);
+        log.Add($"Took {dictionary} out of anim.rpf and {CatalogName}.");
+        return log;
+    }
+
     // The nested archive to add to: the one named, else the one an earlier version (or the catalog's other dictionaries) went
     // to, else the first clip archive. The dictionary must not collide with a stock entry there.
     static (ulong Id, long Offset, uint Entries) ChooseArchive(string anim, Rpf9Keys keys, string? nestedArchive, ulong? previous, ulong nameHash,
@@ -191,6 +213,8 @@ public static class Gta6AnimationImporter
     static void WriteCatalog(string modsFolder, string dictionary, IReadOnlyList<(string Clip, string Label)> clips)
     {
         string path = Path.Combine(modsFolder, CatalogName);
+        if (!File.Exists(path) && clips.Count == 0)
+            return;
         var root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new JsonObject() : new JsonObject();
         var animations = root["animations"]?.AsArray() ?? new JsonArray();
         var kept = animations.Where(a => a?["dictionary"]?.GetValue<string>() != dictionary).Select(a => a!.DeepClone()).ToList();
@@ -200,6 +224,7 @@ public static class Gta6AnimationImporter
         foreach (var (clip, label) in clips)
             list.Add(new JsonObject { ["dictionary"] = dictionary, ["clip"] = clip, ["label"] = label });
         root["animations"] = list;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 }

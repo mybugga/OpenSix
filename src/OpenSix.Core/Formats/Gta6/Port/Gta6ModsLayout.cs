@@ -25,7 +25,12 @@ public static class Gta6ModsLayout
         ("opensix-vehicles.txt", Gta6ModsPaths.VehicleNames),
         ("opensix-watch.txt", Gta6ModsPaths.Dev + @"\watch.txt"),
         ("opensix-vehicles-ownlook.txt", Gta6ModsPaths.Dev + @"\vehicles-ownlook.txt"),
+        ("opensix-animation-addons.json", Gta6ModsPaths.AnimationCatalog),
+        ("opensix-asset-addons.json", Gta6ModsPaths.AssetCatalog),
     ];
+
+    // The ped installer's records beside its texture database copies (moved under backups\ttdb).
+    static readonly string[] TextureBackupSuffixes = [Gta6AddonParts.BeforeAddonsSuffix, Gta6AddonParts.AddonShiftSuffix];
 
     static readonly (string From, string To)[] MovedFolders =
     [
@@ -45,7 +50,16 @@ public static class Gta6ModsLayout
         Directory.Exists(modsFolder) && (File.Exists(Path.Combine(modsFolder, LegacyManifest))
             || MovedFiles.Any(m => File.Exists(Path.Combine(modsFolder, m.From)))
             || MovedFolders.Any(m => Directory.Exists(Path.Combine(modsFolder, m.From)))
-            || Directory.EnumerateFiles(modsFolder, LegacyManifest + ".bak*").Any());
+            || Directory.EnumerateFiles(modsFolder, LegacyManifest + ".bak*").Any()
+            || LooseTextureBackups(modsFolder).Any());
+
+    static IEnumerable<string> LooseTextureBackups(string modsFolder)
+    {
+        string data = Path.Combine(modsFolder, "data");
+        return Directory.Exists(data)
+            ? TextureBackupSuffixes.SelectMany(suffix => Directory.EnumerateFiles(data, "*" + suffix, SearchOption.AllDirectories))
+            : [];
+    }
 
     /// <summary>Moves the files and splits the old manifest. Safe to run again.</summary>
     public static IReadOnlyList<string> Migrate(string modsFolder)
@@ -71,6 +85,13 @@ public static class Gta6ModsLayout
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Move(source, target, overwrite: true);
             log.Add($"{from} moved to {to}.");
+        }
+        foreach (string file in LooseTextureBackups(modsFolder).ToList())
+        {
+            string relative = Path.GetRelativePath(modsFolder, file);
+            string suffix = TextureBackupSuffixes.First(s => relative.EndsWith(s, StringComparison.OrdinalIgnoreCase));
+            File.Move(file, Gta6ModsPaths.TextureBackup(modsFolder, relative[..^suffix.Length], suffix), overwrite: true);
+            log.Add($"{relative} moved to {Gta6ModsPaths.Backups}\\ttdb\\.");
         }
         RewritePaths(Path.Combine(modsFolder, Gta6ModsPaths.PedState), "packs");
         RewritePaths(Path.Combine(modsFolder, Gta6ModsPaths.VehicleState), "vehicles");

@@ -126,6 +126,28 @@ public sealed class Gta6TexturePack
     /// <summary>Name hashes, in index order (sorted).</summary>
     public IReadOnlyList<ulong> Hashes => hashes;
 
+    /// <summary>
+    /// The bytes of the file holding a texture's data: the blocks its pages are stored in. Replacing the texture
+    /// (<see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int, List{ValueTuple{long, long}})"/>) writes only
+    /// there, so a copy of them puts the texture back.
+    /// </summary>
+    public (long Offset, long Length) StoredRange(ulong hash)
+    {
+        var entry = Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(Path)}.");
+        var format = entry.DxgiFormat is 95 or 96 ? TextureFormat.BC6H : TextureDictionary.FromDxgi(entry.DxgiFormat, $"0x{hash:X16}");
+        var probe = new Texture { Name = "", Width = 1, Height = 1, Levels = 1, Stride = 0, Format = format, Data = [] };
+        int unit = probe.IsBlockCompressed ? probe.BlockSize : probe.BytesPerPixel;
+        var layout = new Gta6SwizzleLayout(entry.Width, entry.Height, entry.Depth, entry.Levels, unit, probe.IsBlockCompressed, entry.Dimension == 3, entry.Tiles64K);
+        long first = entry.Page, end = first + (layout.TotalSize + PageSize - 1) / PageSize;
+        int firstBlock = Array.BinarySearch(blockPages, first);
+        if (firstBlock < 0)
+            firstBlock = ~firstBlock - 1;
+        int endBlock = firstBlock;
+        while (endBlock < blockPages.Length - 1 && blockPages[endBlock] < end)
+            endBlock++;
+        return (blockOffsets[firstBlock], blockOffsets[endBlock] - blockOffsets[firstBlock]);
+    }
+
     // a: 0-13 width - 1, 14-27 height - 1, 28-31 mips kept with the tail, 32-34 mips streamed on their own (the mip count is
     // their sum), 35-41 DXGI format, 42-52 depth - 1, 53-54 dimension, 55 array, 56-58 streaming layout. b: 0-20 first page,
     // 21-40 the sizes of the streamed parts, 51-52 streaming layout. The game uses 64 KB blocks when both layouts are zero.

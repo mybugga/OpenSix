@@ -47,7 +47,11 @@ public static class Gta6MeshDecimator
     /// coordinates of more than one island) is never collapsed away, and a corner moved onto such a place takes the vertex
     /// of its own island there: a moved corner otherwise takes the place's first vertex, whatever its island, and a livery's
     /// faces then stretched across the decal map's other islands (white zig-zags over the police Mustang's black flanks at
-    /// buffalo6_mid's coarser level, 2026-12-16).
+    /// buffalo6_mid's coarser level, 2026-12-16). A face whose three corners share one texture coordinate (a flat colour's
+    /// swatch in the colour map) cuts no layout: its places collapse freely and it keeps its own coordinate wherever its
+    /// corners go. Counted as seams, the swatches (a face each, of its own shade) held kim4's cabin trim at a third of the
+    /// reduction asked; left to take the place's first vertex, a third of its _hi trim faces stretched across the swatch
+    /// strip, dark to light, and drew as grey, white and black shards (2026-12-20).
     /// </summary>
     public static Gta6VehiclePart Decimate(Gta6VehiclePart part, int target, bool keepSeams = false)
     {
@@ -73,21 +77,40 @@ public static class Gta6MeshDecimator
             welded[v] = w;
         }
         int count = positions.Count;
-        // (keepSeams: the places where the layout is cut, and each face corner's own vertex.)
+        // (keepSeams: the swatch faces, the places where the layout is cut, and each face corner's own vertex. A place where
+        // swatches meet an island is a seam too: an island's corner moved there would find no vertex of its island.)
         var seam = new bool[count];
         int[]? cornerVertex = null;
+        bool[]? swatch = null;
         if (keepSeams)
         {
+            swatch = new bool[faceCount];
             var first = new int[count];
+            var onSwatch = new bool[count];
+            var onIsland = new bool[count];
             Array.Fill(first, -1);
-            for (int v = 0; v < part.Positions.Length; v++)
+            for (int f = 0; f < faceCount; f++)
             {
-                int w = welded[v];
-                if (first[w] < 0)
-                    first[w] = v;
-                else if (Vector2.DistanceSquared(part.TexCoords[first[w]], part.TexCoords[v]) > 1e-10f)
-                    seam[w] = true;
+                var uv = part.TexCoords[part.Indices[f * 3]];
+                swatch[f] = Vector2.DistanceSquared(uv, part.TexCoords[part.Indices[f * 3 + 1]]) <= 1e-10f
+                    && Vector2.DistanceSquared(uv, part.TexCoords[part.Indices[f * 3 + 2]]) <= 1e-10f;
+                for (int k = 0; k < 3; k++)
+                {
+                    int v = part.Indices[f * 3 + k], w = welded[v];
+                    if (swatch[f])
+                    {
+                        onSwatch[w] = true;
+                        continue;
+                    }
+                    onIsland[w] = true;
+                    if (first[w] < 0)
+                        first[w] = v;
+                    else if (Vector2.DistanceSquared(part.TexCoords[first[w]], part.TexCoords[v]) > 1e-10f)
+                        seam[w] = true;
+                }
             }
+            for (int w = 0; w < count; w++)
+                seam[w] |= onSwatch[w] && onIsland[w];
             cornerVertex = (int[])part.Indices.Clone();
         }
         var faces = new int[faceCount * 3];          // welded corners
@@ -246,8 +269,10 @@ public static class Gta6MeshDecimator
         }
 
         // The faces left, on the part's own vertices: a corner whose place survived keeps its vertex (its normal and texture
-        // coordinates), one moved onto another place takes that place's first vertex.
-        var map = new Dictionary<int, int>();
+        // coordinates), one moved onto another place takes that place's first vertex. A swatch face's corners take its own
+        // coordinate (a vertex of their place split off for it where another swatch's face has the place's vertex).
+        var map = new Dictionary<(int Vertex, Vector2 Uv), int>();
+        var order = new List<(int Vertex, Vector2 Uv)>();
         var indices = new List<int>();
         for (int f = 0; f < faceCount; f++)
         {
@@ -258,17 +283,20 @@ public static class Gta6MeshDecimator
                 int original = part.Indices[f * 3 + k];
                 int vertex = cornerVertex != null ? cornerVertex[f * 3 + k]
                     : welded[original] == faces[f * 3 + k] ? original : representative[faces[f * 3 + k]];
-                if (!map.TryGetValue(vertex, out int n))
-                    map[vertex] = n = map.Count;
+                var corner = (vertex, swatch?[f] == true ? part.TexCoords[original] : part.TexCoords[vertex]);
+                if (!map.TryGetValue(corner, out int n))
+                {
+                    map[corner] = n = order.Count;
+                    order.Add(corner);
+                }
                 indices.Add(n);
             }
         }
-        var order = map.OrderBy(e => e.Value).Select(e => e.Key).ToArray();
         return part with
         {
-            Positions = [.. order.Select(v => part.Positions[v])],
-            Normals = [.. order.Select(v => part.Normals[v])],
-            TexCoords = [.. order.Select(v => part.TexCoords[v])],
+            Positions = [.. order.Select(c => part.Positions[c.Vertex])],
+            Normals = [.. order.Select(c => part.Normals[c.Vertex])],
+            TexCoords = [.. order.Select(c => c.Uv)],
             Indices = [.. indices],
         };
     }

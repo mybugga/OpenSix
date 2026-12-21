@@ -26,7 +26,8 @@ appears in OpenSix as a banner the next time you open the game folder, and in th
 | The plugin could not hook the game's file reads | another tool hooks the same functions: try without it |
 
 `opensix-mods.log` lists every place the plugin looked for the game folder, each file it redirected, and each line it
-skipped with its line number.
+skipped with its line number. In the game, the [console](console.md)'s `status` and `log` commands show the same without
+leaving it.
 
 ## After a game update
 
@@ -39,6 +40,13 @@ The copies in the mods folder are copies of the old game files. After an update,
 `opensix gta6 mods-check` tells whether any tool's data in the archive copies was cut off or written over.
 
 For GTA V, OpenSix warns when `mods\update\update.rpf` is older than the game's and offers to copy the new one.
+
+## The vehicle porter is slow or Blender fails while baking
+
+The vehicle porter bakes the model's textures in Blender on the best graphics card it finds (NVIDIA, AMD, Intel or
+Apple), and on the processor when there is none; the log's `DEVICE` line says which. A bake that fails on the graphics
+card is done again on the processor. To always use the processor, set `OPENSIX_BLENDER_DEVICE=CPU` before starting
+OpenSix. Porting the same vehicle again reuses the earlier bake, so only the first port of a model takes long.
 
 ## OpenSix shows an error window and closes
 

@@ -542,6 +542,10 @@
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="{DynamicResource Ui.Main.AddonSounds}" Command="{Binding AddonSoundsCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.InstalledPackages}" Command="{Binding InstalledPackagesCommand}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.PackageBuilder}" Command="{Binding PackageBuilderCommand}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem InputGestureText="Ctrl+F9" Command="{Binding RunGameCommand}">
                         <MenuItem.Header>
                             <StackPanel Orientation="Horizontal"><AccessText Text="{DynamicResource Ui.Main.RunGame}"/><TextBlock Text=" "/><TextBlock Text="{Binding GameShortName, Mode=OneWay}"/></StackPanel>

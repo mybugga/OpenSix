@@ -15,6 +15,8 @@
                 Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
             <DockPanel Margin="8,0,8,0">
                 <Button x:Name="SavePackButton" DockPanel.Dock="Left" Content="Save pack..." Width="96" Height="25" IsEnabled="False" Click="SavePack_Click"/>
+                <Button x:Name="AddToPackageButton" DockPanel.Dock="Left" Content="{DynamicResource Ui.VehiclePort.AddToPackage}" Height="25" Padding="10,0"
+                        Margin="6,0,0,0" IsEnabled="False" Click="AddToPackage_Click"/>
                 <Button DockPanel.Dock="Right" Content="Close" Width="76" Height="28" Margin="6,0,0,0" IsCancel="True" Click="Close_Click"/>
                 <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="Install to mods" Height="28" Padding="16,0" Margin="6,0,0,0"
                         FontWeight="Bold" IsEnabled="False" Click="Install_Click"/>
@@ -29,7 +31,7 @@
         <DockPanel DockPanel.Dock="Bottom" Margin="8,6,8,0">
             <ToggleButton x:Name="LogToggle" DockPanel.Dock="Right" Height="21" Padding="8,0" Content="Show log" Checked="LogToggle_Changed" Unchecked="LogToggle_Changed"/>
             <TextBlock x:Name="Status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                       Text="Choose a GTA V vehicle (.yft or its folder), then Port and preview."/>
+                       Text="Choose a GTA V vehicle (.yft, its folder, a dlc.rpf or a .zip), then Port and preview."/>
         </DockPanel>
         <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="150" Margin="8,6,8,0" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="11"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Visibility="Collapsed"/>
@@ -61,7 +63,7 @@
                                 <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
                             </Grid.RowDefinitions>
                             <TextBlock Style="{StaticResource FieldLabel}" Text="GTA V model"/>
-                            <TextBox x:Name="SourceBox" tools:FieldHint.Text="e.g. C:\Mods\sierra25 (folder or .yft)" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" TextChanged="Source_TextChanged"/>
+                            <TextBox x:Name="SourceBox" tools:FieldHint.Text="e.g. C:\Mods\sierra25 (folder, .yft, dlc.rpf or .zip)" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" TextChanged="Source_TextChanged"/>
                             <Button Grid.Column="2" Content="File..." Height="22" Padding="6,0" Margin="4,6,0,0" Click="BrowseFile_Click"/>
                             <Button Grid.Column="3" Content="Folder..." Height="22" Padding="6,0" Margin="4,6,0,0" Click="BrowseFolder_Click"/>
                             <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Name in GTA VI"/>

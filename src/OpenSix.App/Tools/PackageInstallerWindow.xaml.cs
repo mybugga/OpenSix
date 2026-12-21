@@ -9,13 +9,15 @@ using System.Windows.Media.Imaging;
 using OpenSix.App.Browsing;
 using OpenSix.App.Infrastructure;
 using OpenSix.App.Services;
+using OpenSix.Core.Formats.Gta6.Packages;
 using OpenSix.Core.Mods;
 using OpenSix.Core.Packages;
 
 namespace OpenSix.App.Tools;
 
 /// <summary>
-/// Shows a package, collects its installation choices and logs the installation.
+/// Shows a package, collects its installation choices and logs the installation: an OpenIV package (.oiv), or a GTA VI
+/// mod package (.o6mod, see PackageInstallerWindow.Gta6.cs).
 /// </summary>
 public partial class PackageInstallerWindow : Window
 {
@@ -27,6 +29,7 @@ public partial class PackageInstallerWindow : Window
     readonly ModsFolder? mods;
     readonly LegacyArchiveSession? legacyArchives;
     readonly string logPath;
+    readonly bool gta6;
     StreamWriter? log;
     OivPackage? package;
     bool installing;
@@ -50,11 +53,12 @@ public partial class PackageInstallerWindow : Window
         var initialDimensions = new PackageInstallerDimensions(Width, Height);
         var windowedDimensions = initialDimensions;
         gameId = GameInstallations.PackageGameId(game.Kind);
+        gta6 = packagePath.EndsWith(Gta6ModPackage.Extension, StringComparison.OrdinalIgnoreCase);
         this.mods = mods;
         legacyArchives = main.LegacyArchives;
         var folder = Path.Combine(Path.GetTempPath(), "OpenSix");
         logPath = Path.Combine(folder, $"PackageInstaller-{DateTime.Now:dd-MM-yyyy-HH-mm-ss-fff}.log");
-        Loaded += async (_, _) => await LoadPackage();
+        Loaded += async (_, _) => await (gta6 ? LoadGta6Package() : LoadPackage());
         SizeChanged += (_, change) =>
         {
             if (WindowState == WindowState.Normal)
@@ -63,6 +67,7 @@ public partial class PackageInstallerWindow : Window
         Closed += (_, _) =>
         {
             package?.Dispose();
+            gta6Package?.Dispose();
             log?.Dispose();
             if (windowedDimensions != initialDimensions)
                 settings.RememberPackageInstallerSize(game, windowedDimensions);
@@ -78,7 +83,8 @@ public partial class PackageInstallerWindow : Window
         }
     }
 
-    async Task LoadPackage()
+    /// <summary>Starts the log file; false (after saying so and closing the window) when it can't be made.</summary>
+    bool OpenLog()
     {
         try
         {
@@ -89,10 +95,17 @@ public partial class PackageInstallerWindow : Window
         {
             ShowError("Fatal error", "The Package Installer can't create its log file. Restart your PC and try again; if that doesn't help, check your antivirus software.");
             Close();
-            return;
+            return false;
         }
         Log($"Game: {gameId} ({game.Title}), platform: pc, path: {game.Folder}");
         Log($"Package: {packagePath}");
+        return true;
+    }
+
+    async Task LoadPackage()
+    {
+        if (!OpenLog())
+            return;
         try
         {
             var loaded = await Task.Run(() => OivPackage.Load(packagePath));
@@ -174,7 +187,7 @@ public partial class PackageInstallerWindow : Window
         if (p.Licence is { } licence)
         {
             var view = MakeLink("View license", null);
-            view.Click += (_, _) => ShowLicence(licence);
+            view.Click += (_, _) => ShowLicence(licence.Text, licence.Footer);
             AddInfo("License", view);
         }
         // OpenIV lists the author's pages in their own column under "Learn more".
@@ -241,10 +254,10 @@ public partial class PackageInstallerWindow : Window
 
     void AuthorLink_Click(object sender, RoutedEventArgs e) => Link_Click(sender, e);
 
-    void ShowLicence(OivTextSection licence)
+    void ShowLicence(string text, OivLink? footer)
     {
-        LicenceText.Text = licence.Text;
-        SetLink(LicenceLink, licence.Footer);
+        LicenceText.Text = text;
+        SetLink(LicenceLink, footer);
         PackagePage.Visibility = Visibility.Collapsed;
         LicencePage.Visibility = Visibility.Visible;
     }
@@ -259,6 +272,11 @@ public partial class PackageInstallerWindow : Window
 
     async void Install_Click(object sender, RoutedEventArgs e)
     {
+        if (gta6)
+        {
+            InstallGta6();
+            return;
+        }
         if (package is not { } selectedPackage || installing)
             return;
         if (!selectedPackage.SupportsGame(gameId) || selectedPackage.IsVersion2 != game.IsGtaV)
@@ -298,9 +316,8 @@ public partial class PackageInstallerWindow : Window
             settings.Save();
         }
 
-        // One installation at a time, also against a running OpenIV (it uses the same lock name).
-        using var lockObject = new Semaphore(1, 1, $"OPENIV_APP_PACKAGE_INSTALLER_{gameId.ToUpperInvariant()}.LOCK", out bool createdNew);
-        if (!createdNew)
+        using var lockObject = LockInstaller(gameId);
+        if (lockObject == null)
         {
             Log($"Installation is already running for {gameId}.");
             AppMessageBox.Show(this, "Another package is being installed. Wait for it to finish, then try again.",
@@ -357,6 +374,19 @@ public partial class PackageInstallerWindow : Window
         log?.Dispose();
         log = null;
         ShowResult(result);
+    }
+
+    /// <summary>
+    /// One installation at a time per game, also against a running OpenIV (it uses the same lock name): the lock while it
+    /// is held (dispose it to let go), or null when another installation holds it.
+    /// </summary>
+    internal static Semaphore? LockInstaller(string gameId)
+    {
+        var lockObject = new Semaphore(1, 1, $"OPENIV_APP_PACKAGE_INSTALLER_{gameId.ToUpperInvariant()}.LOCK", out bool createdNew);
+        if (createdNew)
+            return lockObject;
+        lockObject.Dispose();
+        return null;
     }
 
     void ShowWrongGame()

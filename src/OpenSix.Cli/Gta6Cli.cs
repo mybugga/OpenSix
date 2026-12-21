@@ -96,6 +96,19 @@ static partial class Gta6Cli
                                                           file (one per model, like a dlc.rpf) and, with --install, put
                                                           it into the mods folder. Options: see Gta6PortOptions (old
                                                           converter configs load too).
+        opensix gta6 rig-model <model file> [--out <dir>] [--rig auto|always|never] [--stiff]
+                               [--markers <name>=<x>,<y>,<z>;...] [--blender <blender.exe>]
+                                                          Import a model file as the porter does (FBX, glTF, VRM,
+                                                          .blend, OBJ, Collada, USD, 3DS, PLY, STL) and give it GTA V's
+                                                          skeleton: its own bones renamed (Mixamo, Unreal, VRoid,
+                                                          Rigify, Daz, Character Creator, Biped, Source, MMD...), or a
+                                                          new skeleton with skin weights when it has none (--rig always:
+                                                          even when it has one). Writes source.blend and source.glb to
+                                                          --out, and prints the markers a new skeleton was placed by
+                                                          (chin, L.shoulder, L.elbow, L.wrist, groin, L.knee, L.ankle and
+                                                          the R. ones); --markers moves any of them (Blender's x, y, z in
+                                                          metres). --stiff: pieces that mostly follow one bone don't bend
+                                                          (robots, armour). The port options take the same as "rig".
         opensix gta6 port-auto <file|folder|dlc.rpf>... [--install] [--dry]
                                                           Find the GTA V peds (or packs) in what is given, choose their
                                                           settings and port them (--dry: only print the settings).
@@ -111,7 +124,7 @@ static partial class Gta6Cli
                                                           Install the Sollumz add-on into Blender from its release zip.
 
         Vehicle porter (BETA: results vary by model; see docs/user-guide/cli.md):
-        opensix gta6 vehicle-port <model.yft|folder> [--name <name>] [--donor <gta6 vehicle>] [--work <dir>]
+        opensix gta6 vehicle-port <model.yft|folder|dlc.rpf|.zip> [--name <name>] [--donor <gta6 vehicle>] [--work <dir>]
                                   [--display-name <text>] [--make <text>] [--install] [--blender <exe>]
                                                           Port a GTA V vehicle as a GTA VI addon on the best-fitting
                                                           donor (or --donor): its body in the donor's bodies, its own
@@ -136,7 +149,7 @@ static partial class Gta6Cli
     {
         if (args.Count < 2 || args[1] is "help" or "--help" || options.ContainsKey("help"))
         {
-            Console.Error.WriteLine(Usage + Environment.NewLine + FilesUsage);
+            Console.Error.WriteLine(Usage + Environment.NewLine + FilesUsage + Environment.NewLine + PackagesUsage);
             return args.Count >= 2 && args[1] == "help" ? 0 : 2;
         }
 
@@ -194,6 +207,8 @@ static partial class Gta6Cli
                     options.GetValueOrDefault("donor-redirect") is { } redirect ? redirect.Equals("yes", StringComparison.OrdinalIgnoreCase) : null));
             case "vehicle-uninstall" when args.Count == 3:
                 return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys.Value));
+            case "rig-model" when args.Count == 3:
+                return RigModel(args[2], options);
             case "port-auto" when args.Count >= 3:
                 return PortAuto(args.Skip(2).ToList(), options, keys.Value);
             case "pack-install" when args.Count >= 3:
@@ -405,6 +420,16 @@ static partial class Gta6Cli
                 return ScriptExport(args[2], args[3], keys.Value);
             case "anim-export" when args.Count == 4:
                 return AnimExport(args[2], args[3], keys.Value);
+            case "package-info" when args.Count == 3:
+                return PackageInfo(args[2]);
+            case "package-install" when args.Count == 3:
+                return PackageInstall(args[2], options);
+            case "package-uninstall" when args.Count == 3:
+                return PackageUninstall(args[2], options);
+            case "package-list" when args.Count == 2:
+                return PackageList(options);
+            case "package-build" when args.Count == 4:
+                return PackageBuild(args[2], args[3]);
             default:
                 return ShowUsage(args[1]);
         }
@@ -414,7 +439,7 @@ static partial class Gta6Cli
     static int ShowUsage(string command)
     {
         var block = new List<string>();
-        foreach (string line in (Usage + "\n" + FilesUsage).Split('\n').Select(l => l.TrimEnd('\r')))
+        foreach (string line in (Usage + "\n" + FilesUsage + "\n" + PackagesUsage).Split('\n').Select(l => l.TrimEnd('\r')))
         {
             string text = line.TrimStart();
             if (text.StartsWith($"opensix gta6 {command} ", StringComparison.Ordinal) || text == $"opensix gta6 {command}")
@@ -428,7 +453,7 @@ static partial class Gta6Cli
         {
             Console.Error.WriteLine(DeveloperCommands.Contains(command)
                 ? $"\"{command}\" is a developer command: check its arguments in Gta6Cli.cs."
-                : $"Unknown command \"{command}\".\n\n{Usage}\n{FilesUsage}");
+                : $"Unknown command \"{command}\".\n\n{Usage}\n{FilesUsage}\n{PackagesUsage}");
             return 2;
         }
         Console.Error.WriteLine("The arguments don't match this command:");
@@ -757,12 +782,13 @@ static partial class Gta6Cli
     {
         Console.WriteLine(VehicleBeta);
         var (game, mods) = Folders(options);
-        string model = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePort.FindModel(source);
-        string name = options.GetValueOrDefault("name") ?? Path.GetFileNameWithoutExtension(model).Replace("_hi", "", StringComparison.OrdinalIgnoreCase);
+        var gtav = OpenSix.Core.Crypto.GtaVKeys.TryLoadFromDirectory(OpenSix.Core.Crypto.GtaVKeys.DefaultDirectory, out var found) ? found : null;
+        string name = options.GetValueOrDefault("name") ?? OpenSix.Core.Formats.Gta6.Port.Gta6VehicleSource.ModelName(source, gtav)
+            ?? throw new ArgumentException($"{source} holds no vehicle model: give its name with --name.");
         string work = options.GetValueOrDefault("work") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "vehicles", name);
         string pack = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePort.PortAsync(source, name, game, keys, BlenderPath(options), work,
             options.GetValueOrDefault("donor"), Console.WriteLine, displayName: options.GetValueOrDefault("display-name"),
-            makeName: options.GetValueOrDefault("make")).GetAwaiter().GetResult();
+            makeName: options.GetValueOrDefault("make"), gtavKeys: gtav).GetAwaiter().GetResult();
         if (options.ContainsKey("install"))
             PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Install(pack, game, mods, keys));
         return 0;
@@ -787,6 +813,37 @@ static partial class Gta6Cli
         foreach (string line in lines)
             Console.WriteLine(line);
         Console.WriteLine($"Done in {clock.Elapsed.TotalSeconds:F0} s: {pack}");
+        return 0;
+    }
+
+    // A model file imported and given GTA V's skeleton, as the porter's first step does, to check the rig in Blender.
+    static int RigModel(string model, Dictionary<string, string> options)
+    {
+        var port = new OpenSix.Core.Formats.Gta6.Port.Gta6PortOptions
+        {
+            Name = OpenSix.Core.Formats.Gta6.Port.Gta6PortSource.ModelName(Path.GetFileNameWithoutExtension(model)),
+            Source = Path.GetFullPath(model),
+        };
+        if (options.GetValueOrDefault("rig") is { } mode)
+            port.Rig.Mode = Enum.TryParse<OpenSix.Core.Formats.Gta6.Port.Gta6PortRigMode>(mode, ignoreCase: true, out var parsed)
+                ? parsed : throw new ArgumentException($"--rig takes auto, always or never, not {mode}.");
+        port.Rig.Stiff = options.ContainsKey("stiff");
+        if (options.GetValueOrDefault("markers") is { } markers)
+            port.Rig.Markers = markers.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToDictionary(
+                m => m.Split('=', 2)[0],
+                m => m.Split('=', 2) is [_, var place] && place.Split(',') is { Length: 3 } xyz
+                    ? xyz.Select(v => float.Parse(v, CultureInfo.InvariantCulture)).ToArray()
+                    : throw new ArgumentException($"Give each marker as <name>=<x>,<y>,<z>, not '{m}'."));
+        string work = Path.GetFullPath(options.GetValueOrDefault("out") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "rig", port.Name));
+        OpenSix.Core.Formats.Gta6.Port.Gta6ModelPort.ImportAsync(port, work, BlenderPath(options), line =>
+        {
+            if (line.StartsWith("RIG", StringComparison.Ordinal) || line.StartsWith("texture", StringComparison.Ordinal) || line.StartsWith("imported", StringComparison.Ordinal) ||
+                line.StartsWith("read ", StringComparison.Ordinal) || line.StartsWith("left out", StringComparison.Ordinal) || line.StartsWith("the model was", StringComparison.Ordinal) ||
+                line.Contains("Error", StringComparison.Ordinal) || line.Contains("Traceback", StringComparison.Ordinal))
+                Console.WriteLine(line);
+        }).GetAwaiter().GetResult();
+        string stem = OpenSix.Core.Formats.Gta6.Port.Gta6ModelPort.SourceStem(work);
+        Console.WriteLine($"Done: {stem}.blend and {stem}.glb");
         return 0;
     }
 

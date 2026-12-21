@@ -23,6 +23,7 @@ internal static class ShellFileAssociations
     internal static IReadOnlyList<FileType> FileTypes { get; } =
     [
         new(".oiv", Category.Packages, [.. GtaV, .. Legacy]),
+        new(".o6mod", Category.Packages, [GameKind.GtaVi]),
         new(".rpf", Category.Archives, [.. All, GameKind.GtaVConsole, GameKind.GtaVi]),
         new(".img", Category.Archives, GtaIv),
         .. Resources(GtaV, ".ybd", ".ynv", ".ycd", ".pso", ".gxt2"),

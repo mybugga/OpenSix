@@ -85,6 +85,7 @@ public static class FileTypes
         ["nametable"] = ("Name table", NodeIcon.Text),
         ["srl"] = ("Streaming", NodeIcon.Data),
         ["oiv"] = ("OpenIV Mod Package", NodeIcon.Archive),
+        ["o6mod"] = ("OpenSix GTA VI Mod Package", NodeIcon.Archive),
         ["rpf"] = ("Rage Package File", NodeIcon.Archive),
         ["img"] = ("GTA Image File", NodeIcon.Archive),
         ["zip"] = ("ZIP Archive", NodeIcon.Archive),

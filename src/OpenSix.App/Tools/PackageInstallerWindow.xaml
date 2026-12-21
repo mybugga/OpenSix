@@ -88,6 +88,19 @@
                         <TextBlock x:Name="LargeDescriptionText" TextWrapping="Wrap"/>
                         <Button x:Name="LargeDescriptionLink" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,6,0,0" Click="Link_Click" Visibility="Collapsed"/>
                     </StackPanel>
+                    <!-- A GTA VI package (.o6mod): what it installs, and what the check found -->
+                    <StackPanel x:Name="Gta6Panel" Visibility="Collapsed">
+                        <TextBlock Text="{DynamicResource Ui.Package.Contents}" Style="{StaticResource Heading}"/>
+                        <StackPanel x:Name="ItemRows" TextElement.FontSize="15"/>
+                        <TextBlock x:Name="AsiNote" Text="{DynamicResource Ui.Package.AsiNote}" Foreground="{DynamicResource AppErrorTextBrush}"
+                                   FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+                        <StackPanel x:Name="CheckPanel" Visibility="Collapsed">
+                            <TextBlock Text="{DynamicResource Ui.Package.BeforeInstall}" Style="{StaticResource Heading}"/>
+                            <StackPanel x:Name="CheckRows"/>
+                            <Button x:Name="ModsSupportButton" Content="{DynamicResource Ui.Package.InstallModsSupport}" HorizontalAlignment="Left"
+                                    Padding="14,6" Margin="0,8,0,0" Visibility="Collapsed" Click="ModsSupport_Click"/>
+                        </StackPanel>
+                    </StackPanel>
                     <Border Height="1" Background="{DynamicResource SeparatorLineBrush}" Margin="0,22,0,0"/>
                     <TextBlock Text="Additional information" Style="{StaticResource Heading}"/>
                     <Grid TextElement.FontSize="15">
@@ -119,6 +132,8 @@
                 <TextBlock Text="Installing" FontSize="20" HorizontalAlignment="Center"/>
                 <ProgressBar IsIndeterminate="True" Width="260" Height="6" Margin="0,12,0,0"/>
                 <TextBlock x:Name="ProgressText" Foreground="{DynamicResource AppMutedTextBrush}" Margin="0,10,0,0" HorizontalAlignment="Center" MaxWidth="560" TextTrimming="CharacterEllipsis"/>
+                <Button x:Name="CancelInstallButton" Content="{DynamicResource Ui.Common.Cancel}" HorizontalAlignment="Center" MinWidth="90" Padding="10,4"
+                        Margin="0,18,0,0" Visibility="Collapsed" Click="CancelInstall_Click"/>
             </StackPanel>
 
             <!-- Result -->
@@ -131,6 +146,8 @@
                         <TextBlock Text="Start the game and try out what you just installed" Foreground="{DynamicResource AppMutedTextBrush}"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="InstalledPackagesButton" Content="{DynamicResource Ui.Package.InstalledPackages}" Style="{StaticResource Link}" HorizontalAlignment="Left"
+                        Margin="0,18,0,0" Visibility="Collapsed" Click="InstalledPackages_Click"/>
                 <Button Content="Open installation log" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,18,0,0" Click="OpenLog_Click"/>
                 <Button Content="Close" HorizontalAlignment="Left" MinWidth="90" Padding="10,4" Margin="0,18,0,0" Click="Close_Click"/>
             </StackPanel>

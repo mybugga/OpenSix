@@ -13,7 +13,10 @@ public sealed class Gta6PortOptions
 {
     /// <summary>The new ped model name (spawned by it). Must land in a rewritable part of kitped_definitions.</summary>
     public string Name { get; set; } = "";
-    /// <summary>A GTA V ped folder (.ydd parts, .yft skeleton, .ytd textures), or a model file (.fbx, .obj, .glb, .gltf).</summary>
+    /// <summary>
+    /// A GTA V ped folder (.ydd parts, .yft skeleton, .ytd textures), or a model file (<see cref="Gta6PortSource.ModelExtensions"/>:
+    /// FBX, glTF, VRM, .blend, OBJ, Collada, USD, 3DS, PLY, STL), rigged or not (<see cref="Rig"/>).
+    /// </summary>
     public string Source { get; set; } = "";
     /// <summary>For a single-file ped (every component in one .ydd): that file's name in <see cref="Source"/>.</summary>
     public string? SourceDictionary { get; set; }
@@ -39,6 +42,7 @@ public sealed class Gta6PortOptions
     /// </summary>
     public List<string> Hide { get; set; } = [];
     public Gta6PortFitOptions Fit { get; set; } = new();
+    public Gta6PortRigOptions Rig { get; set; } = new();
     public Gta6PortMeshOptions Mesh { get; set; } = new();
     public Gta6PortTextureOptions Textures { get; set; } = new();
 
@@ -120,6 +124,29 @@ public sealed class Gta6PortFitOptions
     public bool Retarget { get; set; } = true;
     /// <summary>Turn the limbs to GTA VI's rest pose in Blender before building.</summary>
     public bool PoseLimbs { get; set; } = true;
+}
+
+public enum Gta6PortRigMode
+{
+    /// <summary>The model's own skeleton when its main bones are found by name, else a new one (<see cref="Gta6AutoRig"/>).</summary>
+    Auto,
+    /// <summary>Always a new skeleton, the model's own (if any) left out.</summary>
+    Always,
+    /// <summary>Only the model's own skeleton, whatever of it is found.</summary>
+    Never,
+}
+
+/// <summary>How a model file gets its skeleton (GTA V ped folders have theirs).</summary>
+public sealed class Gta6PortRigOptions
+{
+    public Gta6PortRigMode Mode { get; set; } = Gta6PortRigMode.Auto;
+    /// <summary>For a new skeleton: pieces that mostly follow one bone follow only that one (robots, armour), without bending.</summary>
+    public bool Stiff { get; set; }
+    /// <summary>
+    /// For a new skeleton: marker places to use instead of the ones it finds (<see cref="Gta6AutoRig.MarkerNames"/>: chin,
+    /// L.shoulder, R.knee...), each [x, y, z] in the model's own space as Blender shows it (Z up), in metres.
+    /// </summary>
+    public Dictionary<string, float[]>? Markers { get; set; }
 }
 
 public sealed class Gta6PortMeshOptions

@@ -1,0 +1,117 @@
+<Window x:Class="OpenSix.App.Tools.PackageBuilderWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:tools="clr-namespace:OpenSix.App.Tools"
+        Title="{DynamicResource Ui.PackageBuilder.Title}" Width="900" Height="860" MinWidth="720" MinHeight="600"
+        WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
+        Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}" Closing="Window_Closing">
+    <Window.Resources>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
+                Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
+            <DockPanel Margin="8,0,8,0">
+                <Button DockPanel.Dock="Left" Content="{DynamicResource Ui.PackageBuilder.New}" Height="25" Padding="12,0" Click="New_Click"/>
+                <Button DockPanel.Dock="Left" Content="{DynamicResource Ui.PackageBuilder.OpenProject}" Height="25" Padding="12,0" Margin="6,0,0,0" Click="OpenProject_Click"/>
+                <Button DockPanel.Dock="Left" Content="{DynamicResource Ui.PackageBuilder.SaveProject}" Height="25" Padding="12,0" Margin="6,0,0,0" Click="SaveProject_Click"/>
+                <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.Common.Close}" Width="76" Height="28" Margin="6,0,0,0" IsCancel="True" Click="Close_Click"/>
+                <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.PackageBuilder.SavePackage}" Height="28" Padding="16,0" Margin="6,0,0,0"
+                        FontWeight="Bold" Click="SavePackage_Click"/>
+                <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.PackageBuilder.OpenInInstaller}" Height="28" Padding="16,0" Click="OpenInInstaller_Click"/>
+                <TextBlock/>
+            </DockPanel>
+        </Border>
+        <DockPanel DockPanel.Dock="Bottom" Margin="8,6,8,8">
+            <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="160" Height="17" Margin="8,0,0,0" IsIndeterminate="True" Visibility="Collapsed"/>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{DynamicResource Ui.PackageBuilder.Ready}"/>
+        </DockPanel>
+
+        <ScrollViewer Margin="8,8,8,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="Form" Margin="0,0,8,8">
+                <TextBlock Style="{StaticResource Hint}" Margin="0" Text="{DynamicResource Ui.PackageBuilder.Intro}"/>
+
+                <TextBlock Style="{StaticResource Section}" Text="{DynamicResource Ui.PackageBuilder.Package}"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.Name}"/>
+                        <TextBox x:Name="NameBox" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"
+                                 tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.Hint.Name}" TextChanged="Field_Changed"/>
+                        <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.Version}"/>
+                        <TextBox x:Name="VersionBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"
+                                 tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.Hint.Version}" TextChanged="Field_Changed"/>
+                        <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.Author}"/>
+                        <TextBox x:Name="AuthorBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"
+                                 tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.Hint.Author}" TextChanged="Field_Changed"/>
+                        <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.AuthorLink}"/>
+                        <TextBox x:Name="AuthorLinkBox" Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"
+                                 tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.Hint.AuthorLink}" TextChanged="Field_Changed"/>
+                        <TextBlock Grid.Row="4" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0,9,8,0" Text="{DynamicResource Ui.PackageBuilder.Field.Description}"/>
+                        <TextBox x:Name="DescriptionBox" Grid.Row="4" Grid.Column="1" Style="{StaticResource Field}" Height="58" TextWrapping="Wrap" AcceptsReturn="True"
+                                 VerticalScrollBarVisibility="Auto" tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.Hint.Description}" TextChanged="Field_Changed"/>
+                        <TextBlock Grid.Row="5" Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.Id}"/>
+                        <TextBox x:Name="IdBox" Grid.Row="5" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" IsReadOnly="True"
+                                 ToolTip="{DynamicResource Ui.PackageBuilder.IdHint}"/>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Margin="16,6,0,0" Width="140">
+                        <Border Width="128" Height="128" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}" Background="{DynamicResource PaneBrush}">
+                            <Grid>
+                                <TextBlock x:Name="IconPlaceholder" Text="{DynamicResource Ui.PackageBuilder.NoIcon}" Foreground="{DynamicResource AppMutedTextBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="8"/>
+                                <Image x:Name="IconPreview" Stretch="Uniform"/>
+                            </Grid>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0">
+                            <Button Content="{DynamicResource Ui.PackageBuilder.ChooseIcon}" Height="23" Padding="8,0" Click="ChooseIcon_Click"/>
+                            <Button x:Name="RemoveIconButton" Content="{DynamicResource Ui.PackageBuilder.RemoveIcon}" Height="23" Padding="8,0" Margin="6,0,0,0"
+                                    IsEnabled="False" Click="RemoveIcon_Click"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Hint}" TextAlignment="Center" Text="{DynamicResource Ui.PackageBuilder.IconHint}"/>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Style="{StaticResource Section}" Text="{DynamicResource Ui.PackageBuilder.Licence}"/>
+                <TextBox x:Name="LicenceBox" Style="{StaticResource Field}" Height="64" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                         tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.Hint.Licence}" TextChanged="Field_Changed"/>
+
+                <TextBlock Style="{StaticResource Section}" Text="{DynamicResource Ui.PackageBuilder.Items}"/>
+                <ListView x:Name="Items" tools:FieldHint.Text="{DynamicResource Ui.PackageBuilder.NoItems}" Height="170" Margin="0,6,0,0" SelectionMode="Single"
+                          SelectionChanged="Items_SelectionChanged" MouseDoubleClick="Items_DoubleClick">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="{DynamicResource Ui.PackageBuilder.TypeColumn}" Width="110" DisplayMemberBinding="{Binding Type}"/>
+                            <GridViewColumn Header="{DynamicResource Ui.PackageBuilder.WhatColumn}" Width="380" DisplayMemberBinding="{Binding Label}"/>
+                            <GridViewColumn Header="{DynamicResource Ui.PackageBuilder.FilesColumn}" Width="250" DisplayMemberBinding="{Binding Files}"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+                <WrapPanel>
+                    <Button x:Name="AddButton" Content="{DynamicResource Ui.PackageBuilder.Add}" Height="23" Padding="10,0" Margin="0,6,6,0" Click="Add_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="AddMenu"/>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="EditButton" Content="{DynamicResource Ui.PackageBuilder.Edit}" Height="23" Padding="10,0" Margin="0,6,6,0" IsEnabled="False" Click="Edit_Click"/>
+                    <Button x:Name="RemoveButton" Content="{DynamicResource Ui.PackageBuilder.Remove}" Height="23" Padding="10,0" Margin="0,6,6,0" IsEnabled="False" Click="Remove_Click"/>
+                </WrapPanel>
+
+                <TextBlock Style="{StaticResource Section}" Text="{DynamicResource Ui.PackageBuilder.Check}"/>
+                <TextBlock Style="{StaticResource Hint}" Text="{DynamicResource Ui.PackageBuilder.CheckHint}"/>
+                <Button x:Name="ValidateButton" Content="{DynamicResource Ui.PackageBuilder.Validate}" HorizontalAlignment="Left" Height="25" Padding="14,0" Margin="0,8,0,0"
+                        Click="Validate_Click"/>
+                <StackPanel x:Name="CheckRows" Margin="0,6,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

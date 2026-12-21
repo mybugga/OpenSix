@@ -78,8 +78,11 @@ Check "larp loose files go to mods too" ($output -match 'peds.ttpf => MODS textu
 Check "larp file without a mods copy stays" ($output -match 'common.rpf => ORIGINAL common')
 Check "larp controller calls reach the system" ($output -match 'xinput => system')
 Check "larp log lists the redirect" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'mods\\packs.rpf')
+Check "larp console is off without a console.ini" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'Console: off \(no key in .*console\.ini\)')
 $status = Get-Content "$work\larp\logs\opensix-status.txt" -Raw
 Check "larp status names the game folder" ($status -match [regex]::Escape("game_dir=$game") -and $status -notmatch 'problem=')
+$loader = Get-Content "$game\mods\opensix\state\loader.txt" -Raw
+Check "larp records where it runs from in the mods folder" ($loader -match [regex]::Escape("folder=$work\larp\bin") -and $loader -match 'version=\d+\.\d+\.\d+')
 # Without a mods folder nothing is hooked; the log says why.
 Remove-Item -Recurse -Force "$game\mods", "$work\larp\logs\opensix-mods.log"
 $output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
@@ -160,6 +163,13 @@ Remove-Item Env:OPENSIX_GAME_DIR
 Check "larp reports a game folder that does not exist" ((Get-Content "$work\larp\logs\opensix-status.txt" -Raw) -match 'problem=The GTA VI game folder larp is set to, .*missing, does not exist')
 Remove-Item -Recurse -Force $work
 Remove-Item Env:OPENSIX_NO_MESSAGES
+
+# The in-game console's text handling, on its own.
+$consoleTest = Join-Path $repo "artifacts\plugins-build\test\console_test.exe"
+Write-Host "--- console"
+$output = & $consoleTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "console text handling" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
 
 if ($failures -gt 0) { Write-Host "$failures failed"; exit 1 }
 Write-Host "all passed"

@@ -12,6 +12,7 @@ public partial class AsiManagerWindow : Window
     readonly AppSettings? settings;
     readonly Func<Task<bool>>? installRunnerPlugin;
     readonly Func<bool>? chooseRunnerFolder;
+    readonly Func<bool>? chooseConsoleKey;
 
     /// <summary>GTA V: the ASI loader and OpenSix.asi in the game folder.</summary>
     public AsiManagerWindow(ModsFolder mods, AppSettings settings, string gameShortName = "GTA V")
@@ -26,7 +27,8 @@ public partial class AsiManagerWindow : Window
     }
 
     /// <summary>GTA VI: OpenSix's plugin beside larp.exe, which loads the mods folder and the asi folder.</summary>
-    public AsiManagerWindow(ModsFolder mods, string gameShortName, Func<Task<bool>> installRunnerPlugin, Func<bool> chooseRunnerFolder)
+    public AsiManagerWindow(ModsFolder mods, string gameShortName, Func<Task<bool>> installRunnerPlugin, Func<bool> chooseRunnerFolder,
+        Func<bool> chooseConsoleKey)
     {
         InitializeComponent();
         Heading.Text = $"{gameShortName} - ASI Manager";
@@ -36,6 +38,7 @@ public partial class AsiManagerWindow : Window
         this.mods = mods;
         this.installRunnerPlugin = installRunnerPlugin;
         this.chooseRunnerFolder = chooseRunnerFolder;
+        this.chooseConsoleKey = chooseConsoleKey;
         Refresh();
     }
 
@@ -112,6 +115,16 @@ public partial class AsiManagerWindow : Window
                     await Task.Run(mods.UninstallRunnerPlugin);
                 else
                     await installRunnerPlugin!();
+            });
+
+        string? consoleKey = Gta6Console.ReadKey(mods.Root);
+        yield return new Panel("In-game console", "A console over the game for commands: spawn vehicles, peds and objects, give weapons, teleport, check models.",
+            consoleKey == null ? "OFF" : $"KEY: {Gta6Console.Display(consoleKey)}", "Change...",
+            consoleKey == null ? "" : $"Binds, history and autoexec.cfg: {Path.Combine(mods.Root, OpenSix.Core.Formats.Gta6.Port.Gta6ModsPaths.Console)}",
+            true, () =>
+            {
+                chooseConsoleKey!();
+                return Task.CompletedTask;
             });
 
         string? otherGame = mods.RunnerUsesOtherGame() ? mods.RunnerGameFolder() : null;

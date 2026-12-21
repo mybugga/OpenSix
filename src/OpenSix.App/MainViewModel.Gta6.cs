@@ -41,7 +41,7 @@ public sealed partial class MainViewModel
     {
         if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
             return;
-        new Tools.VehiclePortWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
+        new Tools.VehiclePortWindow(game.Folder, keys, settings, pack => ShowPackageBuilder(pack)) { Owner = Application.Current.MainWindow }.Show();
     }
 
     /// <summary>Tools > Addon Sounds: new wave banks registered and the Sounds REL naming them made playable.</summary>

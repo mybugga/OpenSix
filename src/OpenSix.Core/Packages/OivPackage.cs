@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -132,64 +131,16 @@ public sealed class OivPackage : IDisposable
         }
     }
 
-    // Structural checks done before trusting the ZIP: end-of-central-directory within the last 64 KB, a complete
-    // central directory, local headers where it says, known methods, no ZIP64, and only Stored/Deflate in use.
+    // ZipSafety's structural checks, failing with OpenIV's error keys.
     static void ValidateZipStructure(Stream stream)
     {
-        static OivLoadException Invalid(string why) => new(TitleLoading, "LOADING_ERROR_NOT_VALID_ZIP_FILE", why);
-        long length = stream.Length;
-        if (length < 22)
-            throw Invalid("too short");
-        int tail = (int)Math.Min(length, 65536 + 22);
-        var buffer = new byte[tail];
-        stream.Position = length - tail;
-        stream.ReadExactly(buffer);
-        int eocd = -1;
-        for (int i = tail - 22; i >= 0; i--)
+        try
         {
-            if (BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(i)) == 0x06054B50)
-            {
-                eocd = i;
-                break;
-            }
+            ZipSafety.ValidateStructure(stream);
         }
-        if (eocd < 0)
-            throw Invalid("end of central directory not found");
-        int entries = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(eocd + 10));
-        uint dirSize = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(eocd + 12));
-        uint dirOffset = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(eocd + 16));
-        if (dirOffset == 0xFFFFFFFF || dirSize == 0xFFFFFFFF || entries == 0xFFFF || dirOffset + (long)dirSize > length)
-            throw Invalid("ZIP64 or truncated central directory");
-
-        var directory = new byte[dirSize];
-        stream.Position = dirOffset;
-        stream.ReadExactly(directory);
-        int[] knownMethods = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 19, 97, 98];
-        int pos = 0;
-        Span<byte> local = stackalloc byte[30];
-        for (int i = 0; i < entries; i++)
+        catch (UnsafeZipException e)
         {
-            if (pos + 46 > directory.Length || BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(pos)) != 0x02014B50)
-                throw Invalid("bad central directory record");
-            ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(pos + 8));
-            ushort method = BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(pos + 10));
-            int nameLength = BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(pos + 28));
-            int extraLength = BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(pos + 30));
-            int commentLength = BinaryPrimitives.ReadUInt16LittleEndian(directory.AsSpan(pos + 32));
-            uint localOffset = BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(pos + 42));
-            if (!knownMethods.Contains(method))
-                throw Invalid($"unknown compression method {method}");
-            if ((flags & 1) != 0)
-                throw Invalid("encrypted entries are not supported");
-            if (localOffset + 30L > length)
-                throw Invalid("local header out of range");
-            stream.Position = localOffset;
-            stream.ReadExactly(local);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(local) != 0x04034B50)
-                throw Invalid("bad local header");
-            if (method is not (0 or 8))
-                throw new OivLoadException(TitleLoading, "LOADING_ERROR_NOT_SUPPORTED_ZIP_COMPRESSION_METHOD", $"method {method}");
-            pos += 46 + nameLength + extraLength + commentLength;
+            throw new OivLoadException(TitleLoading, e.UnsupportedMethod ? "LOADING_ERROR_NOT_SUPPORTED_ZIP_COMPRESSION_METHOD" : "LOADING_ERROR_NOT_VALID_ZIP_FILE", e.Message);
         }
     }
 

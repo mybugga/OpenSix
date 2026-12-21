@@ -10,6 +10,7 @@ public enum Rpf9ManifestLayer
     Vehicles = 20,
     Animations = 30,
     AssetAddons = 40,
+    Packages = 50,
     Dev = 60,
     Edits = 80,
     User = 90,

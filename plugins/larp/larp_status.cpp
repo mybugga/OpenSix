@@ -120,6 +120,20 @@ void StatusProblem(const wchar_t* format, ...)
     LeaveCriticalSection(&g_lock);
 }
 
+std::vector<std::wstring> StatusLines()
+{
+    std::vector<std::wstring> lines;
+    if (!g_ready)
+        return lines;
+    EnterCriticalSection(&g_lock);
+    for (const auto& [key, value] : g_values)
+        lines.push_back(key + L": " + value);
+    for (const auto& problem : g_problems)
+        lines.push_back(L"problem: " + problem);
+    LeaveCriticalSection(&g_lock);
+    return lines;
+}
+
 void StatusExpect()
 {
     InterlockedIncrement(&g_pending);

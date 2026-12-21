@@ -37,6 +37,50 @@ def print(*items):
     builtins.print(*items, flush=True)
 
 
+# Cycles bakes on the best GPU this PC has (OptiX, CUDA, HIP, oneAPI or Metal), else on every CPU core. A GPU bake that
+# fails (out of memory, a driver fault) is baked again on the CPU. OPENSIX_BLENDER_DEVICE=CPU keeps it on the CPU.
+def choose_device():
+    if os.environ.get("OPENSIX_BLENDER_DEVICE", "").upper() == "CPU":
+        return None
+    try:
+        preferences = bpy.context.preferences.addons["cycles"].preferences
+    except KeyError:
+        return None
+    for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+        try:
+            preferences.compute_device_type = kind
+        except TypeError:
+            continue
+        preferences.get_devices()
+        gpus = [device for device in preferences.devices if device.type == kind]
+        if not gpus:
+            continue
+        for device in preferences.devices:
+            device.use = device.type == kind
+        return kind + " " + ", ".join(device.name for device in gpus)
+    preferences.compute_device_type = "NONE"
+    return None
+
+
+gpu = choose_device()
+print("DEVICE", gpu or f"CPU ({os.cpu_count()} threads)")
+
+
+def cycles_bake(**options):
+    global gpu
+    scene = bpy.context.scene
+    scene.cycles.device = "GPU" if gpu else "CPU"
+    try:
+        bpy.ops.object.bake(**options)
+    except RuntimeError as error:
+        if not gpu:
+            raise
+        print("DEVICE", gpu, "failed:", str(error).strip(), "- baking on the CPU")
+        gpu = None
+        scene.cycles.device = "CPU"
+        bpy.ops.object.bake(**options)
+
+
 # The share of the colour map (each side) the baked islands use; the strip above them holds the flat colours' swatches.
 SWATCH_SCALE = 15 / 16
 
@@ -98,6 +142,10 @@ def layer_of(material):
 # 2026-12-15), the AMG One's Mercedes star sat on a black square, its bonnet vent showed the decal sheet's red pattern
 # and its "AMG" grille lettering came out dotted.
 DECAL_SHADERS = ("decal", "badge", "cutout")
+# And every GTA V shader that reads its colour map's alpha at all: those, the alpha-blended ones (*_alpha, the rotor blur).
+# The rest draw opaque whatever the alpha holds: kim4's lamp map ("emis 3", vehicle_lightsemissive, alpha all but 0)
+# baked as a cut-out over its dark backing, and its headlights' and indicators' graphics came out black (2026-12-20).
+SEE_THROUGH_SHADERS = DECAL_SHADERS + ("alpha", "blurredrotor")
 decal_cache = {}
 
 
@@ -111,6 +159,30 @@ def is_decal(material):
         decal_cache[material.name] = (any(word in shader_of(material).lower() for word in DECAL_SHADERS)
                                       and image is not None and image.size[0] > 0 and has_cutout(image))
     return decal_cache[material.name]
+
+
+# GTA V's glow planes: a lamp shader's part whose colour map is a dim glow (under 1% of it brighter than a quarter, at
+# least a fifth of it black) over partly clear pixels, which GTA V blends over what lies behind it. The Tecnomar 63's
+# lightmap, lightmap2 and lightmap3 (vehicle_lightsemissive on its light bone: planes up to 21 m long, faint at their
+# edges) were drawn solid and lit by GTA VI's lamp program, as streaks of light off the hull (2026-12-20). They are left
+# out. Not a lamp's own map (kim4's light4, emis 3: bright), gauges' backlight (the 379's gauges_emissive: dim, but
+# nowhere black) or lit windows on a map clear all over (the 747's mid_windows: alpha 0, black but for the windows).
+glow_cache = {}
+
+
+def is_glow_plane(material):
+    if material is None or not material.use_nodes or "emissive" not in shader_of(material).lower():
+        return False
+    if material.name not in glow_cache:
+        diffuse = material.node_tree.nodes.get("DiffuseSampler")
+        image = diffuse.image if diffuse is not None else None
+        pixels = sample(image) if image is not None and image.size[0] > 0 else None
+        brightness = pixels[:, :3].max(axis=1) if pixels is not None else None
+        glow_cache[material.name] = (pixels is not None and float((brightness > 0.25).mean()) < 0.01
+                                     and float((brightness < 0.05).mean()) > 0.2 and 0.01 < float(pixels[:, 3].mean()) < 0.9)
+        if glow_cache[material.name]:
+            print("GLOW_PLANE", repr(material.name))
+    return glow_cache[material.name]
 
 
 # GTA V's paint layers (Sollumz's VehiclePaintLayer, from the material's matDiffuseColor): (2, n, n) tints the part with
@@ -161,10 +233,16 @@ def fixed_tint(material):
     return tuple(min(1.0, max(0.0, v)) for v in value) if value is not None else (1.0, 1.0, 1.0)
 
 
+# A SECONDARY part of a shader that isn't paint (leather, carpet, a dashboard) is cabin trim in the vehicle's second colour,
+# baked as its first colour combination has it (see layer_tint), as the interior and dashboard colours are: as paint the
+# port drew it with the donor's cabin material, and the Tecnomar 63's tan cushions (secondary colour 38) came out
+# calder's pale grey (2026-12-20).
 def category_of(material):
     shader, layer = shader_of(material).lower(), layer_of(material)
-    if layer in ("PRIMARY", "SECONDARY") or shader.startswith("vehicle_paint") and not fixed_paint(material):
+    if layer == "PRIMARY" or shader.startswith("vehicle_paint") and not fixed_paint(material):
         return "paint"
+    if is_glow_plane(material):
+        return "glow"
     if "glass" in shader:
         return "glass"
     if is_decal(material):
@@ -217,6 +295,24 @@ import re
 
 import numpy
 
+# Alpha-only maps (A8, which OpenSix's decoding names in alpha_only.txt) as the GPU samples them: black, their alpha kept.
+# Sollumz loads them white: kim4 ships its own copies of GTA V's "black" and vehicle_generic_black_plastic, and its trim,
+# engine bay and underbody baked white, the black spec map read as full intensity and gloss, a mirror (2026-12-20).
+alpha_only_list = os.path.join(textures_folder, "alpha_only.txt") if textures_folder else None
+if alpha_only_list and os.path.exists(alpha_only_list):
+    with open(alpha_only_list, encoding="utf-8") as f:
+        alpha_only = {key(line.strip()) for line in f if line.strip()}
+    blackened = 0
+    for image in bpy.data.images:
+        if key(image.name) in alpha_only and image.size[0] > 0:
+            pixels = numpy.empty(image.size[0] * image.size[1] * 4, dtype=numpy.float32)
+            image.pixels.foreach_get(pixels)
+            pixels = pixels.reshape(-1, 4)
+            pixels[:, :3] = 0.0
+            image.pixels.foreach_set(pixels.ravel())
+            blackened += 1
+    print("ALPHA_ONLY", blackened, "images read black:", ", ".join(sorted(alpha_only)))
+
 
 # Liveries (2026-12-16). GTA V's livery paint shader (vehicle_paint3 and kin) draws a second colour map over the paint,
 # DiffuseSampler2 on the mesh's second texture layout, blended by its alpha (Sollumz: Mix(paint, livery, livery alpha)):
@@ -225,18 +321,22 @@ import numpy
 # laid out in the decal map with the livery's colour and alpha, "decal" parts the port draws over the paint with GTA
 # VI's decal program. The carvariations.meta beside the model picks which: its first colour set's livery k is the
 # dictionary's "<name>_sign_<k + 1>" (GTA V numbers them so), else the material's own map.
-def default_livery():
-    """The index of the livery the model's first colour combination in carvariations.meta turns on, or None."""
+def first_variation():
+    """The model's entry in the carvariations.meta beside it (its text up to the next model's), or "" without one."""
     path = os.path.join(folder, "carvariations.meta")
     if not os.path.exists(path):
-        return None
+        return ""
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
     model = os.path.splitext(os.path.basename(source))[0].lower()
     model = model[:-3] if model.endswith("_hi") else model
     chunks = re.split(r"<modelName>", text, flags=re.IGNORECASE)[1:]
-    chunk = next((c for c in chunks if c.split("<", 1)[0].strip().lower() == model), chunks[0] if chunks else "")
-    liveries = re.search(r"<liveries>(.*?)</liveries>", chunk, flags=re.IGNORECASE | re.DOTALL)
+    return next((c for c in chunks if c.split("<", 1)[0].strip().lower() == model), chunks[0] if chunks else "")
+
+
+def default_livery():
+    """The index of the livery the model's first colour combination in carvariations.meta turns on, or None."""
+    liveries = re.search(r"<liveries>(.*?)</liveries>", first_variation(), flags=re.IGNORECASE | re.DOTALL)
     if liveries is None:
         return None
     values = re.findall(r'value="(\w+)"', liveries.group(1))
@@ -244,6 +344,57 @@ def default_livery():
 
 
 livery_index = default_livery()
+
+
+# GTA V's vehicle colours (carcols.ymt's palette, update.rpf x64\data, as stored: sRGB 0xRRGGBB): a part of paint layer 2
+# (secondary), 6 (interior trim) or 7 (dashboard) on a shader that isn't paint is its colour map tinted with the vehicle's
+# second, interior or dashboard colour, the first colour set's second, fifth or sixth index in carvariations.meta. Baked
+# as its map alone, kim4's leather (the white vehicle_generic_smallspecmap under its interior colour 0, metallic black)
+# came out white (2026-12-20).
+GTA5_COLOURS = (
+    0x080808, 0x0F0F0F, 0x1C1E21, 0x292C2E, 0x5A5E66, 0x777C87, 0x515459, 0x323B47, 0x333333, 0x1F2226, 0x23292E, 0x121110,
+    0x050505, 0x121212, 0x2F3233, 0x080808, 0x121212, 0x202224, 0x575961, 0x23292E, 0x323B47, 0x0F1012, 0x212121, 0x5B5D5E,
+    0x888A99, 0x697187, 0x3B4654, 0x690000, 0x8A0B00, 0x6B0000, 0x611009, 0x4A0A0A, 0x470E0E, 0x380C00, 0x26030B, 0x630012,
+    0x802800, 0x6E4F2D, 0xBD4800, 0x780000, 0x360000, 0xAB3F00, 0xDE7E00, 0x520000, 0x8C0404, 0x4A1000, 0x592525, 0x754231,
+    0x210804, 0x001207, 0x001A0B, 0x00211E, 0x1F261E, 0x003805, 0x0B4145, 0x418503, 0x0F1F15, 0x023613, 0x162419, 0x2A3625,
+    0x455C56, 0x000D14, 0x001029, 0x1C2F4F, 0x001B57, 0x3B4E78, 0x272D3B, 0x95B2DB, 0x3E627A, 0x1C3140, 0x0055C4, 0x1A182E,
+    0x161629, 0x0E316D, 0x395A83, 0x09142E, 0x0F1021, 0x152A52, 0x324654, 0x152563, 0x223BA1, 0x1F1FA1, 0x030E2E, 0x0F1E73,
+    0x001C32, 0x2A3754, 0x303C5E, 0x3B6796, 0xF5890F, 0xD9A600, 0x4A341B, 0xA2A827, 0x568F00, 0x57514B, 0x291B06, 0x262117,
+    0x120D07, 0x332111, 0x3D3023, 0x5E5343, 0x37382B, 0x221918, 0x575036, 0x241309, 0x3B1700, 0x6E6246, 0x998D73, 0xCFC0A5,
+    0x1F1709, 0x3D311D, 0x665847, 0xF0F0F0, 0xB3B9C9, 0x615F55, 0x241E1A, 0x171413, 0x3B372F, 0x3B4045, 0x1A1E21, 0x5E646B,
+    0x000000, 0xB0B0B0, 0x999999, 0xB56519, 0xC45C33, 0x47783C, 0xBA8425, 0x2A77A1, 0x243022, 0x6B5F54, 0xC96E34, 0xD9D9D9,
+    0xF0F0F0, 0x3F4228, 0xFFFFFF, 0xB01259, 0xF69799, 0x8F2F55, 0xC26610, 0x69BD45, 0x00AEEF, 0x000108, 0x050008, 0x080000,
+    0x565751, 0x320642, 0x00080F, 0x080808, 0x320642, 0x050008, 0x6B0B00, 0x121710, 0x323325, 0x3B352D, 0x706656, 0x2B302B,
+    0x414347, 0x6690B5, 0x47391B, 0x47391B, 0xFFD859,
+)
+# What a colour the palette doesn't hold (a later DLC's, a missing carvariations.meta) is taken for: GTA V's black.
+UNKNOWN_COLOUR = 0x080808
+
+
+def default_colours():
+    """The colour indices of the model's first colour combination in carvariations.meta (primary, secondary, pearlescent,
+    wheels, interior, dashboard), or an empty list."""
+    indices = re.search(r"<indices[^>]*>(.*?)</indices>", first_variation(), flags=re.IGNORECASE | re.DOTALL)
+    return [int(v) for v in indices.group(1).split() if v.isdigit()] if indices else []
+
+
+colour_indices = default_colours()
+
+
+def layer_tint(material):
+    """The tint GTA V gives a material of paint layer 2, 6 or 7 that no paint shader draws (linear), or None. Not an
+    emissive shader's: lamps and dials glow from their colour map in GTA VI, and a black interior or dashboard colour would
+    leave them dark (whether GTA V tints their glow with it is not known)."""
+    shader = shader_of(material).lower()
+    layer = paint_layer(material)
+    if layer not in (2, 6, 7) or shader.startswith("vehicle_paint") or "emissive" in shader:
+        return None
+    slot = {2: 1, 6: 4, 7: 5}[layer]
+    index = colour_indices[slot] if len(colour_indices) > slot else -1
+    value = GTA5_COLOURS[index] if 0 <= index < len(GTA5_COLOURS) else UNKNOWN_COLOUR
+    return tuple((((value >> shift) & 255) / 255) ** 2.2 for shift in (16, 8, 0))
+
+
 livery_cache = {}
 visible_cache = {}
 
@@ -433,7 +584,7 @@ for index, copy in enumerate(copies):
     groups = {}
     for triangle in mesh.loop_triangles:
         material = mesh.materials[triangle.material_index] if triangle.material_index < len(mesh.materials) else None
-        if category_of(material) not in ("textured", "decal"):
+        if category_of(material) not in ("textured", "decal", "glow"):
             groups.setdefault(triangle.material_index, []).append(triangle)
     for material_index, triangles in sorted(groups.items()):
         material = mesh.materials[material_index] if material_index < len(mesh.materials) else None
@@ -859,6 +1010,10 @@ if textured:
     # black plastic (vehicle_generic_black_plastic) both came out light grey.
     GAME_COLOURS = {"black": 0.0, "vehicle_generic_black_plastic": 0.0, "dinghyblack": 27 / 255,
                     "vehicle_generic_smallspecmap": 1.0, "vehicle_generic_tyrewallblack": 24 / 255}
+    # The game's script render targets (script_rt_dials..., script_rt_tvscreen): drawn into by its scripts as it runs (the
+    # dials' needles and numbers), so no dictionary has them. Their faces are the dark face of the dial or screen: as the
+    # unknown map's mid grey, under the dashboard's glow, the R6's speedometer shone pure white (2026-12-20).
+    RENDER_TARGET_COLOUR = 8 / 255
     MATTE = (0.0, 0.92, 1.0)
     # Metal from GTA V's reflection (2026-12-16). GTA V draws a vehicle_mesh (and the other vehicle shaders with an
     # environment reflection) as its colour map plus the reflection of the world scaled by the specular intensity (spec
@@ -886,6 +1041,19 @@ if textured:
         diffuse = material.node_tree.nodes.get("DiffuseSampler") if material.node_tree else None
         image = diffuse.image if diffuse is not None and diffuse.type == "TEX_IMAGE" else None
         return any("chrom" in key(n) for n in [material.name] + ([image.name] if image is not None else []))
+
+    def colourful(material):
+        """Whether a material's colour map is mostly coloured: its drawn, not near-black pixels' saturation over 0.3 on
+        average (a black outline round a badge doesn't count)."""
+        image = colour_image(material)
+        if image is None or image.size[0] == 0:
+            return False
+        rgba = sample(image)
+        lit = rgba[(rgba[:, 3] > 0.5) & (rgba[:, :3].max(axis=1) > 0.05)][:, :3]
+        if len(lit) == 0:
+            return False
+        high = lit.max(axis=1)
+        return float(((high - lit.min(axis=1)) / high).mean()) > 0.3
 
     def parameter(tree, name, count):
         node = tree.nodes.get(name)
@@ -963,6 +1131,12 @@ if textured:
         reflection = math_node("MULTIPLY", intensity, reflective, clamp=True)
         metal = math_node("MULTIPLY", math_node("SUBTRACT", math_node("MINIMUM", reflection, gloss), METAL_FROM),
                           1 / (METAL_FULL - METAL_FROM), clamp=True)
+        # A coloured surface under a strong, glossy spec map is glossy paint or enamel, not chrome (GTA V draws chrome as a
+        # black or grey map under one): the 458 Spider's yellow side shields (logo_side, under the game's white
+        # vehicle_generic_smallspecmap) turned metal, their colour lightened to grey, and showed white (2026-12-20).
+        if colourful(material):
+            print("SPEC_COLOURFUL", repr(material.name))
+            metal = math_node("MULTIPLY", metal, 0.0)
         print("SPEC_PARAMS", f"{material.name!r} shader {shader_of(material)} spec map "
               f"{(image.name if image is not None else None)!r} intensity x{intensity_scale:.2f} gloss x{gloss_scale:.2f} reflective {reflective:.2f}")
         combine = nodes.new("ShaderNodeCombineColor")
@@ -993,7 +1167,7 @@ if textured:
                     tree.links.remove(link)
                 diffuse = tree.nodes.get("DiffuseSampler")
                 if diffuse is not None and diffuse.image is not None and diffuse.image.size[0] > 0:
-                    if has_cutout(diffuse.image):
+                    if has_cutout(diffuse.image) and any(word in shader_of(material).lower() for word in SEE_THROUGH_SHADERS):
                         # A cut-out map (grille mesh, decals): its pattern over a dark backing, as it reads from outside.
                         mix = tree.nodes.new("ShaderNodeMix")
                         mix.data_type = "RGBA"
@@ -1006,10 +1180,12 @@ if textured:
                 else:
                     colour = None
                 # A shared colour map of the game's (see GAME_COLOURS): its colour, linear.
-                game_colour = GAME_COLOURS.get(key(diffuse.image.name)) if colour is None and diffuse is not None and diffuse.image is not None else None
-                # A paint shader's part none of the vehicle's colours reach (see fixed_paint): its colour map tinted as
-                # GTA V tints it; without one of the mod's, the tint alone (a paint shader's own map is near white).
-                tint = fixed_tint(material)
+                game_colour = GAME_COLOURS.get(key(diffuse.image.name), RENDER_TARGET_COLOUR if key(diffuse.image.name).startswith("script_rt_") else None) \
+                    if colour is None and diffuse is not None and diffuse.image is not None else None
+                # A paint shader's part none of the vehicle's colours reach (see fixed_paint), or a secondary, interior trim
+                # or dashboard part (see layer_tint): its colour map tinted as GTA V tints it; without one of the mod's, the
+                # tint alone (a paint shader's own map is near white).
+                tint = fixed_tint(material) or layer_tint(material)
                 if tint is not None and colour is not None:
                     tinted = tree.nodes.new("ShaderNodeMix")
                     tinted.data_type = "RGBA"
@@ -1107,7 +1283,7 @@ if textured:
         for node in bake_nodes:
             node.image = image
         scene.cycles.samples = 1
-        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, use_clear=True)
+        cycles_bake(type="DIFFUSE", pass_filter={"COLOR"}, use_clear=True)
         colour = read(image, size)
         bpy.data.images.remove(image)
         # Ambient occlusion: GTA V shades a vehicle's enclosed parts (engine bay, the cab's corners) when it draws them; the
@@ -1120,7 +1296,7 @@ if textured:
                 node.image = occlusion
             scene.world.light_settings.distance = ao_distance
             scene.cycles.samples = ao_samples
-            bpy.ops.object.bake(type="AO", use_clear=True)
+            cycles_bake(type="AO", use_clear=True)
             ao = numpy.clip(read(occlusion, size)[:, :, :1], 0, 1)
             bpy.data.images.remove(occlusion)
             colour[:, :, :3] *= 0.25 + 0.75 * ao
@@ -1135,7 +1311,7 @@ if textured:
         for tree, surface, _, emission in spec_switches:
             tree.links.new(emission, surface)
         scene.cycles.samples = 1
-        bpy.ops.object.bake(type="EMIT", use_clear=False)
+        cycles_bake(type="EMIT", use_clear=False)
         for tree, surface, original, _ in spec_switches:
             if original is not None:
                 tree.links.new(original, surface)
@@ -1417,14 +1593,14 @@ if decals:
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 1
     scene.render.bake.margin = 16
-    bpy.ops.object.bake(type="EMIT", use_clear=True)
+    cycles_bake(type="EMIT", use_clear=True)
     for tree, diffuse, base, _ in decal_inputs:
         for link in list(base.links):
             tree.links.remove(link)
         tree.links.new(diffuse.outputs["Alpha"], base)
     for node in decal_nodes:
         node.image = decal_alpha
-    bpy.ops.object.bake(type="EMIT", use_clear=True)
+    cycles_bake(type="EMIT", use_clear=True)
     colour = numpy.empty(decal_size * decal_size * 4, dtype=numpy.float32)
     decal_colour.pixels.foreach_get(colour)
     colour = colour.reshape(decal_size, decal_size, 4)
@@ -1444,7 +1620,7 @@ if decals:
         for node in decal_nodes:
             node.image = decal_mask
         scene.render.bake.margin = 0
-        bpy.ops.object.bake(type="EMIT", use_clear=True)
+        cycles_bake(type="EMIT", use_clear=True)
         scene.render.bake.margin = 16
         mask = numpy.empty(decal_size * decal_size * 4, dtype=numpy.float32)
         decal_mask.pixels.foreach_get(mask)
@@ -1461,7 +1637,7 @@ if decals:
             scene.world = bpy.data.worlds.new("opensix_world")
         scene.world.light_settings.distance = ao_distance
         scene.cycles.samples = ao_samples
-        bpy.ops.object.bake(type="AO", use_clear=True)
+        cycles_bake(type="AO", use_clear=True)
         ao = numpy.empty(decal_size * decal_size * 4, dtype=numpy.float32)
         decal_ao.pixels.foreach_get(ao)
         occlusion = 0.25 + 0.75 * numpy.clip(ao.reshape(decal_size, decal_size, 4)[:, :, :1], 0, 1)

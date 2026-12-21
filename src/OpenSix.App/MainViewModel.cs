@@ -1,4 +1,5 @@
 using System.IO;
+using System.Globalization;
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -120,7 +121,7 @@ public sealed partial class MainViewModel : ObservableObject
         OpenFavoriteCommand = new RelayCommand(p => { if (p is Favorite f) OpenFavorite(f); });
         AboutCommand = new RelayCommand(() => new Tools.AboutWindow { Owner = Application.Current.MainWindow }.ShowDialog());
         DefragmentCommand = new RelayCommand(ShowDefragmenter, () => SupportsEditMode && !EditsOnlyFolders && !IsBusy);
-        PackageInstallerCommand = new RelayCommand(ChoosePackage, () => CanOpenPackage(Game));
+        PackageInstallerCommand = new RelayCommand(ChoosePackage, () => CanOpenPackage(Game) || Game is { Kind: GameKind.GtaVi });
         ImportPedCommand = new RelayCommand(ShowPedImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         PortModelCommand = new RelayCommand(ShowModelPorter, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         ImportAnimationsCommand = new RelayCommand(ShowAnimationImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
@@ -131,6 +132,7 @@ public sealed partial class MainViewModel : ObservableObject
         ArchivePropertiesCommand = new RelayCommand(ShowArchiveProperties, () => InnermostArchive(Current) != null);
         InitializeEditing();
         InitializeMods();
+        InitializeGta6Packages();
         InitializeGameLaunch();
         InitializeOpenFormats();
         InitializeOpenFormatsBatch();
@@ -682,12 +684,12 @@ public sealed partial class MainViewModel : ObservableObject
             NavigateTo(node);
             return;
         }
-        if (CanOpenPackage(Game) && node.Name.EndsWith(".oiv", StringComparison.OrdinalIgnoreCase))
+        if (IsOivPackage(node.Name) && CanOpenPackage(Game) || IsGta6Package(node.Name))
         {
             if (node is DiskFileNode package)
                 OpenPackage(package.Info.FullName);
             else
-                AppMessageBox.Show("OpenSix can't open an OIV package inside a game archive. Extract it first.", "Package Installer",
+                AppMessageBox.Show("OpenSix can't open a package inside a game archive. Extract it first.", "Package Installer",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -1341,9 +1343,9 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (IsBusy)
             yield break;
-        if (paths is [var package] && package.EndsWith(".oiv", StringComparison.OrdinalIgnoreCase) && File.Exists(package))
+        if (paths is [var package] && (IsOivPackage(package) || IsGta6Package(package)) && File.Exists(package))
         {
-            if (CanOpenPackage(Game))
+            if (CanOpenPackage(Game) || IsGta6Package(package))
                 yield return package;
             yield break;
         }
@@ -1368,7 +1370,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (location.ArchivePath.Count == 0 && path.EndsWith(".oiv", StringComparison.OrdinalIgnoreCase))
+        if (location.ArchivePath.Count == 0 && (IsOivPackage(path) || IsGta6Package(path)))
         {
             OpenPackage(path);
             return;
@@ -1522,17 +1524,37 @@ public sealed partial class MainViewModel : ObservableObject
 
     void ChoosePackage()
     {
-        var dialog = new OpenFileDialog { Title = "Package Installer", Filter = "OpenIV packages (*.oiv)|*.oiv|ZIP files (*.zip)|*.zip|All files (*.*)|*.*" };
+        var dialog = new OpenFileDialog
+        {
+            Title = "Package Installer",
+            Filter = Game is { Kind: GameKind.GtaVi }
+                ? InterfaceLocalization.Text("Ui.Package.Filter")
+                : "OpenIV packages (*.oiv)|*.oiv|ZIP files (*.zip)|*.zip|All files (*.*)|*.*",
+        };
         if (dialog.ShowDialog() == true)
             OpenPackage(dialog.FileName);
     }
 
     static bool CanOpenPackage(GameInstallation? game) => game is { IsGtaV: true } or { UsesLegacyArchives: true };
 
-    /// <summary>Opens the Package Installer for a package file (one window per package).</summary>
+    static bool IsOivPackage(string path) => path.EndsWith(".oiv", StringComparison.OrdinalIgnoreCase);
+
+    static bool IsGta6Package(string path) => path.EndsWith(Core.Formats.Gta6.Packages.Gta6ModPackage.Extension, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Opens the Package Installer for a package file (one window per package): .o6mod for GTA VI, else .oiv.</summary>
     public void OpenPackage(string path)
     {
-        if (Game is not { } game || !CanOpenPackage(game))
+        if (IsGta6Package(path) != Game is { Kind: GameKind.GtaVi })
+        {
+            if (IsGta6Package(path))
+                AppMessageBox.Show(string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text("Ui.Package.NeedsGta6"), Path.GetFileName(path)),
+                    "Package Installer", MessageBoxButton.OK, MessageBoxImage.Information);
+            else if (Game is { Kind: GameKind.GtaVi })
+                AppMessageBox.Show(string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text("Ui.Package.OivOnGta6"), Path.GetFileName(path)),
+                    "Package Installer", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (Game is not { } game || !IsGta6Package(path) && !CanOpenPackage(game))
             return;
         var existing = Application.Current.Windows.OfType<Tools.PackageInstallerWindow>()
             .FirstOrDefault(w => string.Equals(w.PackagePath, path, StringComparison.OrdinalIgnoreCase)

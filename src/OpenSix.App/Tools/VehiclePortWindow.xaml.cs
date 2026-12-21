@@ -3,9 +3,11 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using OpenSix.App.Browsing;
 using OpenSix.App.Services;
 using OpenSix.App.Viewers;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Crypto;
 using OpenSix.Core.Formats.Gta6;
 using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
@@ -25,17 +27,21 @@ public partial class VehiclePortWindow : Window
     readonly Rpf9Keys keys;
     readonly AppSettings settings;
     readonly ToolJob job;
+    readonly Action<string>? addToPackage;
     string? pack;
     string? suggestedName;
     Gta6TextureDatabase? textureDatabase;
     int previewRequest;
 
-    public VehiclePortWindow(string gameFolder, Rpf9Keys keys, AppSettings settings)
+    /// <param name="addToPackage">Puts a built pack in the GTA VI package builder (Add to package).</param>
+    public VehiclePortWindow(string gameFolder, Rpf9Keys keys, AppSettings settings, Action<string>? addToPackage = null)
     {
         InitializeComponent();
         this.gameFolder = gameFolder;
         this.keys = keys;
         this.settings = settings;
+        this.addToPackage = addToPackage;
+        AddToPackageButton.Visibility = addToPackage == null ? Visibility.Collapsed : Visibility.Visible;
         mods = Path.Combine(gameFolder, ModsFolder.FolderName);
         job = new ToolJob(this, Status, Progress, Log, LogToggle, SetBusy);
         Preview.ApplySettings(settings);
@@ -53,16 +59,16 @@ public partial class VehiclePortWindow : Window
         Status.Text = "Port and preview builds the vehicle pack; nothing is installed until you choose Install to mods.";
     }
 
-    // The name follows the model's own (<model>_hi.yft gives <model>) until the user types another.
+    // The name follows the model's own (<model>_hi.yft gives <model>, also inside a dlc.rpf or .zip) until the user types another.
     void Source_TextChanged(object sender, TextChangedEventArgs e)
     {
         string? name = null;
         try
         {
             if (SourceBox.Text.Trim() is { Length: > 0 } source && (File.Exists(source) || Directory.Exists(source)))
-                name = Path.GetFileNameWithoutExtension(Gta6VehiclePort.FindModel(source)).Replace("_hi", "", StringComparison.OrdinalIgnoreCase);
+                name = Gta6VehicleSource.ModelName(source, GtavKeys());
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or FileNotFoundException)
+        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or NotSupportedException)
         {
             Status.Text = error.Message;
         }
@@ -73,7 +79,7 @@ public partial class VehiclePortWindow : Window
 
     void BrowseFile_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Choose the GTA V vehicle model", Filter = "GTA V vehicle (*.yft)|*.yft|All files (*.*)|*.*" };
+        var dialog = new OpenFileDialog { Title = "Choose the GTA V vehicle", Filter = "GTA V vehicle (*.yft, dlc.rpf, *.zip)|*.yft;*.rpf;*.zip|All files (*.*)|*.*" };
         if (dialog.ShowDialog(this) == true)
             SetSource(dialog.FileName);
     }
@@ -126,7 +132,7 @@ public partial class VehiclePortWindow : Window
         string? result = null;
         await job.Run($"Porting {name}", async (_, cancellation) =>
             result = await Gta6VehiclePort.PortAsync(source, name, gameFolder, keys, blender, work, donor, job.Write, cancellation,
-                displayName: displayName, makeName: make));
+                displayName: displayName, makeName: make, gtavKeys: GtavKeys()));
         if (result == null)
             return;
         if (settings.BlenderPath != blender)
@@ -135,7 +141,7 @@ public partial class VehiclePortWindow : Window
             settings.Save();
         }
         pack = result;
-        InstallButton.IsEnabled = SavePackButton.IsEnabled = true;
+        InstallButton.IsEnabled = SavePackButton.IsEnabled = AddToPackageButton.IsEnabled = true;
         ShowPack(result);
         Status.Text = $"{name} is built ({Path.GetFileName(result)}). Check it in the preview, then Install to mods.";
     }
@@ -252,13 +258,29 @@ public partial class VehiclePortWindow : Window
         Status.Text = $"Saved {Path.GetFileName(dialog.FileName)}: share it, or install it with Install a pack.";
     }
 
+    // A copy of its own, so the porter's next port doesn't change what the package holds.
+    void AddToPackage_Click(object sender, RoutedEventArgs e)
+    {
+        if (pack == null || addToPackage == null)
+            return;
+        string folder = Path.Combine(Path.GetTempPath(), "OpenSix", "PackageBuilder", "packs", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string copy = Path.Combine(folder, Path.GetFileName(pack));
+        File.Copy(pack, copy, overwrite: true);
+        addToPackage(copy);
+    }
+
+    // An encrypted dlc.rpf needs the GTA V keys: those open in the app, else the ones saved for GTA V.
+    static GtaVKeys? GtavKeys() =>
+        KeyStore.Current ?? (GtaVKeys.TryLoadFromDirectory(GtaVKeys.DefaultDirectory, out var saved) ? saved : null);
+
     // ------------------------------------------------------------------ window
 
     void SetBusy(bool busy)
     {
         CancelButton.IsEnabled = busy;
         PortButton.IsEnabled = Form.IsEnabled = InstalledActions.IsEnabled = Installed.IsEnabled = !busy;
-        InstallButton.IsEnabled = SavePackButton.IsEnabled = !busy && pack != null;
+        InstallButton.IsEnabled = SavePackButton.IsEnabled = AddToPackageButton.IsEnabled = !busy && pack != null;
         UninstallButton.IsEnabled = !busy && Installed.SelectedItem != null;
     }
 

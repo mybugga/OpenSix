@@ -350,6 +350,15 @@
                             <CheckBox x:Name="PoseLimbsBox" Style="{StaticResource Option}" IsChecked="True" Content="{DynamicResource Ui.ModelPorter.PoseLimbs}" Click="Option_Changed"/>
                             <CheckBox x:Name="RetargetBox" Style="{StaticResource Option}" IsChecked="True" Content="{DynamicResource Ui.ModelPorter.Retarget}" Click="Option_Changed"/>
                             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <TextBlock VerticalAlignment="Center" Text="{DynamicResource Ui.ModelPorter.Rig}"/>
+                                <ComboBox x:Name="RigBox" Width="330" Margin="6,0,0,0" SelectedIndex="0" ToolTip="{DynamicResource Ui.ModelPorter.RigTip}" SelectionChanged="Option_Changed">
+                                    <ComboBoxItem Content="{DynamicResource Ui.ModelPorter.RigAuto}"/>
+                                    <ComboBoxItem Content="{DynamicResource Ui.ModelPorter.RigAlways}"/>
+                                    <ComboBoxItem Content="{DynamicResource Ui.ModelPorter.RigNever}"/>
+                                </ComboBox>
+                            </StackPanel>
+                            <CheckBox x:Name="StiffBox" Style="{StaticResource Option}" Content="{DynamicResource Ui.ModelPorter.Stiff}" Click="Option_Changed"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                 <TextBlock VerticalAlignment="Center" Text="{DynamicResource Ui.ModelPorter.Scale}"/>
                                 <TextBox x:Name="ScaleBox" Width="50" Margin="6,0,0,0" Height="22" Text="1" ToolTip="{DynamicResource Ui.ModelPorter.ScaleTip}" LostFocus="Option_LostFocus"/>
                             </StackPanel>

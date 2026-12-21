@@ -56,9 +56,18 @@ opensix_plugin(opensix_asi OpenSix .asi)
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
 add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def larp/larp.rc
-    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp)
+    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_image.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp
+    larp/larp_commands.cpp larp/larp_console.cpp larp/larp_console_text.cpp larp/larp_game_commands.cpp larp/larp_input.cpp larp/larp_names.cpp larp/larp_natives.cpp larp/larp_overlay.cpp larp/larp_script.cpp)
 target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll")
-target_link_libraries(larp_xinput PRIVATE minhook psapi)
+# The console's graphics DLLs load on first use (delay-load): larp.exe loads this DLL at start-up, and the game must be
+# the one that brings Direct3D 12 into the process.
+target_link_libraries(larp_xinput PRIVATE minhook psapi d3d11 d3d12 dxgi d2d1 dwrite shell32 delayimp)
+target_link_options(larp_xinput PRIVATE /DELAYLOAD:d3d11.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:d2d1.dll /DELAYLOAD:dwrite.dll
+    /DELAYLOAD:shell32.dll)
+
+# Test host for the console's text handling (command lines, key names, console.ini, Tab completion).
+add_executable(console_test tests/console_test.cpp larp/larp_console_text.cpp)
+set_target_properties(console_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 set_target_properties(larp_xinput PROPERTIES
     OUTPUT_NAME xinput1_4
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/../artifacts/plugins/gta6-larp"

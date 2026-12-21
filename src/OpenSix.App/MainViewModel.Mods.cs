@@ -135,7 +135,8 @@ public sealed partial class MainViewModel
             : game.Kind == GameKind.GtaVi ? new ModsFolder(game.Folder)
             {
                 LoadedByRunner = true,
-                RunnerFolder = settings.Gta6RunnerFolder is { Length: > 0 } saved && Directory.Exists(saved) ? saved : ModsFolder.FindRunningRunner(),
+                RunnerFolder = settings.Gta6RunnerFolder is { Length: > 0 } saved && Directory.Exists(saved) ? saved
+                    : ModsFolder.FindRunningRunner() ?? ModsFolder.RecordedRunner(game.Folder),
             }
             : null;
         gta6Runner = null;
@@ -441,7 +442,7 @@ public sealed partial class MainViewModel
     /// Installs OpenSix's plugin beside larp.exe (asked for once when larp isn't running) and makes the "mods" folder, so
     /// the game loads the copies OpenSix edits. True when it is installed afterwards.
     /// </summary>
-    async Task<bool> InstallGta6ModsSupport()
+    internal async Task<bool> InstallGta6ModsSupport()
     {
         if (Mods is not { LoadedByRunner: true } mods)
             return false;
@@ -467,12 +468,40 @@ public sealed partial class MainViewModel
             return false;
         }
         RefreshGta6RunnerState();
+        if (!Gta6Console.IsSet(mods.Root))
+            ChooseGta6ConsoleKey();
         AppMessageBox.Show((update ? $"Mods support is updated in {mods.RunnerFolder}." : $"Mods support is installed in {mods.RunnerFolder}.") +
             $"\n\nThe game loads the copies in {mods.Root} instead of its own files from the next time it starts, and the *.asi plugins in " +
-            $"{mods.RunnerAsiFolder}." + (mods.RunnerUsesOtherGame()
+            $"{mods.RunnerAsiFolder}." +
+            (Gta6Console.ReadKey(mods.Root) is { } key ? $"\n\nIn the game, {Gta6Console.Display(key)} opens OpenSix's console; help lists its commands." : "") +
+            (mods.RunnerUsesOtherGame()
                 ? $"\n\nlarp is set to the game in {mods.RunnerGameFolder()}, though, not this one: change that in the ASI Manager."
                 : ""), "OpenSix", MessageBoxButton.OK, MessageBoxImage.Information);
         return true;
+    }
+
+    /// <summary>
+    /// Asks which key opens the plugin's in-game console (or to leave it out) and saves it in the mods folder. False when
+    /// the user cancels: the console stays as it was.
+    /// </summary>
+    bool ChooseGta6ConsoleKey()
+    {
+        if (Mods is not { LoadedByRunner: true } mods)
+            return false;
+        var window = new Tools.ConsoleKeyWindow(Gta6Console.ReadKey(mods.Root), Gta6Console.IsSet(mods.Root) && Gta6Console.ReadKey(mods.Root) == null,
+            mods.RunnerFolder) { Owner = Application.Current.MainWindow };
+        if (window.ShowDialog() != true)
+            return false;
+        try
+        {
+            Gta6Console.WriteKey(mods.Root, window.SelectedKey);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            AppMessageBox.Show($"The console's key could not be saved.\n\n{e.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
     }
 
     static string Gta6PluginPayload => Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
@@ -572,7 +601,7 @@ public sealed partial class MainViewModel
         if (Mods == null)
             return;
         var window = Mods.LoadedByRunner
-            ? new Tools.AsiManagerWindow(Mods, GameShortName, InstallGta6ModsSupport, ChooseGta6RunnerFolder)
+            ? new Tools.AsiManagerWindow(Mods, GameShortName, InstallGta6ModsSupport, ChooseGta6RunnerFolder, ChooseGta6ConsoleKey)
             : new Tools.AsiManagerWindow(Mods, settings, GameShortName);
         window.Owner = Application.Current.MainWindow;
         window.ShowDialog();

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Crypto;
 using OpenSix.Core.Hashing;
 using OpenSix.Core.Tools;
 
@@ -41,14 +42,29 @@ public sealed class Gta6VehiclePackManifest
     /// place of the donor's, the closest to the model's own (see <see cref="Gta6VehicleRims"/>); null keeps the donor's.
     /// </summary>
     public string? Rim { get; set; }
+    /// <summary>
+    /// How far each of the donor's lamp bones moved to the model's lamp (x, y, z in metres, by bone name): the install moves
+    /// the lamps' glow points in the class registry's light table with them (see <see cref="Gta6VehicleRegistry.MoveLights"/>).
+    /// </summary>
+    public Dictionary<string, float[]> LampMoves { get; set; } = [];
 
     public static (Gta6VehiclePackManifest Manifest, Dictionary<string, byte[]> Files) Read(string path)
     {
         using var zip = ZipFile.OpenRead(path);
-        var manifest = JsonSerializer.Deserialize<Gta6VehiclePackManifest>(Read(zip, "manifest.json"), Gta6PortOptions.Json)
-            ?? throw new InvalidDataException($"{path} has no manifest.");
+        var manifest = ReadManifest(zip, path);
         return (manifest, manifest.Entries.ToDictionary(e => e.File, e => Read(zip, e.File)));
     }
+
+    /// <summary>The pack's manifest alone (none of its bodies read).</summary>
+    public static Gta6VehiclePackManifest ReadManifest(string path)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        return ReadManifest(zip, path);
+    }
+
+    static Gta6VehiclePackManifest ReadManifest(ZipArchive zip, string path) =>
+        JsonSerializer.Deserialize<Gta6VehiclePackManifest>(Read(zip, "manifest.json"), Gta6PortOptions.Json)
+            ?? throw new InvalidDataException($"{path} has no manifest.");
 
     static byte[] Read(ZipArchive zip, string name)
     {
@@ -86,15 +102,20 @@ public static partial class Gta6VehiclePort
 
     public static string NestedPath(string vehicleClass) => $"levels/americas/vehicles/vehicles_{vehicleClass}";
 
-    /// <summary>The .yft to port: the file given, or in a folder the <c>_hi</c> one (GTA V's detailed body) when there is one.</summary>
-    public static string FindModel(string source)
+    /// <summary>
+    /// The .yft to port: the file given, or in a folder the <c>_hi</c> one (GTA V's detailed body) of
+    /// <paramref name="preferred"/> when the folder holds that vehicle, else of its first vehicle, else its largest model.
+    /// </summary>
+    public static string FindModel(string source, string? preferred = null)
     {
-        if (File.Exists(source))
+        if (File.Exists(source) && !Gta6VehicleSource.IsPackaged(source))
             return source;
         if (!Directory.Exists(source))
-            throw new FileNotFoundException($"{source} is neither a .yft nor a folder.");
+            throw new FileNotFoundException($"{source} is neither a .yft, a folder, a dlc.rpf nor a .zip.");
         var models = Directory.GetFiles(source, "*.yft", SearchOption.AllDirectories);
-        return models.FirstOrDefault(m => m.EndsWith("_hi.yft", StringComparison.OrdinalIgnoreCase))
+        var bodies = Gta6VehicleSource.Bodies(models.Select(Path.GetFileName).OfType<string>());
+        string? body = preferred != null && bodies.Contains(preferred, StringComparer.OrdinalIgnoreCase) ? preferred : bodies.FirstOrDefault();
+        return models.FirstOrDefault(m => body != null && Path.GetFileName(m).Equals(body + "_hi.yft", StringComparison.OrdinalIgnoreCase))
             ?? models.OrderByDescending(m => new FileInfo(m).Length).FirstOrDefault()
             ?? throw new FileNotFoundException($"{source} holds no .yft.");
     }
@@ -156,18 +177,37 @@ public static partial class Gta6VehiclePort
             + "(no GTA VI car has gullwing or butterfly doors; vitello's are scissor doors).";
     }
 
+    static async Task ReadCollisionAsync(string blender, string model, string collisionFile, Action<string> log, CancellationToken cancellation)
+    {
+        if (File.Exists(collisionFile) && File.GetLastWriteTimeUtc(collisionFile) >= File.GetLastWriteTimeUtc(model)
+            && File.GetLastWriteTimeUtc(collisionFile) >= File.GetLastWriteTimeUtc(BlenderRunner.ScriptPath("export_collision.py")))
+            return;
+        log($"Reading {Path.GetFileName(model)}'s collision in Blender");
+        File.Delete(collisionFile);
+        var output = new List<string>();
+        int code = await BlenderRunner.RunAsync(blender, "export_collision.py", [model, collisionFile], null, output.Add, cancellation).ConfigureAwait(false);
+        if (code != 0 || !File.Exists(collisionFile))
+            log($"  no collision read ({output.LastOrDefault() ?? "Blender failed"}); the donor's stays.");
+        else
+            log(output.LastOrDefault(line => line.StartsWith("COLLISION_OK", StringComparison.Ordinal)) ?? "COLLISION_OK");
+    }
+
     public static async Task<string> PortAsync(string source, string name, string gameFolder, Rpf9Keys keys, string blender, string work,
         string? donorName = null, Action<string>? log = null, CancellationToken cancellation = default, bool reuseExport = true,
-        string? displayName = null, string? makeName = null)
+        string? displayName = null, string? makeName = null, GtaVKeys? gtavKeys = null)
     {
         log ??= _ => { };
-        string model = FindModel(source);
         // Blender runs in its own folder: the export's paths must not be relative.
         work = Path.GetFullPath(work);
         Directory.CreateDirectory(work);
+        string model = FindModel(Gta6VehicleSource.Prepare(source, work, gtavKeys, log), name);
         string stem = Path.Combine(work, Path.GetFileNameWithoutExtension(model));
         // Reading and baking takes minutes: an export newer than the model and its folder's files is used again.
         var sources = Directory.GetFiles(Path.GetDirectoryName(model)!).Select(File.GetLastWriteTimeUtc).Append(File.GetLastWriteTimeUtc(BlenderRunner.ScriptPath("export_vehicle.py")));
+        // The model's own collision (a quick Sollumz import, no baking), for the donor's to be reshaped to: read by a
+        // second Blender while the first bakes.
+        string collisionFile = stem + "_collision.json";
+        var collisionRead = ReadCollisionAsync(blender, model, collisionFile, log, cancellation);
         // (Exports from before the wheels were exported too are made again.)
         if (reuseExport && File.Exists(stem + ".json") && File.GetLastWriteTimeUtc(stem + ".json") > sources.Max()
             && File.ReadAllText(stem + ".json").Contains("\"wheels\": true", StringComparison.Ordinal))
@@ -182,7 +222,7 @@ public static partial class Gta6VehiclePort
             log($"  {WriteTextures(Path.GetDirectoryName(model)!, textureFolder, log)} textures decoded by OpenSix (for those Sollumz can't import)");
             var output = new List<string>();
             int code = await BlenderRunner.RunAsync(blender, "export_vehicle.py", [model, stem, "--wheels", "--textures", textureFolder], null, output.Add, cancellation).ConfigureAwait(false);
-            foreach (string line in output.Where(line => line.StartsWith("YTD_FAILED", StringComparison.Ordinal) || line.StartsWith("TEXTURE_FALLBACK", StringComparison.Ordinal)
+            foreach (string line in output.Where(line => line.StartsWith("DEVICE", StringComparison.Ordinal) || line.StartsWith("YTD_FAILED", StringComparison.Ordinal) || line.StartsWith("TEXTURE_FALLBACK", StringComparison.Ordinal)
                 || line.StartsWith("TEXTURES", StringComparison.Ordinal) || line.StartsWith("DENSITY", StringComparison.Ordinal)
                 || line.StartsWith("SPEC ", StringComparison.Ordinal) || line.StartsWith("DECALS", StringComparison.Ordinal)
                 || line.StartsWith("TILE", StringComparison.Ordinal)))
@@ -192,20 +232,7 @@ public static partial class Gta6VehiclePort
                 throw new InvalidOperationException($"Blender could not read {model}:{Environment.NewLine}{string.Join(Environment.NewLine, output.TakeLast(15))}");
             log(output.LastOrDefault(line => line.StartsWith("OCCLUSION", StringComparison.Ordinal)) is { } occlusion ? $"{done} ({occlusion.ToLowerInvariant()})" : done);
         }
-        // The model's own collision (a quick Sollumz import, no baking), for the donor's to be reshaped to.
-        string collisionFile = stem + "_collision.json";
-        if (!File.Exists(collisionFile) || File.GetLastWriteTimeUtc(collisionFile) < File.GetLastWriteTimeUtc(model)
-            || File.GetLastWriteTimeUtc(collisionFile) < File.GetLastWriteTimeUtc(BlenderRunner.ScriptPath("export_collision.py")))
-        {
-            log($"Reading {Path.GetFileName(model)}'s collision in Blender");
-            File.Delete(collisionFile);
-            var output = new List<string>();
-            int code = await BlenderRunner.RunAsync(blender, "export_collision.py", [model, collisionFile], null, output.Add, cancellation).ConfigureAwait(false);
-            if (code != 0 || !File.Exists(collisionFile))
-                log($"  no collision read ({output.LastOrDefault() ?? "Blender failed"}); the donor's stays.");
-            else
-                log(output.LastOrDefault(line => line.StartsWith("COLLISION_OK", StringComparison.Ordinal)) ?? "COLLISION_OK");
-        }
+        await collisionRead.ConfigureAwait(false);
         var collision = Gta6VehicleCollision.LoadModel(collisionFile);
         var parts = Gta6VehiclePart.Load(stem);
         // A colour map without a single coloured pixel: the bake saw none of the model's textures (the AMG One's, two builds
@@ -313,7 +340,7 @@ public static partial class Gta6VehiclePort
         if (decalDonor != null)
             log($"Decal shader to borrow for bodies without one: {Path.GetFileNameWithoutExtension(decalDonor.From)}'s.");
 
-        var manifest = new Gta6VehiclePackManifest { Name = name, Donor = donor.Name, Class = donor.Class, Source = model, DisplayName = displayName, MakeName = makeName };
+        var manifest = new Gta6VehiclePackManifest { Name = name, Donor = donor.Name, Class = donor.Class, Source = Path.GetFileName(model), DisplayName = displayName, MakeName = makeName };
         if (greyAtlas != null)
             manifest.Notes.Add(greyAtlas);
         // The GTA VI rim closest to the model's own, fitted in place of the donor's (see Gta6VehicleRims).
@@ -363,6 +390,9 @@ public static partial class Gta6VehiclePort
                 parts = [.. parts.Where((_, i) => !plan.Bar.Contains(i))];
             }
         }
+        // The donor's bodies are read from the archive one at a time, then the three levels are built at once: each build
+        // keeps its working state to its own thread and copies the parts it changes. The log and the pack keep their order.
+        var bodies = new List<(string Name, byte[] Data, ulong Flags, uint Kind, Gta6VehicleTextures? Textures, IReadOnlyList<Gta6VehiclePart> Parts)>();
         foreach (string suffix in BodySuffixes)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -373,32 +403,62 @@ public static partial class Gta6VehiclePort
             if (entry.IsEncrypted)
                 throw new NotSupportedException($"{entryName} is encrypted; encrypted vehicle bodies are not supported yet.");
             uint kind = entry.Flags & 0xFF;
-            if (suffix == "_hi" && SlidingNote(stem, donor.Name, archive.Extract(entry), entry.ResourceFlags!.Value, kind) is { } sliding)
+            byte[] data = archive.Extract(entry);
+            if (suffix == "_hi" && SlidingNote(stem, donor.Name, data, entry.ResourceFlags!.Value, kind) is { } sliding)
             {
                 log(sliding);
                 manifest.Notes.Add(sliding);
             }
-            if (suffix == "_hi" && DoorsNote(hinges, donor.Name, archive.Extract(entry), entry.ResourceFlags!.Value, kind) is { } doors)
+            if (suffix == "_hi" && DoorsNote(hinges, donor.Name, data, entry.ResourceFlags!.Value, kind) is { } doors)
             {
                 log(doors);
                 manifest.Notes.Add(doors);
             }
             // The colour map at full size for the close body, a half and a quarter for the farther ones.
             var bodyTextures = textures == null ? null : textures with { Skip = suffix switch { "_hi" => 0, "_mid" => 1, _ => 2 } };
-            var bodyParts = suffix != "_hi" && Environment.GetEnvironmentVariable("OPENSIX_LODTEST") == "onlyhi"
+            IReadOnlyList<Gta6VehiclePart> bodyParts = suffix != "_hi" && Environment.GetEnvironmentVariable("OPENSIX_LODTEST") == "onlyhi"
                 ? [.. parts.Where(p => p.Bone.StartsWith("turd", StringComparison.Ordinal))] : parts;
+            bodies.Add((entryName, data, entry.ResourceFlags!.Value, kind, bodyTextures, bodyParts));
+        }
+        var modelAxes = Gta6VehicleDonors.ModelAxes(stem);
+        var modelParents = Gta6VehicleDonors.ModelParents(stem);
+        Task<Gta6VehicleBodyResult> BuildBody((string Name, byte[] Data, ulong Flags, uint Kind, Gta6VehicleTextures? Textures, IReadOnlyList<Gta6VehiclePart> Parts) body,
+            IReadOnlyDictionary<string, System.Numerics.Vector3>? lampTargets) => Task.Run(() =>
+        {
             var audit = new List<string>();
-            var built = Gta6VehicleBody.Build(archive.Extract(entry), entry.ResourceFlags!.Value, kind, bodyParts, donor.Fit, bodyTextures, bones, skinnedLayouts, audit, collision, primaryMaterial, materialTable,
-                anchors, decalDonor, hinges, Gta6VehicleDonors.ModelAxes(stem), Gta6VehicleDonors.ModelParents(stem));
-            Gta6VehicleBody.Lap($"{entryName} built");
-            File.WriteAllLines(Path.Combine(work, entryName + ".audit.tsv"), audit);
+            var built = Gta6VehicleBody.Build(body.Data, body.Flags, body.Kind, body.Parts, donor.Fit, body.Textures, bones, skinnedLayouts, audit, collision,
+                primaryMaterial, materialTable, anchors, decalDonor, hinges, modelAxes, modelParents, lampTargets);
+            Gta6VehicleBody.Lap($"{body.Name} built");
+            File.WriteAllLines(Path.Combine(work, body.Name + ".audit.tsv"), audit);
+            Gta6VehicleBody.WriteObj(built.Data, built.Flags, body.Kind, Path.Combine(work, body.Name + ".preview.obj"));
+            Gta6VehicleBody.Lap($"{body.Name} preview written");
+            return built;
+        }, cancellation);
+        // The close body first: the others put their lamp bones where it put its own (see Gta6VehicleBody.Build).
+        int close = bodies.FindIndex(body => body.Name.EndsWith("_hi", StringComparison.Ordinal));
+        var builtBodies = new Gta6VehicleBodyResult[bodies.Count];
+        if (close >= 0)
+        {
+            log($"Building {bodies[close].Name}");
+            builtBodies[close] = await BuildBody(bodies[close], null).ConfigureAwait(false);
+        }
+        var rest = Enumerable.Range(0, bodies.Count).Where(i => i != close).ToList();
+        if (rest.Count > 0)
+            log($"Building {string.Join(", ", rest.Select(i => bodies[i].Name))} at once");
+        var others = await Task.WhenAll(rest.Select(i => BuildBody(bodies[i], close >= 0 ? builtBodies[close].LampTargets : null))).ConfigureAwait(false);
+        for (int k = 0; k < rest.Count; k++)
+            builtBodies[rest[k]] = others[k];
+        if ((close >= 0 ? builtBodies[close] : builtBodies.FirstOrDefault())?.LampMoves is { } lampMoves)
+            manifest.LampMoves = lampMoves.ToDictionary(m => m.Key, m => new[] { m.Value.X, m.Value.Y, m.Value.Z });
+        for (int i = 0; i < bodies.Count; i++)
+        {
+            var (entryName, _, _, kind, _, _) = bodies[i];
+            var built = builtBodies[i];
             log($"{entryName}: {built.Notes[0]}");
             manifest.Notes.AddRange(built.Notes.Select(note => $"{entryName}: {note}"));
             manifest.OwnWheels |= built.Notes.Any(note => note.StartsWith("Wheels:", StringComparison.Ordinal));
             string file = entryName + ".bin";
             files[file] = built.Data;
-            Gta6VehicleBody.WriteObj(built.Data, built.Flags, kind, Path.Combine(work, entryName + ".preview.obj"));
-            Gta6VehicleBody.Lap($"{entryName} preview written");
             manifest.Entries.Add(new Gta6VehiclePackEntry(entryName, file, built.Flags, kind));
         }
         string pack = Path.Combine(work, name + Gta6VehiclePackManifest.Extension);
@@ -412,12 +472,15 @@ public static partial class Gta6VehiclePort
 {
     /// <summary>
     /// Every texture of the .ytd files in <paramref name="folder"/>, decoded by OpenSix, as <c>&lt;name&gt;.tga</c> (BGRA, top
-    /// row first) in <paramref name="output"/>, for export_vehicle.py to take what Sollumz can't import. How many were written.
+    /// row first) in <paramref name="output"/>, for export_vehicle.py to take what Sollumz can't import, each as the GPU samples
+    /// it (see <see cref="AsSampled"/>); the alpha-only ones are named in <see cref="AlphaOnlyList"/> there. How many were
+    /// written.
     /// </summary>
     public static int WriteTextures(string folder, string output, Action<string> log)
     {
         Directory.CreateDirectory(output);
         int written = 0;
+        var alphaOnly = new List<string>();
         foreach (string file in Directory.EnumerateFiles(folder, "*.ytd"))
         {
             Formats.Gtav.TextureDictionary dictionary;
@@ -434,7 +497,9 @@ public static partial class Gta6VehiclePort
             {
                 try
                 {
-                    var bgra = Imaging.BcDecoder.DecodeToBgra(texture);
+                    var bgra = AsSampled(texture, Imaging.BcDecoder.DecodeToBgra(texture));
+                    if (texture.Format == Formats.Gtav.TextureFormat.A8)
+                        alphaOnly.Add(texture.Name.ToLowerInvariant());
                     string name = string.Concat(texture.Name.ToLowerInvariant().Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
                     using var stream = File.Create(Path.Combine(output, name + ".tga"));
                     Span<byte> header = stackalloc byte[18];
@@ -453,7 +518,25 @@ public static partial class Gta6VehiclePort
                 }
             }
         }
+        File.WriteAllLines(Path.Combine(output, AlphaOnlyList), alphaOnly);
         return written;
+    }
+
+    /// <summary>The list <see cref="WriteTextures"/> leaves beside the textures: the alpha-only maps' names, one a line.</summary>
+    public const string AlphaOnlyList = "alpha_only.txt";
+
+    /// <summary>
+    /// A texture's decoded pixels (BGRA) as the GPU samples them: an alpha-only map (A8) has no colour, and reads black. GTA V
+    /// shares "black" and vehicle_generic_black_plastic so; mods that ship their own copies (kim4's) had them read white, by
+    /// Sollumz and by OpenSix's decoder (which shows such a map as a white mask), and their trim, engine bay and underbody
+    /// baked white, its black spec map a mirror (2026-12-20).
+    /// </summary>
+    internal static byte[] AsSampled(Formats.Gtav.Texture texture, byte[] bgra)
+    {
+        if (texture.Format == Formats.Gtav.TextureFormat.A8)
+            for (int i = 0; i + 3 < bgra.Length; i += 4)
+                bgra[i] = bgra[i + 1] = bgra[i + 2] = 0;
+        return bgra;
     }
 
     // Whether every pixel of a BGRA map is grey (R = G = B), sampled.
@@ -589,6 +672,12 @@ public static class Gta6VehicleInstaller
                 original = nestedArchive.Extract(nestedArchive.Entries.First(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase)));
             var registryLog = new List<string>();
             var edited = Gta6VehicleRegistry.AddVehicles(original, [.. vehicles.Select(v => (v.Name, v.Donor))], registryLog);
+            // The lamps' glow points where the pack moved its lamp bones: the donor's own rows while the donor's body is the
+            // addon's too (the addon's archetype shares them), else a copy of the addon's own.
+            foreach (var vehicle in vehicles)
+                if (Gta6VehiclePackManifest.ReadManifest(Path.Combine(modsFolder, vehicle.File)).LampMoves is { Count: > 0 } lampMoves)
+                    edited = Gta6VehicleRegistry.MoveLights(edited, state.DonorRedirect ? vehicle.Donor : vehicle.Name,
+                        lampMoves.ToDictionary(m => m.Key, m => new System.Numerics.Vector3(m.Value[0], m.Value[1], m.Value[2])), ownCopy: !state.DonorRedirect, registryLog);
             var (redirect, _) = Gta6AddonParts.RedirectNestedFile(levels, keys, nested, path, edited);
             Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Vehicles, RegistryGroup(vehicles.Key), [redirect]);
             log.AddRange(registryLog.Select(line => $"{path}: {line}"));
@@ -717,8 +806,14 @@ public static class Gta6VehicleInstaller
         if (!state.NativeMetadata)
             lines.AddRange(state.Vehicles.Select(v => string.Join(' ', new[] { v.Name, v.Donor }
                 .Concat(dependencies[v.Name].Select(d => $"{d.Donor:X8}={d.Addon:X8}")))));
-        Directory.CreateDirectory(Path.GetDirectoryName(namesPath)!);
-        File.WriteAllLines(namesPath, lines);
+        // No file at all when nothing is listed (addons made from their own vehicleinfo, the usual case).
+        if (lines.All(line => line.TrimStart().StartsWith('#') || line.Trim().Length == 0))
+            File.Delete(namesPath);
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(namesPath)!);
+            File.WriteAllLines(namesPath, lines);
+        }
         log.Add($"Vehicle metadata: packs.rpf ends at {new FileInfo(packs).Length:N0} bytes.");
         log.AddRange(RebuildText(gameFolder, modsFolder, keys, labels));
         return log;

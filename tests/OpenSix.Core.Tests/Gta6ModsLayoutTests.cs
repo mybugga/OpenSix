@@ -195,4 +195,28 @@ public class Gta6ModsLayoutTests
         // Run again: nothing left to do.
         Assert.Empty(Gta6ModsLayout.Prepare(mods));
     }
+
+    [Fact]
+    public void TheMenuCatalogsAndTextureBackupsLeaveTheModsFolderRoot()
+    {
+        string mods = Directory.CreateTempSubdirectory("opensix-mods-").FullName;
+        File.WriteAllText(Path.Combine(mods, "opensix-animation-addons.json"), """{"animations":[]}""");
+        File.WriteAllText(Path.Combine(mods, "opensix-asset-addons.json"), """{"props":[]}""");
+        string shard = Path.Combine(mods, @"data\ttdb\peds");
+        Directory.CreateDirectory(shard);
+        File.WriteAllBytes(Path.Combine(shard, "ttdb_peds_0_3.ttpf"), [1]);
+        File.WriteAllBytes(Path.Combine(shard, "ttdb_peds_0_3.ttpf.opensix-before-addons"), [2]);
+        File.WriteAllText(Path.Combine(shard, "ttdb_peds_0_3.ttpf.opensix-addons"), "100 16");
+
+        Gta6ModsLayout.Prepare(mods);
+
+        Assert.Equal(["data", "opensix"], Directory.GetFileSystemEntries(mods).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["ttdb_peds_0_3.ttpf"], Directory.GetFiles(shard).Select(Path.GetFileName));
+        Assert.Equal("""{"animations":[]}""", File.ReadAllText(Path.Combine(mods, Gta6ModsPaths.AnimationCatalog)));
+        Assert.True(File.Exists(Path.Combine(mods, Gta6ModsPaths.AssetCatalog)));
+        string relative = @"data\ttdb\peds\ttdb_peds_0_3.ttpf";
+        Assert.Equal([2], File.ReadAllBytes(Gta6ModsPaths.TextureBackup(mods, relative, ".opensix-before-addons")));
+        Assert.Equal("100 16", File.ReadAllText(Gta6ModsPaths.TextureBackup(mods, relative, ".opensix-addons")));
+        Assert.Empty(Gta6ModsLayout.Prepare(mods));
+    }
 }

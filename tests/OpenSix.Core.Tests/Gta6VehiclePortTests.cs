@@ -277,6 +277,100 @@ public class Gta6VehiclePortTests
     }
 
     [Fact]
+    public void DecimatorKeepingSeamsLeavesSwatchFacesOnTheirOwnSwatchAndReachesItsTarget()
+    {
+        // A dome of 32 x 32 quads, each quad a flat colour's swatch of its own (all its corners on one texture coordinate, as
+        // export_vehicle.py lays out flat faces), its vertices split per face: a seam at every place, were swatches seams.
+        const int n = 32;
+        var positions = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var indices = new List<int>();
+        Vector3 At(int i, int j)
+        {
+            float x = i / (float)n * 2 - 1, y = j / (float)n * 2 - 1;
+            return new Vector3(x, y, 1 - 0.5f * (x * x + y * y));
+        }
+        var swatches = new HashSet<Vector2>();
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+            {
+                var swatch = new Vector2((i * 7 + j * 13) % 128 / 128f, (i * 5 + j * 3) % 8 / 8f);
+                swatches.Add(swatch);
+                foreach (var (a, b, c) in new[] { (At(i, j), At(i + 1, j), At(i + 1, j + 1)), (At(i, j), At(i + 1, j + 1), At(i, j + 1)) })
+                {
+                    indices.AddRange([positions.Count, positions.Count + 1, positions.Count + 2]);
+                    positions.AddRange([a, b, c]);
+                    uvs.AddRange([swatch, swatch, swatch]);
+                }
+            }
+        var part = new Gta6VehiclePart("bodyshell", "dome", "", "", "", [.. positions], [.. positions.Select(_ => Vector3.UnitZ)], [.. uvs], [.. indices]);
+
+        var reduced = Gta6MeshDecimator.Decimate(part, 300, keepSeams: true);
+
+        Assert.InRange(reduced.Indices.Length / 3, 150, 300);
+        for (int t = 0; t < reduced.Indices.Length; t += 3)
+        {
+            var corners = Enumerable.Range(0, 3).Select(k => reduced.TexCoords[reduced.Indices[t + k]]).Distinct().ToList();
+            Assert.True(corners.Count == 1 && swatches.Contains(corners[0]), $"triangle {t / 3} spans swatches");
+        }
+    }
+
+    [Fact]
+    public void LampBonesGoToTheModelsLampFacesElseItsBoneOfTheirName()
+    {
+        // kim4 on fr36: its front indicator's faces on indicator_lf, its rear indicators drawn within its tail lamps (a bone of
+        // their own, no faces); trim on a lamp bone, a lamp's glass and the plate's lamp don't count.
+        Gta6VehiclePart Part(string bone, string category, params Vector3[] points) => new(bone, "bodyshell", "emis 3", "vehicle_lightsemissive.sps", "",
+            points, [.. points.Select(_ => Vector3.UnitZ)], new Vector2[points.Length], [0, 1, 2], category);
+        var parts = new[]
+        {
+            Part("indicator_lf", Gta6VehiclePart.Light, new(-0.70f, 2.10f, 0.10f), new(-0.60f, 2.10f, 0.10f), new(-0.65f, 2.10f, 0.16f)),
+            Part("indicator_lf", Gta6VehiclePart.Trim, new(5, 5, 5), new(6, 5, 5), new(5, 6, 5)),
+            Part("indicator_lf_glass", Gta6VehiclePart.Lens, new(9, 9, 9), new(9, 8, 9), new(8, 9, 9)),
+            Part("taillight_l", Gta6VehiclePart.Light, new(-0.70f, -2.20f, 0.30f), new(-0.60f, -2.20f, 0.30f), new(-0.65f, -2.20f, 0.36f)),
+        };
+        var model = new Dictionary<string, Vector3> { ["indicator_lr"] = new(-0.47f, -2.23f, 0.36f), ["platelight"] = new(0, -2.3f, 0) };
+
+        var targets = Gta6VehicleBody.LampTargets(parts, ["chassis", "indicator_lf", "indicator_lf_glass", "indicator_lr", "indicator_rr", "platelight",
+            "taillight_l", "brakelight_l", "brakelight_r", "brakelight_m"], model, p => p + new Vector3(0, 0.04f, -0.06f));
+
+        // (brakelight_l, drawn in the model's left tail lamp, goes there; brakelight_r and brakelight_m have nothing to go to.)
+        Assert.Equal(["brakelight_l", "indicator_lf", "indicator_lr", "taillight_l"], targets.Keys.Order());
+        Assert.Equal(targets["taillight_l"], targets["brakelight_l"]);
+        Assert.True(Vector3.Distance(new Vector3(-0.65f, 2.10f, 0.12f), targets["indicator_lf"]) < 1e-4f);
+        Assert.True(Vector3.Distance(new Vector3(-0.47f, -2.19f, 0.30f), targets["indicator_lr"]) < 1e-4f);
+    }
+
+    [Fact]
+    public void LightTableGlowPointsMoveWithTheirLampBones()
+    {
+        // fr36's table, cut down: platelight row 0; indicator_lf row 1 (0x10001); taillight_l a ring of rows 2-3 (0x20002).
+        float[] rows = [0, -2.3f, 0, 0.5f, -0.68f, 1.86f, 0.22f, 0.5f, -0.59f, -2.05f, 0.36f, 0.25f, -0.62f, -2.05f, 0.34f, 0.75f];
+        (uint, ulong)[] map = [(GtaHash.Joaat("platelight"), 0x10000), (GtaHash.Joaat("indicator_lf"), 0x10001), (GtaHash.Joaat("taillight_l"), 0x20002)];
+        var moves = new Dictionary<string, Vector3> { ["indicator_lf"] = new(0.05f, 0.24f, -0.10f), ["taillight_l"] = new(-0.10f, -0.09f, -0.04f), ["headlight_l"] = Vector3.One };
+
+        var shifted = Gta6VehicleRegistry.ShiftLightRows(rows, map, moves, out var lamps);
+
+        float[] expected = [0, -2.3f, 0, 0.5f, -0.63f, 2.10f, 0.12f, 0.5f, -0.69f, -2.14f, 0.32f, 0.25f, -0.72f, -2.14f, 0.30f, 0.75f];
+        Assert.All(Enumerable.Range(0, rows.Length), i => Assert.Equal(expected[i], shifted[i], 4));
+        Assert.Equal(2, lamps.Count);
+    }
+
+    [Fact]
+    public void AlphaOnlyTexturesReadBlackAsTheGpuSamplesThem()
+    {
+        // GTA V's "black" is an A8 map: the GPU samples it (0, 0, 0, alpha). A colour map's pixels stay as they are.
+        var alphaOnly = new Formats.Gtav.Texture { Name = "black", Width = 2, Height = 2, Levels = 1, Stride = 2, Format = Formats.Gtav.TextureFormat.A8, Data = [255, 128, 0, 64] };
+        var coloured = new Formats.Gtav.Texture { Name = "grey", Width = 1, Height = 1, Levels = 1, Stride = 4, Format = Formats.Gtav.TextureFormat.A8R8G8B8, Data = [10, 20, 30, 255] };
+
+        var black = Gta6VehiclePort.AsSampled(alphaOnly, Imaging.BcDecoder.DecodeToBgra(alphaOnly));
+        var grey = Gta6VehiclePort.AsSampled(coloured, Imaging.BcDecoder.DecodeToBgra(coloured));
+
+        Assert.Equal<byte>([0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 64], black);
+        Assert.Equal(Imaging.BcDecoder.DecodeToBgra(coloured), grey);
+    }
+
+    [Fact]
     public void DecimatorTakesAFaceOfNoArea()
     {
         // A strip of 64 quads and one triangle with its corners in a line (sierra25's _mid failed on one, 2026-12-15).

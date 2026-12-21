@@ -43,18 +43,18 @@ After a game update, see
 
 ### What OpenSix keeps in the mods folder
 
-The mods folder holds the archive copies the game reads (`packs.rpf`, `levels.rpf`, `anim.rpf`, ...) and the two
-catalogs the in-game menu reads (`opensix-animation-addons.json`, `opensix-asset-addons.json`). Everything else of
-OpenSix's is in `mods\opensix\`:
+The mods folder holds only the archive copies the game reads (`packs.rpf`, `levels.rpf`, `anim.rpf`, ...) and the
+texture database copies under `data\`. Everything else of OpenSix's is in `mods\opensix\`:
 
 | Path | What |
 |---|---|
 | `redirects\` | one file per installed thing (`10-peds.txt`, `20-vehicle~c2bus.txt`, `30-anim+my_moves.txt`, `80-edits.txt`, ...): the entries the plugin swaps or adds at run time. The plugin reads them in name order, so your own Edit mode changes (`80-edits.txt`) win. |
-| `state\` | what is installed: `peds.json`, `vehicles.json`, `edits.json`, `ped-import.json` |
+| `state\` | what is installed: `peds.json`, `vehicles.json`, `edits.json`, `ped-import.json`, `loader.txt` (where the mods support plugin last ran from, so OpenSix finds a plugin you copied in by hand), and `animations.json` and `assets.json` (the animations, props, particles and sounds the in-game menu lists) |
 | `packs\` | the installed ped and vehicle packs (`.o6ped`, `.o6veh`) |
 | `edits\` | the contents of your Edit mode replacements |
-| `vehicles.txt` | addon vehicle names the plugin registers |
-| `backups\` | old files OpenSix replaced, such as the single `opensix-redirects.txt` older versions wrote |
+| `vehicles.txt` | addon vehicle names the plugin registers on their donors; only there when a vehicle needs it (vehicles ported with their own metadata, the usual case, do not) |
+| `backups\` | old files OpenSix replaced, such as the single `opensix-redirects.txt` older versions wrote, and in `ttdb\` the texture databases as they were before addon peds' textures went in |
+| `console\` | the [in-game console](console.md): `console.ini` (its key, set when mods support is installed or in the ASI Manager), and the `binds.cfg`, `history.txt` and `autoexec.cfg` it keeps and reads |
 | `dev\` | research switches for developers; leave empty |
 
 **Don't edit or delete these by hand**: uninstall a pack, a vehicle or an edit with the tool that installed it. Each tool

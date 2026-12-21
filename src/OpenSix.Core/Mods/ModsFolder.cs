@@ -1,6 +1,7 @@
 using System.Globalization;
 using OpenSix.Core.Archives.Rpf7;
 using OpenSix.Core.Crypto;
+using OpenSix.Core.Formats.Gta6.Port;
 
 namespace OpenSix.Core.Mods;
 
@@ -229,6 +230,27 @@ public sealed class ModsFolder(string gameRoot)
         File.Copy(plugin, target, overwrite: true);
         Directory.CreateDirectory(Root);
         Directory.CreateDirectory(RunnerAsiFolder);
+    }
+
+    /// <summary>
+    /// The runner folder OpenSix's GTA VI plugin recorded at its last start (<see cref="Gta6ModsPaths.LoaderRecord"/>), so a
+    /// plugin copied beside larp.exe or vodka.exe by hand is found too; null when there is none or the folder is gone.
+    /// </summary>
+    public static string? RecordedRunner(string gameFolder)
+    {
+        string record = Path.Combine(gameFolder, FolderName, Gta6ModsPaths.LoaderRecord);
+        try
+        {
+            if (!File.Exists(record))
+                return null;
+            foreach (string line in File.ReadAllLines(record))
+                if (line.StartsWith("folder=", StringComparison.OrdinalIgnoreCase) && line[7..].Trim() is { Length: > 0 } folder && Directory.Exists(folder))
+                    return folder;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+        return null;
     }
 
     /// <summary>The folder of a running larp.exe (or vodka.exe, a larp fork), if one runs: the runner, found without asking.</summary>

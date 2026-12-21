@@ -1,0 +1,57 @@
+// Tests the in-game console's text handling (larp/larp_console_text.cpp) without the game: prints "ok"/"FAIL" lines
+// for run.ps1 and exits non-zero on a failure.
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "../larp/larp_console_text.h"
+
+namespace
+{
+int g_failures;
+
+void Check(const char* name, bool condition)
+{
+    std::printf("%s %s\n", condition ? "ok  " : "FAIL", name);
+    if (!condition)
+        g_failures++;
+}
+
+using Words = std::vector<std::wstring>;
+} // namespace
+
+int main()
+{
+    Check("console commands split at ;", SplitCommands(L"veh sierra25; god on ;; pos") == Words{L"veh sierra25", L"god on", L"pos"});
+    Check("console ; inside quotes stays", SplitCommands(L"bind F5 \"veh a; god\"; pos") == Words{L"bind F5 \"veh a; god\"", L"pos"});
+    Check("console words split at spaces", SplitWords(L"  tp  1.5 -2   3 ") == Words{L"tp", L"1.5", L"-2", L"3"});
+    Check("console quotes keep spaces", SplitWords(L"bind F5 \"veh sierra25\"") == Words{L"bind", L"F5", L"veh sierra25"});
+    Check("console empty quotes are a word", SplitWords(L"alias x \"\"") == Words{L"alias", L"x", L""});
+    Check("console quoting reads back", SplitWords(L"bind F5 " + QuoteWord(L"veh a; god")) == Words{L"bind", L"F5", L"veh a; god"});
+    Check("console plain words stay unquoted", QuoteWord(L"pos") == L"pos");
+
+    Check("console key names", KeyFromName(L"F8") == VK_F8 && KeyFromName(L"f24") == VK_F24 && KeyFromName(L"a") == 'A' &&
+        KeyFromName(L"7") == '7' && KeyFromName(L"numpad5") == VK_NUMPAD5 && KeyFromName(L"Tilde") == VK_OEM_3 && KeyFromName(L"PAGEUP") == VK_PRIOR);
+    Check("console unknown key names", KeyFromName(L"F25") == 0 && KeyFromName(L"F0") == 0 && KeyFromName(L"off") == 0 && KeyFromName(L"") == 0);
+    bool roundTrip = true;
+    for (UINT vk = 1; vk < 256; vk++)
+        if (std::wstring name = KeyName(vk); !name.empty())
+            roundTrip &= KeyFromName(name) == vk;
+    Check("console key names read back", roundTrip && KeyName(VK_F8) == L"F8" && KeyName(VK_SHIFT).empty());
+
+    Check("console.ini key", ConsoleKeyFromSettings("; OpenSix\r\nkey = F8\r\n") == VK_F8);
+    Check("console.ini with a byte order mark", ConsoleKeyFromSettings("\xEF\xBB\xBFkey=TILDE\n") == VK_OEM_3);
+    Check("console.ini off", ConsoleKeyFromSettings("key = off\n") == 0 && ConsoleKeyFromSettings("") == 0);
+    Check("console.ini comments are skipped", ConsoleKeyFromSettings("# key = F2\nKEY = F3\n") == VK_F3);
+
+    Words names{L"sierra25", L"Sentinel", L"sierra25", L"comet7", L"Sierra"};
+    Check("console completion matches any case", Matches(L"si", names) == Words{L"Sierra", L"sierra25"});
+    Check("console completion of nothing lists all", Matches(L"", names).size() == 4);
+    Check("console completion common start", CommonStart(Matches(L"s", names)) == L"S" && CommonStart({L"sierra25", L"sierra7"}) == L"sierra");
+
+    Check("console utf-8", FromUtf8("caf\xC3\xA9") == L"caf\x00E9" && ToUtf8(L"caf\x00E9") == "caf\xC3\xA9");
+
+    if (g_failures)
+        std::printf("%d failed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

@@ -208,8 +208,9 @@ PublishScripts/
 **/[Pp]ackages/*
 # except build/, which is used as an MSBuild target.
 !**/[Pp]ackages/build/
-# OpenSix's .oiv package code is source, not a NuGet packages folder.
+# OpenSix's .oiv and .o6mod package code is source, not a NuGet packages folder.
 !src/OpenSix.Core/Packages/*
+!src/OpenSix.Core/Formats/Gta6/Packages/*
 # Uncomment if necessary however generally it will be regenerated when needed
 #!**/[Pp]ackages/repositories.config
 # NuGet v3's project.json files produces more ignorable files

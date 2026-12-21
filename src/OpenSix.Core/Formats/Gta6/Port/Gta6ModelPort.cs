@@ -16,7 +16,8 @@ public sealed record Gta6DonorInfo(string Model, int Outfits, IReadOnlyList<stri
 /// <summary>
 /// Ports a model into GTA VI as an addon ped, the steps the porter runs one after another, each its own call:
 /// <list type="number">
-/// <item><see cref="ImportAsync"/>: the source into Blender (a GTA V ped folder through Sollumz, or an FBX/OBJ/glTF), saved as
+/// <item><see cref="ImportAsync"/>: the source into Blender (a GTA V ped folder through Sollumz, or a model file of any of
+/// <see cref="Gta6PortSource.ModelExtensions"/>, given GTA V's skeleton by <see cref="Gta6ModelRigging"/>), saved as
 /// <c>source.blend/.glb</c> in the work folder;</item>
 /// <item><see cref="FitAsync"/>: its limbs turned to a GTA VI ped's rest pose, <c>fitted.blend/.glb</c>;</item>
 /// <item><see cref="BuildPack"/>: every chosen part built into the donor's part entries, with its textures and the kit
@@ -251,11 +252,42 @@ public static class Gta6ModelPort
                 options.SourceDictionary ?? ""], null, log, cancellation).ConfigureAwait(false);
         }
         else if (File.Exists(options.Source))
-            exit = await BlenderRunner.RunAsync(blender, "import_any.py", [options.Source, SourceStem(work)], null, log, cancellation).ConfigureAwait(false);
+        {
+            await ImportModelAsync(options, work, blender, log, cancellation).ConfigureAwait(false);
+            return;
+        }
         else
             throw new FileNotFoundException($"The source {options.Source} was not found.");
         if (exit != 0 || !File.Exists(SourceStem(work) + ".blend"))
             throw new InvalidOperationException($"Blender could not import the model (exit code {exit}). The porter's log shows Blender's own message.");
+    }
+
+    // A model file: Blender imports it and lists its skeleton and meshes, the skeleton is planned here (its bones renamed to
+    // GTA V's, or a new one made), and Blender applies that. Collada and 3DS, which Blender no longer imports, are read into
+    // a .blend first.
+    static async Task ImportModelAsync(Gta6PortOptions options, string work, string blender, Action<string> log, CancellationToken cancellation)
+    {
+        string stem = SourceStem(work), source = options.Source;
+        foreach (string stale in new[] { stem + ".blend", stem + ".glb", Gta6ModelRigging.ScenePath(stem), Gta6ModelRigging.PlanPath(stem) })
+            if (File.Exists(stale))
+                File.Delete(stale);
+        if (Gta6PortSource.LegacyExtensions.Contains(Path.GetExtension(source).ToLowerInvariant()))
+        {
+            string legacy = stem + "_legacy.blend";
+            int read = await BlenderRunner.RunAsync(blender, "import_legacy.py", [source, legacy], null, log, cancellation).ConfigureAwait(false);
+            if (read != 0 || !File.Exists(legacy))
+                throw new InvalidOperationException($"{Path.GetFileName(source)} could not be read (exit code {read}). The porter's log shows why.");
+            source = legacy;
+        }
+        int exit = await BlenderRunner.RunAsync(blender, "import_any.py", [source, stem, Path.GetDirectoryName(Path.GetFullPath(options.Source))!],
+            null, log, cancellation).ConfigureAwait(false);
+        if (exit != 0 || !File.Exists(Gta6ModelRigging.ScenePath(stem)))
+            throw new InvalidOperationException($"Blender could not import the model (exit code {exit}). The porter's log shows Blender's own message.");
+        foreach (string line in await Task.Run(() => Gta6ModelRigging.Plan(stem, options.Rig), cancellation).ConfigureAwait(false))
+            log("RIG " + line);
+        exit = await BlenderRunner.RunAsync(blender, "apply_rig.py", [stem], stem + ".blend", log, cancellation).ConfigureAwait(false);
+        if (exit != 0 || !File.Exists(stem + ".glb"))
+            throw new InvalidOperationException($"Blender could not give the model its skeleton (exit code {exit}). The porter's log shows Blender's own message.");
     }
 
     /// <summary>
@@ -274,7 +306,7 @@ public static class Gta6ModelPort
         var all = new Gta6PortOptions
         {
             Name = options.Name, Source = options.Source, SourceDictionary = options.SourceDictionary, Body = options.Body,
-            FitTo = options.FitTo, Fit = options.Fit,
+            FitTo = options.FitTo, Fit = options.Fit, Rig = options.Rig,
             Parts = [.. FittedParts(options).Select(p => new Gta6PortPart { Drawable = p.Drawable, Variant = p.Variant, Enabled = true, Targets = ["-"] })],
         };
         progress?.Report(new("Importing the source in Blender", 0.1));
@@ -287,8 +319,11 @@ public static class Gta6ModelPort
 
     /// <summary>What the Blender stage depends on: a fit made with the same key holds every part as this one would.</summary>
     public static string FitKey(Gta6PortOptions options) => string.Join("|",
-        options.Source, options.SourceDictionary ?? "", options.Body, options.FitTo, options.Fit.PoseLimbs ? "pose" : "nopose",
+        options.Source, options.SourceDictionary ?? "", options.Body, options.FitTo, options.Fit.PoseLimbs ? "pose" : "nopose", RigKey(options.Rig),
         string.Join(",", FittedParts(options).Select(p => $"{p.Drawable}={p.Variant}").Order(StringComparer.Ordinal)));
+
+    static string RigKey(Gta6PortRigOptions rig) => $"{rig.Mode}{(rig.Stiff ? " stiff" : "")}" +
+        string.Concat((rig.Markers ?? []).OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => $" {m.Key}={string.Join(",", m.Value)}"));
 
     // The parts a fit brings: all of a ped's (so ticking another needs no new fit), but only the chosen ones of a ped with
     // a wardrobe of drawables (an add-on pack's hundreds of components): importing those all at once is slow and Blender
@@ -402,7 +437,10 @@ public static class Gta6ModelPort
         bool gtav = IsGtavPedFolder(options.Source);
         var finder = new Gta6AddonParts.TextureFinder(gtav ? options.Source : null);
         string legacy = Gta6PedAssembly.LegacyPedPart(female);
-        var manifest = new Gta6PackManifest { Name = options.Name, Donor = options.Donor, Options = options };
+        // A pack is shared: it names its source by file or folder name only, never by a path on this PC.
+        var shared = System.Text.Json.JsonSerializer.Deserialize<Gta6PortOptions>(System.Text.Json.JsonSerializer.Serialize(options, Gta6PortOptions.Json), Gta6PortOptions.Json)!;
+        shared.Source = Path.GetFileName(options.Source.TrimEnd('\\', '/'));
+        var manifest = new Gta6PackManifest { Name = options.Name, Donor = options.Donor, Options = shared };
         var files = new Dictionary<string, byte[]>();
         // The legacy template's levels, each read once (each read opens packs.rpf: per entry, a port of many parts took minutes).
         var templates = new Dictionary<string, (byte[] Data, ulong Flags, uint Kind)>();
@@ -489,7 +527,11 @@ public static class Gta6ModelPort
                 main = finder.FindSet(part.Drawable, part.Variant).Texture
                     ?? finder.Find(Gta6AddonParts.BaseName(mesh.Materials.FirstOrDefault(m => m.Length > 0) ?? "")).Texture;
             else if (ReadRaw(Path.Combine(work, "source_textures", part.Drawable + ".bgra")) is var (rawPixels, rawWidth, rawHeight))
+            {
+                // At the size the pack keeps: the part embeds it too, and an 8192x8192 one (a generated model's) overran the part.
+                (rawPixels, rawWidth, rawHeight) = Fit(rawPixels, rawWidth, rawHeight, options.Textures.MaxSize);
                 main = new Texture { Name = part.Drawable, Width = rawWidth, Height = rawHeight, Levels = 1, Stride = rawWidth * 4, Format = TextureFormat.A8R8G8B8, Data = rawPixels };
+            }
             var shaders = sourceShaders?.GetValueOrDefault(part.Drawable);
             if (shaders?.Any(s => s.NameHash == EmissiveShader) == true)
                 log.Add($"{part.Drawable}: glows in GTA V (ped_emissive); GTA VI's template has no glow, so it is drawn plain.");

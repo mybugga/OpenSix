@@ -6,6 +6,7 @@ using OpenSix.Core.Archives.Rpf7;
 using OpenSix.Core.Archives.Rpf8;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.GtaIv;
+using OpenSix.Core.Formats.Gta6.Packages;
 using OpenSix.Core.Formats.Gtav;
 using OpenSix.Core.Formats.MaxPayne3;
 using OpenSix.Core.Formats.Meta;
@@ -82,6 +83,8 @@ internal static class StartupGameTarget
 
     static GameKind[]? PackageTargets(string path, GameKind[] candidates)
     {
+        if (path.EndsWith(Gta6ModPackage.Extension, StringComparison.OrdinalIgnoreCase))
+            return Gta6PackageTargets(path, candidates);
         try
         {
             using var package = OivPackage.Load(path);
@@ -95,6 +98,23 @@ internal static class StartupGameTarget
             // The installer shows the specific error when the user opens the package.
         }
         return null;
+    }
+
+    // A GTA VI package names its game in package.json.
+    static GameKind[]? Gta6PackageTargets(string path, GameKind[] candidates)
+    {
+        try
+        {
+            using var package = Gta6ModPackage.Open(path);
+            return string.Equals(package.Manifest.Game, Gta6ModPackageManifest.GameId, StringComparison.OrdinalIgnoreCase) && candidates.Contains(GameKind.GtaVi)
+                ? [GameKind.GtaVi]
+                : null;
+        }
+        catch (Exception error) when (error is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
+        {
+            // The installer shows the specific error when the user opens the package.
+            return null;
+        }
     }
 
     static bool Matches(GameKind candidate, GameKind kind) => kind switch
@@ -126,7 +146,7 @@ internal static class StartupGameTarget
             return GameKind.Rdr2;
         if (extension is ".img" or ".sco" or ".wad" || GtaIvAudio.IsAudioName(path))
             return GameKind.GtaIv;
-        if (extension == ".oiv" || association == null)
+        if (extension is ".oiv" or ".o6mod" || association == null)
             return GameKind.Unknown;
         GameKind fallback = extension is ".wft" or ".wnv" ? GameKind.GtaIv : GameKind.Unknown;
 

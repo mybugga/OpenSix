@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Hashing;
 
 namespace OpenSix.Core.Formats.Gta6.Port;
 
@@ -122,6 +124,100 @@ public static class Gta6VehicleRegistry
         Verify(data, vehicles.Select(v => v.Name.ToLowerInvariant()).ToList(), original.Length);
         log?.Add($"Registry: {added} vehicle(s) added, {original.Length:N0} -> {data.Length:N0} bytes.");
         return data;
+    }
+
+    // The archetype's light table (2026-12-20): every glow point of the vehicle's lamps in the vehicle's space, xyz and a
+    // share w (a lamp of several points lights them in that order: fr36's tail lamps are rings of 18), and a map from each
+    // lamp bone's name hash to its points (start | count << 16: fr36's indicator_lf 0x10014, row 20; taillight_l 0x12002B).
+    // The game draws a lamp's glow at its points, not at its bone: kim4's front indicators still glowed at fr36's, on its
+    // bonnet's front edge, once their bones were on its lenses.
+    const uint LightRowsMember = 0xD54FAEAC, LightMapMember = 0x25491BF3;
+    const int LightRowsAt = 112;
+
+    /// <summary>
+    /// The registry with an archetype's lamp glow points moved as their bones were (by bone name; see
+    /// <see cref="Gta6VehicleBody.LampTargets"/>): in place, where every archetype sharing them moves too (the donor's, while
+    /// its body is the addon's), or with <paramref name="ownCopy"/> on a copy of the archetype's own.
+    /// </summary>
+    public static byte[] MoveLights(byte[] original, string archetypeName, IReadOnlyDictionary<string, Vector3> moves, bool ownCopy, List<string>? log = null)
+    {
+        var pso = Gta6Pso.Load(original);
+        int archetypeBlock = BlockOf(pso, ArchetypeType);
+        var blockInfo = pso.Blocks[archetypeBlock - 1];
+        int size = pso.Structs[ArchetypeType].Size;
+        ulong name = Rpf9Names.Hash(archetypeName.ToLowerInvariant());
+        int at = -1;
+        for (int i = 0; i < blockInfo.Length / size && at < 0; i++)
+            if (U64(original, blockInfo.Offset + i * size + NameAt) == name)
+                at = blockInfo.Offset + i * size;
+        if (at < 0)
+            throw new InvalidOperationException($"{archetypeName} has no archetype in this registry.");
+        var root = Gta6PsoNode.Root(pso);
+        var archetype = root.Members().Select(m => m.Value).First(v => v.Member?.Offset == RootListAt).Items()
+            .First(item => item.Structure?.Hash == ArchetypeType && pso.Blocks[item.Location.Block - 1].Offset + item.Location.Offset == at);
+        var rowNodes = archetype.Field(LightRowsMember).Items().ToList();
+        var rows = new float[rowNodes.Count * 4];
+        for (int r = 0; r < rowNodes.Count; r++)
+            for (int k = 0; k < 4; k++)
+                rows[r * 4 + k] = BinaryPrimitives.ReadSingleLittleEndian(original.AsSpan(RowAt(pso, rowNodes[r]) + k * 4));
+        var map = archetype.Field(LightMapMember).Items().Select(pair => (pair.Key.UInt32, pair.Value.UInt64)).ToList();
+        var shifted = ShiftLightRows(rows, map, moves, out var lamps);
+        if (lamps.Count == 0)
+        {
+            log?.Add($"{archetypeName}: no lamp of its light table moved.");
+            return original;
+        }
+        var data = (byte[])original.Clone();
+        if (!ownCopy)
+            for (int r = 0; r < rowNodes.Count; r++)
+                for (int k = 0; k < 3; k++)
+                    BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(RowAt(pso, rowNodes[r]) + k * 4), shifted[r * 4 + k]);
+        else
+        {
+            // A copy at the end of the rows' block (nothing points past it), the archetype pointing at it.
+            ulong pointer = U64(original, at + LightRowsAt + 8);
+            int block = Block(pointer);
+            var bytes = new byte[shifted.Length * 4];
+            for (int i = 0; i < shifted.Length; i++)
+                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4), shifted[i]);
+            var growth = new List<byte>();
+            while ((pso.Blocks[block - 1].Length + growth.Count) % 16 != 0)
+                growth.Add(0);
+            ulong copy = (ulong)(pso.Blocks[block - 1].Length + growth.Count) << 20 | (uint)block | pointer & Flag;
+            growth.AddRange(bytes);
+            BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(at + LightRowsAt + 8), copy);
+            data = GrowBlocks(data, pso, new Dictionary<int, List<byte>> { [block] = growth });
+        }
+        Gta6Pso.UpdateChecksum(data);
+        log?.Add($"{archetypeName}: light table's glow points moved with their lamps{(ownCopy ? " (a copy of its own)" : "")}: {string.Join(", ", lamps)}.");
+        return data;
+    }
+
+    static int RowAt(Gta6Pso pso, Gta6PsoNode row) => pso.Blocks[row.Location.Block - 1].Offset + row.Location.Offset;
+
+    /// <summary>
+    /// Light table rows (x, y, z, w each) with each moved lamp's points (by the map's name hash, start | count &lt;&lt; 16)
+    /// moved as its bone was; <paramref name="lamps"/> names the lamps moved.
+    /// </summary>
+    internal static float[] ShiftLightRows(float[] rows, IEnumerable<(uint Key, ulong Value)> map, IReadOnlyDictionary<string, Vector3> moves, out List<string> lamps)
+    {
+        var shifted = (float[])rows.Clone();
+        var byHash = moves.ToDictionary(m => GtaHash.Joaat(m.Key.ToLowerInvariant()), m => (Name: m.Key, Delta: m.Value));
+        lamps = [];
+        int count = rows.Length / 4;
+        foreach (var (key, value) in map)
+        {
+            if (!byHash.TryGetValue(key, out var lamp))
+                continue;
+            int start = (int)(value & 0xFFFF), points = (int)(value >> 16 & 0xFFFF);
+            if (points == 0 || start + points > count)
+                continue;
+            for (int r = start; r < start + points; r++)
+                for (int k = 0; k < 3; k++)
+                    shifted[r * 4 + k] += lamp.Delta[k];
+            lamps.Add(FormattableString.Invariant($"{lamp.Name} ({points} point{(points == 1 ? "" : "s")}, {lamp.Delta.Length() * 100:0} cm)"));
+        }
+        return shifted;
     }
 
     // The donor's body entry names as suffixes after its name ("_hi", "_mid", ""), matched by hash.

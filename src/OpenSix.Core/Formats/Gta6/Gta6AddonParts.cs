@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gltf;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 using OpenSix.Core.Hashing;
 
@@ -485,8 +486,8 @@ public static class Gta6AddonParts
             // Back to before the addons first (a grown copy fails EnsureCopy's size check), then keep that state once.
             RestoreBeforeAddons(Path.Combine(modsFolder, relative), modsFolder, relative);
             string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative);
-            if (!File.Exists(copy + BeforeAddonsSuffix))
-                File.Copy(copy, copy + BeforeAddonsSuffix);
+            if (Gta6ModsPaths.TextureBackup(modsFolder, relative, BeforeAddonsSuffix) is var pristine && !File.Exists(pristine))
+                File.Copy(copy, pristine);
             long before = DataStart(copy);
             log.AddRange(Gta6TexturePack.AddTextures(copy, [.. shard], normals));
             // When the block table outgrew its room the data moved down: so do the ranges the import manifest records.
@@ -497,7 +498,8 @@ public static class Gta6AddonParts
                     ? slot with { Offset = slot.Offset + shift } : slot)];
                 manifest.Save(modsFolder);
             }
-            File.WriteAllText(copy + AddonShiftSuffix, string.Create(CultureInfo.InvariantCulture, $"{before} {DataStart(copy) - before}"));
+            File.WriteAllText(Gta6ModsPaths.TextureBackup(modsFolder, relative, AddonShiftSuffix),
+                string.Create(CultureInfo.InvariantCulture, $"{before} {DataStart(copy) - before}"));
         }
         return log;
     }
@@ -505,12 +507,13 @@ public static class Gta6AddonParts
     internal const string BeforeAddonsSuffix = ".opensix-before-addons", AddonShiftSuffix = ".opensix-addons";
 
     /// <summary>
-    /// Makes a texture database copy what it was before any addon textures went in (kept beside it the first time), so
+    /// Makes a texture database copy what it was before any addon textures went in (kept in the backups the first time), so
     /// adding them again replaces them, and moves the import manifest's ranges back up by the shift the addons caused.
     /// </summary>
     internal static void RestoreBeforeAddons(string copy, string modsFolder, string relative)
     {
-        string pristine = copy + BeforeAddonsSuffix, shiftFile = copy + AddonShiftSuffix;
+        string pristine = Gta6ModsPaths.TextureBackup(modsFolder, relative, BeforeAddonsSuffix),
+            shiftFile = Gta6ModsPaths.TextureBackup(modsFolder, relative, AddonShiftSuffix);
         if (!File.Exists(pristine))
             return;
         File.Copy(pristine, copy, overwrite: true);

@@ -38,6 +38,8 @@ public partial class ModelPorterWindow : Window
     BlenderStatus? blender;
     // A single-file ped's .ydd in the source folder (null for a ped with a file per part, or a model file).
     string? sourceDictionary;
+    // Marker places for a new skeleton, kept from loaded settings (set in the settings file; the window has no editor for them).
+    Dictionary<string, float[]>? markers;
     IReadOnlyList<Gta6FoundPed> foundPeds = [];
     bool choosingPed;
     bool settingDonor;
@@ -228,6 +230,7 @@ public partial class ModelPorterWindow : Window
         Scale = float.TryParse(ScaleBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale) && scale > 0 ? scale : 1,
         Parts = [.. parts.Select(p => p.ToPart())],
         Fit = new Gta6PortFitOptions { PoseLimbs = PoseLimbsBox.IsChecked == true, Retarget = RetargetBox.IsChecked == true },
+        Rig = new Gta6PortRigOptions { Mode = (Gta6PortRigMode)RigBox.SelectedIndex, Stiff = StiffBox.IsChecked == true, Markers = markers },
         Mesh = new Gta6PortMeshOptions
         {
             CutOut = CutOutBox.IsChecked == true,
@@ -263,6 +266,9 @@ public partial class ModelPorterWindow : Window
             parts.Add(PartRow.From(part, variants.GetValueOrDefault(part.Drawable)));
         PoseLimbsBox.IsChecked = options.Fit.PoseLimbs;
         RetargetBox.IsChecked = options.Fit.Retarget;
+        RigBox.SelectedIndex = (int)options.Rig.Mode;
+        StiffBox.IsChecked = options.Rig.Stiff;
+        markers = options.Rig.Markers;
         CutOutBox.IsChecked = options.Mesh.CutOut;
         ThresholdBox.Text = options.Mesh.CutOutThreshold.ToString(CultureInfo.InvariantCulture);
         UniformBox.IsChecked = options.Mesh.UniformTemplateElements;
@@ -315,13 +321,15 @@ public partial class ModelPorterWindow : Window
         await Detect(paths);
     }
 
+    static readonly string ModelPatterns = string.Join(";", Gta6PortSource.ModelExtensions.Select(e => "*" + e));
+
     async void ChooseFiles_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
             Title = Text("Ui.ModelPorter.ChooseFiles"),
             Multiselect = true,
-            Filter = $"Models and peds|*.ydd;*.ytd;*.yft;*.ymt;*.rpf;*.fbx;*.obj;*.glb;*.gltf;*{Gta6ModelPack.Extension}|*.*|*.*",
+            Filter = $"Models and peds|*.ydd;*.ytd;*.yft;*.ymt;*.rpf;{ModelPatterns};*{Gta6ModelPack.Extension}|*.*|*.*",
         };
         if (dialog.ShowDialog(this) == true)
             await Detect(dialog.FileNames);
@@ -669,7 +677,7 @@ public partial class ModelPorterWindow : Window
 
     void BrowseSourceFile_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = Text("Ui.ModelPorter.Source"), Filter = "Models (*.fbx;*.obj;*.glb;*.gltf)|*.fbx;*.obj;*.glb;*.gltf" };
+        var dialog = new OpenFileDialog { Title = Text("Ui.ModelPorter.Source"), Filter = $"Models ({ModelPatterns})|{ModelPatterns}" };
         if (dialog.ShowDialog(this) == true)
         {
             SourceBox.Text = dialog.FileName;

@@ -12,6 +12,8 @@ void OpenModsLog(const std::wstring& logPath);
 
 // Appends a line to the log StartModsRedirect opened. Safe from any thread; a no-op when the log was not opened.
 void ModsLogLine(const wchar_t* format, ...);
+// Also hands every line written to the log (without its time stamp) to `sink`, on the thread that logs it.
+void SetModsLogSink(void (*sink)(const wchar_t* line));
 
 // Enables a per-read tracer: each time the process opens a path containing nameFragment and reads from it,
 // logs the file handle, offset, size and the first few bytes of the read to tracePath. Call after

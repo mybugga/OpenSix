@@ -141,7 +141,7 @@ static class Cli
     {
         var positional = new List<string>();
         var options = new Dictionary<string, string>();
-        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "dry", "full-check", "female", "install", "in-place", "keep-rest-frames"];
+        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "dry", "full-check", "female", "install", "in-place", "keep-rest-frames", "stiff", "yes"];
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].StartsWith("--") && flags.Contains(args[i][2..]))

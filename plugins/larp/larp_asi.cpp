@@ -7,18 +7,18 @@
 
 #include <windows.h>
 
-#include <psapi.h>
-
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
 
 #include "../loader/loader.h"
+#include "larp_image.h"
 
 namespace
 {
 std::wstring g_folder;
 FILE* g_log;
+HANDLE g_loaded;
 
 void Log(const wchar_t* format, ...)
 {
@@ -38,23 +38,13 @@ void Log(const wchar_t* format, ...)
 // The game image larp has mapped, or null while there is none yet.
 HMODULE FindGameImage(std::wstring& name)
 {
-    HMODULE modules[1024];
-    DWORD needed = 0;
-    if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &needed))
-        return nullptr;
-    size_t count = needed / sizeof(HMODULE);
-    if (count > ARRAYSIZE(modules))
-        count = ARRAYSIZE(modules);
-    for (size_t i = 0; i < count; i++)
+    return FindModule([&](HMODULE, const std::wstring& module)
     {
-        wchar_t base[MAX_PATH];
-        if (GetModuleBaseNameW(GetCurrentProcess(), modules[i], base, ARRAYSIZE(base)) && _wcsnicmp(base, L"larp-image-", 11) == 0)
-        {
-            name = base;
-            return modules[i];
-        }
-    }
-    return nullptr;
+        if (!IsLarpImageName(module))
+            return false;
+        name = module;
+        return true;
+    });
 }
 
 DWORD WINAPI AsiWorker(LPVOID)
@@ -91,6 +81,7 @@ DWORD WINAPI AsiWorker(LPVOID)
         FindClose(search);
     }
     Log(L"Finished loading *.asi plugins");
+    SetEvent(g_loaded);
     return 0;
 }
 } // namespace
@@ -99,10 +90,20 @@ void StartAsiLoader(const std::wstring& folder, const std::wstring& log)
 {
     g_folder = folder;
     g_log = _wfsopen(log.c_str(), L"w, ccs=UTF-8", _SH_DENYWR);
+    g_loaded = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     Log(L"OpenSix ASI loader for larp %d.%d.%d", OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH);
     HANDLE thread = CreateThread(nullptr, 0, AsiWorker, nullptr, 0, nullptr);
     if (thread)
         CloseHandle(thread);
     else
+    {
         Log(L"Unable to start the loader (error %lu): no plugins will be loaded", GetLastError());
+        SetEvent(g_loaded);
+    }
+}
+
+void WaitForAsiPlugins()
+{
+    if (g_loaded)
+        WaitForSingleObject(g_loaded, INFINITE);
 }

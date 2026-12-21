@@ -1,0 +1,18 @@
+<Window x:Class="OpenSix.App.Tools.ConsoleKeyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="In-game console" Width="440" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        FontFamily="Segoe UI" FontSize="12" Background="{DynamicResource AppWindowBrush}">
+    <StackPanel Margin="16">
+        <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
+                   Text="OpenSix's plugin can add a console to the game, for commands such as spawning vehicles, peds and objects, giving weapons, teleporting and checking whether a model is in the game."/>
+        <Label Content="_Key that opens it (press it here)" Target="{Binding ElementName=KeyBox}" Padding="0,0,0,4"/>
+        <TextBox x:Name="KeyBox" IsReadOnly="True" IsReadOnlyCaretVisible="False" PreviewKeyDown="KeyBox_PreviewKeyDown"/>
+        <TextBlock x:Name="KeyNote" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource AppMutedTextBrush}"/>
+        <CheckBox x:Name="LeaveOut" Content="_Leave the console out" Margin="0,12,0,0" Checked="LeaveOut_Changed" Unchecked="LeaveOut_Changed"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="OK" IsDefault="True" Width="88" Margin="0,0,8,0" Click="Accept_Click"/>
+            <Button Content="Cancel" IsCancel="True" Width="88"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

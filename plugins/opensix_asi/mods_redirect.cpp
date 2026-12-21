@@ -8,6 +8,7 @@
 
 #include <MinHook.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cwctype>
@@ -23,6 +24,7 @@ bool g_archivesOnly;        // only paths containing ".rpf"
 std::wstring g_modsPrefix;  // g_root + L"\\mods\\"
 FILE* g_log;
 std::mutex g_logLock;
+std::atomic<void (*)(const wchar_t*)> g_logSink;
 std::set<std::wstring> g_logged;
 
 // noexcept: these logging paths acquire std::mutex, which throws std::system_error
@@ -34,12 +36,23 @@ try {
         return;
     SYSTEMTIME t;
     GetLocalTime(&t);
-    std::lock_guard lock(g_logLock);
-    fwprintf(g_log, L"%02u/%02u/%04u %02u:%02u:%02u.%03u [%lu] ", t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute, t.wSecond,
-        t.wMilliseconds, GetCurrentThreadId());
-    vfwprintf(g_log, format, args);
-    fputwc(L'\n', g_log);
-    fflush(g_log);
+    {
+        std::lock_guard lock(g_logLock);
+        fwprintf(g_log, L"%02u/%02u/%04u %02u:%02u:%02u.%03u [%lu] ", t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute, t.wSecond,
+            t.wMilliseconds, GetCurrentThreadId());
+        va_list fileArgs;
+        va_copy(fileArgs, args);
+        vfwprintf(g_log, format, fileArgs);
+        va_end(fileArgs);
+        fputwc(L'\n', g_log);
+        fflush(g_log);
+    }
+    if (auto sink = g_logSink.load())
+    {
+        wchar_t line[1024];
+        if (_vsnwprintf_s(line, _TRUNCATE, format, args) != 0)
+            sink(line);
+    }
 } catch (...) { /* swallow — logging must never affect the game */ }
 
 void Log(const wchar_t* format, ...) noexcept
@@ -415,6 +428,11 @@ void ModsLogLine(const wchar_t* format, ...)
     va_start(args, format);
     LogV(format, args);
     va_end(args);
+}
+
+void SetModsLogSink(void (*sink)(const wchar_t* line))
+{
+    g_logSink = sink;
 }
 
 bool StartReadTrace(const std::wstring& nameFragment, const std::wstring& tracePath)

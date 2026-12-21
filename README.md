@@ -68,11 +68,14 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
 - **Experimental**: a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives, a plugin for the
   larp runner (`xinput1_4.dll`, in the download and as its own `OpenSix-GTA6-Mod-Loader` zip) that reads the `mods`
-  folder, loads `*.asi` plugins from the game's `asi` folder and adds addon peds and vehicles, a GTA V to GTA VI model
-  porter (**Tools > Port Model to GTA VI**, **Tools > Import GTA V Ped**), a vehicle porter (beta, **Tools > Port
-  Vehicle to GTA VI**), an animation importer (**Tools > Import Animations to GTA VI**: FBX, glTF, BVH, Unreal PSA
-  or GTA V clips onto Jason or Lucia, previewed before install) and addon sounds (**Tools > Addon Sounds for
-  GTA VI**). Each tool previews its result first. Results in game are experimental.
+  folder, loads `*.asi` plugins from the game's `asi` folder, adds addon peds and vehicles and can add an in-game
+  console, a model porter for GTA V peds and any model file, rigged or not (**Tools > Port Model to GTA VI**,
+  **Tools > Import GTA V Ped**), a vehicle porter (beta, **Tools > Port Vehicle to GTA VI**), an animation importer
+  (**Tools > Import Animations to GTA VI**: FBX, glTF, BVH, Unreal PSA or GTA V clips onto Jason or Lucia, previewed
+  before install) and addon sounds (**Tools > Addon Sounds for GTA VI**). Each tool previews its result first.
+  Results in game are experimental.
+- **GTA VI mod packages** (`.o6mod`): one file that installs with a double-click and uninstalls again, made with
+  **Tools > GTA VI package builder** and listed in **Tools > Installed GTA VI packages**.
 - **Package installer** for `.oiv` packages (format 2.x for GTA V, 1.x for GTA IV, EFLC and Max Payne 3), with
   pre-flight checks and an installation log.
 - **Viewers and editors**
@@ -185,7 +188,8 @@ OpenSix builds on the work of others: [forge9](https://github.com/nineforge0/for
 [AvalonEdit](https://github.com/icsharpcode/AvalonEdit), [NLayer](https://github.com/naudio/NLayer),
 [NVorbis](https://github.com/NVorbis/NVorbis), [Concentus](https://github.com/lostromb/concentus) and
 [PCRE.NET](https://github.com/ltrzesniewski/pcre-net). The GTA VI animation importer's retargeting, clip encoding and
-Unreal PSA reading are ported from the GTA-6-Webshooters converter (GPL-3.0). GTA V `.ysc` decompilation uses your own copy of njames93's
+Unreal PSA reading are ported from the GTA-6-Webshooters converter (GPL-3.0), and the model porter's auto-rigger
+from [VicePeds](https://github.com/FrosttysBots/VicePeds) (MIT). GTA V `.ysc` decompilation uses your own copy of njames93's
 [GTA V Script Decompiler](https://github.com/njames93/GTA-V-Script-Decompiler); it is not bundled.
 
 ## Disclaimer
