@@ -630,6 +630,20 @@ public sealed partial class Rpf9Archive : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// The entry shown as <paramref name="path"/>, or shown so once the name list has its path: found by its hash too, as only
+    /// the app builds that list. The table's name may lack the extension the path ends with (<see cref="RealPath"/>). Null
+    /// when there is none.
+    /// </summary>
+    public Rpf9Entry? Find(string path)
+    {
+        ulong whole = Rpf9Names.Hash(path), bare = Rpf9Names.Hash(System.IO.Path.ChangeExtension(path, null));
+        string extension = System.IO.Path.GetExtension(path).TrimStart('.');
+        return Entries.FirstOrDefault(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase))
+            ?? Entries.FirstOrDefault(e => e.NameHash == whole)
+            ?? Entries.FirstOrDefault(e => e.NameHash == bare && e.DetectedExtension.Equals(extension, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>The name list this archive (and those nested in it) takes paths from.</summary>
     public Rpf9Names? Names => names;
 

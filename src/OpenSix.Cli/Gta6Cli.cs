@@ -1,5 +1,6 @@
 using System.Globalization;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6;
 
 static partial class Gta6Cli
 {
@@ -38,7 +39,7 @@ static partial class Gta6Cli
         opensix gta6 import-anim <file|folder>... --dict <name> [--game <game>] [--out <name.zcd>] [--install]
                                 [--female] [--mods <game>\mods] [--archive <nested archive>] [--fps 30] [--in-place]
                                 [--keep-rest-frames] [--label-prefix <text>] [--clip-prefix <text>] [--blender <blender.exe>]
-                                [--gtav <GTA V folder | ped .ydd/.yft>]
+                                [--gtav <GTA V folder | ped .ydd/.yft>] [--travel mover|root] [--footsteps]
                                                           Import animations onto Jason (or Lucia with --female) as one
                                                           clip dictionary: glTF/GLB, BVH, Unreal PSA and GTA V .ycd
                                                           directly, FBX, DAE and other Blender formats through
@@ -50,6 +51,9 @@ static partial class Gta6Cli
                                                           asset-stage); --install adds it to <mods>\anim.rpf with its
                                                           clips under Animations > Addons, replacing an older version.
                                                           --in-place removes the root's travel (walk / run cycles).
+                                                          Otherwise the ped goes where the clip goes; with --travel
+                                                          root only its body does, and returns at the end.
+                                                          --footsteps marks where the feet come down.
 
         opensix gta6 import-ped <gtav-ped-folder|part.ydd> --target jason [--outfit current|all] [--mods <game>\mods]
                                 [--game <game>] [--only top,bottom,shoes,head,skin,eyes,hair,beard] [--eyes on|off]
@@ -90,12 +94,18 @@ static partial class Gta6Cli
                                                           normal and material maps).
 
         Model porter (the same as OpenSix's Tools > Port Model to GTA VI):
-        opensix gta6 port <options.json> [--pack <out.o6ped>] [--install] [--work <dir>] [--blender <blender.exe>]
+        opensix gta6 port <options.json> [--pack <out.o6ped>] [--pack-only] [--work <dir>] [--blender <blender.exe>]
                                                           Port a model as an addon ped: import it in Blender, fit it to
                                                           GTA VI's skeleton, build its parts and textures into a pack
-                                                          file (one per model, like a dlc.rpf) and, with --install, put
-                                                          it into the mods folder. Options: see Gta6PortOptions (old
-                                                          converter configs load too).
+                                                          file (one per model, like a dlc.rpf) and put it into the mods
+                                                          folder. Options: see Gta6PortOptions (old converter configs
+                                                          load too).
+
+        The porters install what they make: port, port-auto, clothing-port, vehicle-port, weapon-port and object-port. With
+        --pack-only they just make the pack (weapons and objects: the converted files) and change neither the game nor the
+        mods folder. --dry-run (or --dry) says what would come out and which of the game's files would be copied, and
+        changes neither as well; port-auto then only prints the settings, the others port to find out, which takes as long
+        as usual. --install, needed before, is still taken.
         opensix gta6 rig-model <model file> [--out <dir>] [--rig auto|always|never] [--stiff]
                                [--markers <name>=<x>,<y>,<z>;...] [--blender <blender.exe>]
                                                           Import a model file as the porter does (FBX, glTF, VRM,
@@ -109,28 +119,69 @@ static partial class Gta6Cli
                                                           the R. ones); --markers moves any of them (Blender's x, y, z in
                                                           metres). --stiff: pieces that mostly follow one bone don't bend
                                                           (robots, armour). The port options take the same as "rig".
-        opensix gta6 port-auto <file|folder|dlc.rpf>... [--install] [--dry]
+        opensix gta6 port-auto <file|folder|.zip|.rar|.7z|dlc.rpf>... [--pack-only] [--dry-run]
                                                           Find the GTA V peds (or packs) in what is given, choose their
-                                                          settings and port them (--dry: only print the settings).
+                                                          settings and port them (--dry-run: only print the settings).
+        opensix gta6 clothing-port <folder|.zip|.rar|.7z|.oiv|.rpf|.ydd> [--name <name>] [--for jason|lucia|male|female]
+                                   [--replace <part>|worn] [--as <kind>] [--donor <part>] [--only <uppr_000_u,...>]
+                                   [--label <text>] [--keep-skin] [--donor-masks|--no-donor-masks] [--work <dir>] [--pack-only]
+                                   [--dry-run]
+                                                          Port GTA V clothes, hair, hats or glasses into a pack: as new
+                                                          clothes, or in place of a part of the game (worn: of what the
+                                                          wearer has on by default). pack-uninstall takes it out.
         opensix gta6 pack-install <file.o6ped>...         Install model packs (each replaces one of the same name), rebuilding once.
         opensix gta6 pack-uninstall <name>                Take a model pack out (the last one out leaves mods as it was).
         opensix gta6 pack-list                            The model packs installed in the mods folder.
-        opensix gta6 pack-rebuild                         Rebuild what the installed packs add (after a game update).
+        opensix gta6 pack-rebuild                         Rebuild what the installed packs add.
         opensix gta6 mods-check                           List what each tool installed in the mods folder and check
-                                                          every archive copy: data cut off or written over, and entries
-                                                          two tools change (exit code 1 when something is wrong).
+                                                          every archive copy: data cut off or written over, entries
+                                                          two tools change, and vehicles with metadata under the
+                                                          game's or each other's names (exit code 1 when something
+                                                          is wrong).
         opensix gta6 blender-check [--blender <exe>]      Find Blender and check Sollumz and PyMateria.
         opensix gta6 blender-install-sollumz <zip> [--blender <exe>]
                                                           Install the Sollumz add-on into Blender from its release zip.
 
         Vehicle porter (BETA: results vary by model; see docs/user-guide/cli.md):
-        opensix gta6 vehicle-port <model.yft|folder|dlc.rpf|.zip> [--name <name>] [--donor <gta6 vehicle>] [--work <dir>]
-                                  [--display-name <text>] [--make <text>] [--install] [--blender <exe>]
+        opensix gta6 vehicle-port <model.yft|folder|dlc.rpf|.zip|.rar|.7z> [--name <name>] [--donor <gta6 vehicle>] [--work <dir>]
+                                  [--display-name <text>] [--make <text>] [--pack-only] [--dry-run] [--blender <exe>]
                                                           Port a GTA V vehicle as a GTA VI addon on the best-fitting
                                                           donor (or --donor): its body in the donor's bodies, its own
                                                           textures, hinges, lamps and names, into a vehicle pack.
+        opensix gta6 vehicle-check <file.o6veh>           Check a vehicle pack: its far models against its close one, and
+                                                          its driver's place against the seat.
         opensix gta6 vehicle-install <file.o6veh>         Install a vehicle pack (the game must be closed).
         opensix gta6 vehicle-uninstall <name>             Take a vehicle pack out.
+        opensix gta6 vehicle-shops                        Let the addon vehicles be registered as your own at a Pay 'n'
+                                                          Spray. Needed once, and not when an addon weapon is
+                                                          installed: copies a 19 GB game archive into the mods folder.
+        opensix gta6 weapon-port <dlc.rpf|.zip|.rar|.7z|folder>... [--donor <WEAPON_*>] [--weapon <WEAPON_*>] [--gtav <GTA V folder>]
+                                [--pack-only] [--dry-run]
+                                                          Install the weapons of GTA V add-on weapon mods as GTA VI addon
+                                                          weapons, each on a GTA VI weapon of its kind (or --donor): its
+                                                          own name, slot, range, stats and model, and from your GTA V
+                                                          its own gunshot and the parts its mod leaves to GTA V (a
+                                                          magazine). GTA V is looked for in the usual places; --gtav
+                                                          names another folder.
+        opensix gta6 weapon-uninstall <WEAPON_*>          Take an addon weapon out.
+        opensix gta6 weapon-list                          List the addon weapons.
+        opensix gta6 weapon-sounds                        Rebuild the addon weapons' gunshots after addon sounds were
+                                                          added or removed, which stay silent until then.
+        opensix gta6 object-port <.ydr|.yft|.zip|.rar|.7z|.rpf|folder> [--object <model>] [--name <new name>] [--replace <game prop>]
+                                [--gtav <GTA V folder>] [--movable] [--colours] [--pack-only] [--dry-run]
+                                                          Install the models of a GTA V object mod as GTA VI addon props
+                                                          (only one with --object, under another name with --name), or one
+                                                          of them instead of a prop of the game. A name the game has
+                                                          already gets _addon behind it. GTA V's own textures that a
+                                                          mod uses come from your GTA V, which is looked for in the
+                                                          usual places; --gtav names another folder. Objects fall and
+                                                          are pushed if they do in GTA V; --movable makes them, for
+                                                          mods that don't say (no .ytyp). --colours
+                                                          adds each other colour a sign or the like can have in
+                                                          GTA V as an object of its own (<name>_tint<number>).
+        opensix gta6 object-uninstall <name>              Take an addon object out, or all those of a mod (as object-list
+                                                          names it).
+        opensix gta6 object-list                          List the addon objects.
 
         Developer commands, for looking into formats (their arguments change without notice):
             export-ped, name-hash, packs-extract, packs-find, packs-place, kits-find, kit-textures, kit-albedo-test,
@@ -147,13 +198,14 @@ static partial class Gta6Cli
 
     public static int Run(List<string> args, Dictionary<string, string> options)
     {
-        if (args.Count < 2 || args[1] is "help" or "--help" || options.ContainsKey("help"))
+        if (args.Count < 2 || args[1] is "help" || options.ContainsKey("help"))
         {
-            Console.Error.WriteLine(Usage + Environment.NewLine + FilesUsage + Environment.NewLine + PackagesUsage);
+            Console.Error.WriteLine(Usage + Environment.NewLine + FilesUsage + Environment.NewLine + PackagesUsage + Environment.NewLine + AnimationsUsage + Environment.NewLine + ParticlesUsage + Environment.NewLine + EffectsUsage);
             return args.Count >= 2 && args[1] == "help" ? 0 : 2;
         }
 
         var keys = new Lazy<Rpf9Keys>(() => LoadKeys(options));
+        OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.Copying += Console.WriteLine;
         switch (args[1])
         {
             case "ls" when args.Count == 3:
@@ -184,6 +236,55 @@ static partial class Gta6Cli
                             : throw new InvalidOperationException($"Give each bank as <bank>=<file.awc>, not '{bank}'.")).ToArray()));
             case "import-anim" when args.Count >= 3 && options.ContainsKey("dict"):
                 return ImportAnimations(args.Skip(2).ToList(), options, keys.Value);
+            case "anim-help" when args.Count == 2:
+                Console.WriteLine(AnimationsGuide + Environment.NewLine + Environment.NewLine + AnimationsUsage);
+                return 0;
+            case "anim-windows" when args.Count == 2:
+                return PrintWindows();
+            case "anim-new" when args.Count == 3:
+                return NewAnimation(args[2], options);
+            case "anim-set" when args.Count == 3:
+                return EditAnimation(args[2], [AnimationSettings(options)], options, null!);
+            case "anim-bones" when args.Count == 2:
+                return PrintBones(options, keys.Value);
+            case "anim-show" when args.Count == 3:
+                return ShowAnimation(args[2], options, keys);
+            case "anim-key" when args.Count == 5:
+                return EditAnimation(args[2], [KeyEdit(args[3], args[4], options)], options, keys.Value);
+            case "anim-delete" when args.Count == 3:
+                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Delete, options)], options, keys.Value);
+            case "anim-move" when args.Count == 4:
+                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Move, options) with { By = int.Parse(args[3], CultureInfo.InvariantCulture) }], options, keys.Value);
+            case "anim-copy" when args.Count == 5:
+                return EditAnimation(args[2], [new Gta6AnimationEdit
+                {
+                    Op = Gta6EditKind.Copy, Bones = AnimationBones(options),
+                    From = int.Parse(args[3], CultureInfo.InvariantCulture), To = int.Parse(args[4], CultureInfo.InvariantCulture),
+                }], options, keys.Value);
+            case "anim-apply" when args.Count == 4:
+                return EditAnimation(args[2], ReadEdits(args[3]), options, keys.Value);
+            case "anim-view" when args.Count == 4:
+                return ViewAnimation(args[2], args[3], options, keys);
+            case "anim-build" when args.Count == 3:
+                return BuildAnimation(args[2], options, keys.Value);
+            case "anim-installed" when args.Count == 2:
+                return PrintJson(Gta6AnimationImporter.Installed(Folders(options).Mods));
+            case "anim-uninstall" when args.Count == 3:
+                return UninstallAnimation(args[2], options, keys.Value);
+            case "anim-goto" when args.Count == 4:
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.GoTo) { Frame = int.Parse(args[3], CultureInfo.InvariantCulture), Bone = options.GetValueOrDefault("bone") });
+            case "anim-play" when args.Count == 3:
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.Play));
+            case "anim-pause" when args.Count == 3:
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.Pause));
+            case "anim-undo" when args.Count == 3:
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.Undo));
+            case "anim-redo" when args.Count == 3:
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.Redo));
+            case "anim-save" when args.Count == 3:
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.Save) { File = options.TryGetValue("out", out var copy) ? Path.GetFullPath(copy) : null });
+            case "anim-wait" when args.Count == 3 && options.ContainsKey("since"):
+                return WaitForAnimation(args[2], options);
             case "import-ped" when args.Count == 3:
                 return ImportPed(args[2], options, keys.Value);
             case "uninstall-ped" when args.Count == 2:
@@ -207,10 +308,69 @@ static partial class Gta6Cli
                     options.GetValueOrDefault("donor-redirect") is { } redirect ? redirect.Equals("yes", StringComparison.OrdinalIgnoreCase) : null));
             case "vehicle-uninstall" when args.Count == 3:
                 return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys.Value));
+            case "vehicle-shops" when args.Count == 2:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6ItemInstaller.Rebuild(Folders(options).Game, Folders(options).Mods, keys.Value, copyForVehicles: true));
+            case "weapon-port" when args.Count >= 3:
+                return PortWeapons(args[2..], options, keys.Value);
+            case "weapon-uninstall" when args.Count == 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys.Value));
+            case "weapon-sounds" when args.Count == 2:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.RebuildSounds(Folders(options).Game, Folders(options).Mods, keys.Value));
+            case "weapon-list" when args.Count == 2:
+                return PrintLog([.. OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.Load(Folders(options).Mods).Weapons
+                    .Select(w => $"{w.Name}  \"{w.DisplayName}\"  on {w.Donor}  (from {w.Source})")]);
+            case "object-port" when args.Count == 3:
+                return PortObject(args[2], options, keys.Value);
+            case "object-uninstall" when args.Count == 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys.Value));
+            case "object-list" when args.Count == 2:
+                return PrintLog([.. OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Load(Folders(options).Mods).Objects
+                    .Select(o => o.Replaces == null ? $"{o.Name}  (from {o.Source})" : $"{o.Name}  instead of {o.Replaces}  (from {o.Source})")]);
+            case "particle-list" when args.Count is 2 or 3:
+                return ListParticles(args.Count == 3 ? args[2] : "", options, keys.Value);
+            case "particle-show" when args.Count == 3:
+                return ShowParticles(args[2], options, keys.Value);
+            case "particle-make" when args.Count == 4 && options.ContainsKey("name"):
+                return MakeParticles(args[2], args[3], options, keys.Value);
+            case "particle-installed" when args.Count == 2:
+                return ListInstalledParticles(options);
+            case "particle-uninstall" when args.Count == 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Gta6ParticleInstaller.Uninstall(Folders(options).Mods, keys.Value, args[2]));
+            case "particle-names" when args.Count == 2:
+                return NameParticles(options, keys.Value);
+            case "effect-help" when args.Count == 2:
+                Console.WriteLine(EffectsGuide + Environment.NewLine + Environment.NewLine + EffectsUsage);
+                return 0;
+            case "effect-windows" when args.Count == 2:
+                return PrintEffectWindows();
+            case "effect-new" when args.Count == 5:
+                return NewEffect(args[2], args[3], args[4], options, keys.Value);
+            case "effect-show" when args.Count == 3:
+                return PrintEffect(FindEffect(args[2]), EffectSource(options, keys.Value));
+            case "effect-set" when args.Count == 3:
+                return EditEffect(args[2], [EffectSettings(options)], options, keys.Value);
+            case "effect-start" when args.Count == 5:
+                return EditEffect(args[2], [new Gta6ParticleEdit { Dictionary = args[3], Effect = args[4] }], options, keys.Value);
+            case "effect-apply" when args.Count == 4:
+                return EditEffect(args[2], Gta6ParticleEdit.Read(args[3] == "-" ? Console.In.ReadToEnd() : File.ReadAllText(args[3])), options, keys.Value);
+            case "effect-view" when args.Count == 4:
+                return ViewEffect(args[2], args[3], options, keys.Value);
+            case "effect-build" when args.Count == 3:
+                return BuildEffect(args[2], options, keys.Value);
+            case "effect-undo" when args.Count == 3:
+                return AskEffectWindow(args[2], new Gta6ParticleRequest(Gta6ParticleCommand.Undo), options, keys.Value);
+            case "effect-redo" when args.Count == 3:
+                return AskEffectWindow(args[2], new Gta6ParticleRequest(Gta6ParticleCommand.Redo), options, keys.Value);
+            case "effect-save" when args.Count == 3:
+                return AskEffectWindow(args[2], new Gta6ParticleRequest(Gta6ParticleCommand.Save) { File = options.TryGetValue("out", out var project) ? Path.GetFullPath(project) : null }, options, keys.Value);
+            case "effect-wait" when args.Count == 3 && options.ContainsKey("since"):
+                return WaitForEffect(args[2], options, keys.Value);
             case "rig-model" when args.Count == 3:
                 return RigModel(args[2], options);
             case "port-auto" when args.Count >= 3:
                 return PortAuto(args.Skip(2).ToList(), options, keys.Value);
+            case "clothing-port" when args.Count == 3:
+                return ClothingPort(args[2], options, keys.Value);
             case "pack-install" when args.Count >= 3:
                 return AddonLines(options, (game, mods) => OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Install(args.Skip(2).ToList(), game, mods, keys.Value, new ConsoleProgress()));
             case "pack-uninstall" when args.Count == 3:
@@ -251,7 +411,7 @@ static partial class Gta6Cli
             case "packs-extract" when args.Count == 4:
             {
                 var (game, _) = Folders(options);
-                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys.Value, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys.Value, Rpf9Names.Shared());
                 var entry = packs.Entries.First(e => string.Equals(e.Path, args[2], StringComparison.OrdinalIgnoreCase));
                 File.WriteAllBytes(args[3], packs.Extract(entry));
                 Console.WriteLine($"{entry.Path}: {entry.Size:N0} bytes, compression {entry.Compression}");
@@ -306,7 +466,7 @@ static partial class Gta6Cli
             case "packs-place" when args.Count == 3:
             {
                 var (game, _) = Folders(options);
-                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys.Value, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys.Value, Rpf9Names.Shared());
                 ulong hash = Rpf9Names.Hash(args[2]);
                 var entry = packs.Entries.First(e => e.NameHash == hash && !e.IsArchive);
                 var place = packs.TablePlace(entry);
@@ -319,7 +479,7 @@ static partial class Gta6Cli
             {
                 // Which ped kit files (.zkit, in character_kits_streamed) hold each 64-bit value.
                 var (game, _) = Folders(options);
-                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys.Value, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+                using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys.Value, Rpf9Names.Shared());
                 var kitsEntry = packs.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash("packs/base/data/character_kits_streamed"));
                 using var kits = packs.OpenNested(kitsEntry);
                 var values = args.Skip(2).Select(h => BitConverter.GetBytes(ulong.Parse(h, NumberStyles.HexNumber))).ToList();
@@ -376,6 +536,8 @@ static partial class Gta6Cli
                 return PartInfo(args.Skip(2).ToList(), options, keys.Value);
             case "vehicle-info" when args.Count >= 4:
                 return VehicleInfo(args[2], args.Skip(3).ToList(), options, keys.Value);
+            case "vehicle-check" when args.Count == 3:
+                return VehicleCheck(args[2]);
             case "vehicle-donors" when args.Count == 3:
                 return VehicleDonors(args[2], options, keys.Value);
             case "vehicle-registry" when args.Count >= 5:
@@ -465,7 +627,7 @@ static partial class Gta6Cli
 
     static readonly string[] DeveloperCommands = ["export-ped", "name-hash", "packs-extract", "packs-find", "packs-place", "kits-find",
         "kit-textures", "kit-albedo-test", "pso-slots", "pso-maps", "ydd-tex", "ytd-raw", "ytd-list", "ttpf-alias", "ttpf-read", "tex-find",
-        "paint-parts", "unpaint-parts", "part-info", "vehicle-info", "vehicle-donors", "vehicle-registry", "vehicle-bounds", "vehicle-body",
+        "paint-parts", "unpaint-parts", "part-info", "vehicle-info", "vehicle-check", "vehicle-donors", "vehicle-registry", "vehicle-bounds", "vehicle-body",
         "ped-outfits", "redirect-copy"];
 
     static Rpf9Keys LoadKeys(Dictionary<string, string> options)
@@ -481,7 +643,7 @@ static partial class Gta6Cli
     static int List(string path, Rpf9Keys keys)
     {
         // The path may go into nested archives (data.rpf\models\weapons.rpf).
-        var (archive, close) = OpenSix.Core.Formats.Gta6.Gta6ArchivePath.OpenArchive(path, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        var (archive, close) = OpenSix.Core.Formats.Gta6.Gta6ArchivePath.OpenArchive(path, keys, Rpf9Names.Shared());
         using var closing = new Closing(close);
         Console.WriteLine($"{Path.GetFileName(path)}  {archive.Entries.Count} entries, trailer {archive.Header.TrailerSize:N0} bytes, " +
             $"schedule {archive.KeySchedule}{(archive.IsSalvaged ? " (salvaged)" : "")}");
@@ -497,7 +659,7 @@ static partial class Gta6Cli
     static int Replace(string archivePath, string entryRef, string inputPath, Rpf9Keys keys, bool inPlace)
     {
         int index;
-        using (var archive = Rpf9Archive.Open(archivePath, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        using (var archive = Rpf9Archive.Open(archivePath, keys, Rpf9Names.Shared()))
             index = ResolveEntry(archive, entryRef);
         var replacement = Rpf9Replacement.FromFile(inputPath);
         var edit = new Rpf9EntryEdit([index], replacement);
@@ -562,12 +724,16 @@ static partial class Gta6Cli
             OpenSix.Core.Formats.Gta6.Gta6BoneNames.TryLoad(OpenSix.Core.Formats.Gta6.Gta6BoneNames.DefaultFile));
         var target = OpenSix.Core.Formats.Gta6.Gta6TargetSkeleton.From(ped.ViewSkeleton);
         float fps = CliOptions.Float(options, "fps", 30);
-        var retarget = new OpenSix.Core.Formats.Gta6.Gta6RetargetOptions(fps, options.ContainsKey("in-place"), options.ContainsKey("keep-rest-frames"));
+        var retarget = new OpenSix.Core.Formats.Gta6.Gta6RetargetOptions(fps, options.ContainsKey("in-place"), options.ContainsKey("keep-rest-frames"))
+        {
+            Travel = CliOptions.Choice<OpenSix.Core.Formats.Gta6.Gta6ClipTravel>("travel", options.GetValueOrDefault("travel") ?? "mover"),
+            FootSteps = options.ContainsKey("footsteps"),
+        };
         Console.WriteLine($"Importing {files.Count} file(s) onto {ped.Name} ({target.Bones.Length} bones) as {dictionary}...");
         bool female = options.ContainsKey("female");
         var (data, flags, clips) = OpenSix.Core.Formats.Gta6.Gta6AnimationImporter.Build(dictionary, files, target, retarget,
             options.GetValueOrDefault("blender"), options.GetValueOrDefault("clip-prefix"),
-            () => OpenSix.Core.Formats.Gta6.Gta6AnimationReaders.LoadGtavSkeleton(options.GetValueOrDefault("gtav") ?? GtavFolder()
+            () => OpenSix.Core.Formats.Gta6.Gta6AnimationReaders.LoadGtavSkeleton(options.GetValueOrDefault("gtav") ?? OpenSix.Core.Formats.Gtav.GtavAudioFolder.FindInstalled()
                 ?? throw new InvalidOperationException("Give the GTA V game folder (or a ped .ydd / .yft) with --gtav to import .ycd clips."), female));
         foreach (var clip in clips)
         {
@@ -590,22 +756,80 @@ static partial class Gta6Cli
         return 0;
     }
 
-    // A GTA V install in one of the usual places (Epic, Rockstar, Steam), Legacy first since its archives are the PC ones.
-    static string? GtavFolder()
+    static int PortWeapons(IReadOnlyList<string> sources, Dictionary<string, string> options, Rpf9Keys keys)
     {
-        var roots = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName);
-        string[] places = [@"Epic Games\Grand Theft Auto V Legacy", @"Epic Games\GTAV", @"Program Files\Epic Games\GTAV",
-            @"Program Files\Rockstar Games\Grand Theft Auto V", @"Program Files (x86)\Steam\steamapps\common\Grand Theft Auto V",
-            @"SteamLibrary\steamapps\common\Grand Theft Auto V"];
-        return roots.SelectMany(root => places.Select(place => Path.Combine(root, place)))
-            .FirstOrDefault(folder => Directory.Exists(folder) && Directory.EnumerateFiles(folder, "x64*.rpf").Any());
+        var (game, mods) = Folders(options);
+        var (gtav, gtavKeys) = Gtav(options, "The weapons sound like their donors and lack the parts their mods leave to GTA V.");
+        return PortFiles(options, "weapons", OpenSix.Core.Formats.Gta6.Port.Gta6ModsPaths.WeaponModels, output =>
+            OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.Install(sources, game, mods, keys, gtavKeys, options.GetValueOrDefault("donor"),
+                options.GetValueOrDefault("weapon"), gtav, output));
+    }
+
+    // The porters install what they make, unless told only to make it or to try.
+    static bool Installs(Dictionary<string, string> options)
+    {
+        if (options.ContainsKey("pack-only") && options.ContainsKey("install"))
+            throw new ArgumentException("--pack-only makes the pack without installing it: leave out --install, or --pack-only.");
+        return !options.ContainsKey("pack-only") && !options.ContainsKey("dry-run");
+    }
+
+    // Ports a kind that has no pack: into the mods folder (null), or its files alone into a folder, which a dry run deletes again.
+    static int PortFiles(Dictionary<string, string> options, string kind, string files, Func<string?, IReadOnlyList<string>> port)
+    {
+        if (Installs(options))
+            return PrintLog(port(null));
+        if (!options.ContainsKey("dry-run"))
+        {
+            string output = Path.Combine(OpenSix.Core.AppDataFolder.Path, "Porter", "_" + kind);
+            PrintLog(port(output));
+            return PrintLog([$"Not installed: the converted files are in {Path.Combine(output, files)}."]);
+        }
+        string trial = Directory.CreateTempSubdirectory("opensix-dry-run-").FullName;
+        try
+        {
+            PrintLog(port(trial));
+            return PrintLog(["Not installed: this was a dry run."]);
+        }
+        finally
+        {
+            Directory.Delete(trial, recursive: true);
+        }
+    }
+
+    // What is said of a pack that was made and not installed.
+    static int NotInstalled(string pack, string installer, params IEnumerable<string> plan) => PrintLog(
+        [.. plan, $"Not installed: the pack is {pack} (gta6 {installer} installs it)."]);
+
+    // What installing model packs would do, and why it would be refused.
+    static IEnumerable<string> PackPlan(string game, string mods, IReadOnlyList<string> packs) =>
+        OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Refusal(mods, packs) is { } refusal ? ["It can't be installed like this. " + refusal]
+            : [OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.Plan(mods, OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Need(game, mods, packs))];
+
+    // The GTA V folder (--gtav, or one in the usual places) and keys, for what a mod leaves to GTA V; says which folder, or
+    // what the port does without.
+    static (string? Folder, OpenSix.Core.Crypto.GtaVKeys? Keys) Gtav(Dictionary<string, string> options, string without)
+    {
+        var keys = OpenSix.Core.Crypto.GtaVKeys.TryLoadFromDirectory(OpenSix.Core.Crypto.GtaVKeys.DefaultDirectory, out var found) ? found : null;
+        string? folder = options.GetValueOrDefault("gtav") ?? (keys == null ? null : OpenSix.Core.Formats.Gtav.GtavAudioFolder.FindInstalled());
+        Console.WriteLine(folder != null ? $"GTA V: {folder}."
+            : $"GTA V: {(keys == null ? "OpenSix has no keys for it" : "no folder found; give yours with --gtav")}. {without}");
+        return (folder, keys);
+    }
+
+    static int PortObject(string source, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        var (gtav, gtavKeys) = Gtav(options, "Textures of its own that the mod uses stay plain.");
+        return PortFiles(options, "objects", OpenSix.Core.Formats.Gta6.Port.Gta6ModsPaths.ObjectModels, output =>
+            OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Install(source, game, mods, keys, gtavKeys, options.GetValueOrDefault("object"), options.GetValueOrDefault("name"),
+                options.GetValueOrDefault("replace"), gtav, options.ContainsKey("movable"), options.ContainsKey("colours"), output));
     }
 
     static int ImportPed(string sourcePath, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, mods) = Folders(options);
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var names = Rpf9Names.TryLoad(Rpf9Names.DefaultFile);
+        var names = Rpf9Names.Shared();
         var source = OpenSix.Core.Formats.Gta6.Gta6PedSource.Scan(sourcePath);
         Console.WriteLine($"Source: {source.Name}, {source.Components.Count} components ({string.Join(", ", source.Components.Select(c => c.Slot).Distinct())}), " +
             $"skeleton {(source.SkeletonPath != null ? Path.GetFileName(source.SkeletonPath) : "none")}");
@@ -666,13 +890,7 @@ static partial class Gta6Cli
     static int AddPed(string name, string donor, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, mods) = Folders(options);
-        string packs = Path.Combine(mods, "packs.rpf");
-        if (!File.Exists(packs))
-        {
-            Directory.CreateDirectory(mods);
-            Console.WriteLine($"Copying packs.rpf into {mods}...");
-            File.Copy(Path.Combine(game, "packs.rpf"), packs);
-        }
+        string packs = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.ModsCopy(game, mods, "packs.rpf", []);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonPeds.AddPed(packs, keys, name, donor))
             Console.WriteLine(line);
@@ -732,7 +950,7 @@ static partial class Gta6Cli
     static int PacksFind(string prefix, List<ulong> values, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, _) = Folders(options);
-        using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var packs = Rpf9Archive.Open(Path.Combine(game, "packs.rpf"), keys, Rpf9Names.Shared());
         foreach (var entry in packs.Entries.Where(e => !e.IsArchive && e.Path != null && e.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
         {
             byte[] data = packs.Extract(entry);
@@ -773,46 +991,90 @@ static partial class Gta6Cli
         return 0;
     }
 
+    // The clothing porter: a GTA V clothing mod to a pack of parts and kits, installed unless --pack-only.
+    static int ClothingPort(string source, Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        bool install = Installs(options);
+        var port = new OpenSix.Core.Formats.Gta6.Port.Gta6ClothingOptions
+        {
+            Name = OpenSix.Core.Formats.Gta6.Port.Gta6PortSource.ModelName(options.GetValueOrDefault("name") ?? OpenSix.Core.Formats.Gta6.Port.Gta6ClothingPort.PackName(source)),
+            Label = options.GetValueOrDefault("label"),
+            Wearer = options.GetValueOrDefault("for")?.ToLowerInvariant(),
+            Kind = options.GetValueOrDefault("as")?.ToLowerInvariant(),
+            Donor = options.GetValueOrDefault("donor"),
+            Replace = options.GetValueOrDefault("replace") is not { } replace ? null : replace.Equals("worn", StringComparison.OrdinalIgnoreCase) ? "" : replace,
+            Only = [.. (options.GetValueOrDefault("only") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
+            KeepSkin = options.ContainsKey("keep-skin"),
+            DonorMasks = options.ContainsKey("no-donor-masks") ? false : options.ContainsKey("donor-masks") ? true : null,
+        };
+        if (port.Wearer is not (null or "jason" or "lucia" or "male" or "female"))
+            throw new InvalidOperationException("--for takes jason, lucia, male or female.");
+        string work = options.GetValueOrDefault("work") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "Porter", port.Name);
+        string pack = Path.Combine(work, port.Name + OpenSix.Core.Formats.Gta6.Port.Gta6ModelPack.Extension);
+        if (install)
+            OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.NeedRoom(game, mods, "packs.rpf");
+        PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6ClothingPort.Build(source, port, game, keys, work, pack,
+            OpenSix.Core.Crypto.GtaVKeys.TryLoadFromDirectory(OpenSix.Core.Crypto.GtaVKeys.DefaultDirectory, out var gtavKeys) ? gtavKeys : null));
+        return install ? PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Install(pack, game, mods, keys, new ConsoleProgress()))
+            : NotInstalled(pack, "pack-install", PackPlan(game, mods, [pack]));
+    }
+
     const string VehicleBeta = "The vehicle porter is in beta: some models come out with flickering detail (cab, underbody, " +
         "dash), wrong lamp colours, the game's own wheels and the donor's name. See docs/user-guide/cli.md.";
 
+    // vehicle-check <pack.o6veh>: what a port checks of its own result, for a pack made before it did.
+    static int VehicleCheck(string pack)
+    {
+        var (manifest, files) = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePackManifest.Read(pack);
+        foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleSelfCheck.Run(manifest, files))
+            Console.WriteLine($"{manifest.Name}: {line}");
+        return 0;
+    }
+
     // The vehicle porter: a GTA V vehicle (.yft or its folder) to a GTA VI vehicle pack, on the best-fitting donor (or
-    // --donor), optionally installed.
+    // --donor), installed unless --pack-only.
     static int VehiclePort(string source, Dictionary<string, string> options, Rpf9Keys keys)
     {
         Console.WriteLine(VehicleBeta);
         var (game, mods) = Folders(options);
+        bool install = Installs(options);
+        if (install)
+            OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.NeedRoom(game, mods, OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Archives);
         var gtav = OpenSix.Core.Crypto.GtaVKeys.TryLoadFromDirectory(OpenSix.Core.Crypto.GtaVKeys.DefaultDirectory, out var found) ? found : null;
         string name = options.GetValueOrDefault("name") ?? OpenSix.Core.Formats.Gta6.Port.Gta6VehicleSource.ModelName(source, gtav)
             ?? throw new ArgumentException($"{source} holds no vehicle model: give its name with --name.");
         string work = options.GetValueOrDefault("work") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "vehicles", name);
         string pack = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePort.PortAsync(source, name, game, keys, BlenderPath(options), work,
             options.GetValueOrDefault("donor"), Console.WriteLine, displayName: options.GetValueOrDefault("display-name"),
-            makeName: options.GetValueOrDefault("make"), gtavKeys: gtav).GetAwaiter().GetResult();
-        if (options.ContainsKey("install"))
-            PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Install(pack, game, mods, keys));
-        return 0;
+            makeName: options.GetValueOrDefault("make"), gtavKeys: gtav,
+            takenDonors: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.TakenDonors(mods, name)).GetAwaiter().GetResult();
+        return install ? PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Install(pack, game, mods, keys))
+            : NotInstalled(pack, "vehicle-install", OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.Plan(game, mods, OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.Archives));
     }
 
-    // The model porter: import, fit, build the pack, optionally install.
+    // The model porter: import, fit, build the pack, install it unless --pack-only.
     static int Port(string optionsPath, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, mods) = Folders(options);
+        bool install = Installs(options);
         var port = OpenSix.Core.Formats.Gta6.Port.Gta6PortOptions.Load(optionsPath);
         string work = options.GetValueOrDefault("work") ?? Path.Combine(OpenSix.Core.AppDataFolder.Path, "port", "work", port.Name);
         string pack = options.GetValueOrDefault("pack") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(optionsPath))!, port.Name + OpenSix.Core.Formats.Gta6.Port.Gta6ModelPack.Extension);
+        if (install)
+            OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.NeedRoom(game, mods, "packs.rpf");
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var lines = OpenSix.Core.Formats.Gta6.Port.Gta6ModelPort.PortAsync(port, game, keys, work, BlenderPath(options), pack,
-            options.ContainsKey("install") ? mods : null, line =>
+            install ? mods : null, line =>
             {
                 if (line.StartsWith("FIT", StringComparison.Ordinal) || line.StartsWith("textures:", StringComparison.Ordinal) ||
                     line.StartsWith("imported", StringComparison.Ordinal) || line.Contains("Error", StringComparison.Ordinal) || line.Contains("Traceback", StringComparison.Ordinal))
                     Console.WriteLine("  blender: " + line);
             }, new ConsoleProgress()).GetAwaiter().GetResult();
         Console.Error.WriteLine();
-        foreach (string line in lines)
+        foreach (string line in install ? lines : [.. lines, .. PackPlan(game, mods, [pack])])
             Console.WriteLine(line);
-        Console.WriteLine($"Done in {clock.Elapsed.TotalSeconds:F0} s: {pack}");
+        Console.WriteLine($"Done in {clock.Elapsed.TotalSeconds:F0} s: {pack}{(install ? "" : " (not installed; gta6 pack-install installs it)")}");
         return 0;
     }
 
@@ -858,6 +1120,10 @@ static partial class Gta6Cli
             Console.WriteLine(note);
         if (prepared.Kind == OpenSix.Core.Formats.Gta6.Port.Gta6PortSourceKind.Packs)
         {
+            if (options.ContainsKey("dry-run"))
+                return PrintLog([.. PackPlan(game, mods, prepared.Files), "Not installed: this was a dry run."]);
+            if (!Installs(options))
+                throw new ArgumentException("What you gave is a finished pack: there is nothing to make without installing it.");
             foreach (string pack in prepared.Files)
                 foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Install(pack, game, mods, keys, new ConsoleProgress()))
                     Console.WriteLine(line);
@@ -878,7 +1144,7 @@ static partial class Gta6Cli
             foreach (var part in port.Parts)
                 Console.WriteLine($"  {(part.Enabled ? "+" : "-")} {part.Drawable} {part.Variant}{(part.Layers is { } l ? $" layers {string.Join(",", l)}" : "")} -> {string.Join(", ", part.Targets)}");
             Console.WriteLine($"  settings: {file}");
-            if (options.ContainsKey("dry"))
+            if (options.ContainsKey("dry-run"))
                 continue;
             try
             {
@@ -892,6 +1158,8 @@ static partial class Gta6Cli
                 results.Add($"{port.Name}: FAILED ({error.Message})");
             }
         }
+        if (options.ContainsKey("dry-run"))
+            return PrintLog([OpenSix.Core.Formats.Gta6.Port.Gta6ModsWriter.Plan(mods, OpenSix.Core.Formats.Gta6.Port.Gta6AddonInstaller.Need(game, mods)), "Not ported or installed: this was a dry run."]);
         foreach (string result in results)
             Console.WriteLine(result);
         return results.Any(r => r.Contains("FAILED", StringComparison.Ordinal)) ? 1 : 0;
@@ -900,25 +1168,38 @@ static partial class Gta6Cli
     // What each owner installed, and whether the archive copies still hold every owner's data where its lines say.
     static int ModsCheck(Dictionary<string, string> options, Rpf9Keys keys)
     {
-        var (_, mods) = Folders(options);
+        var (game, mods) = Folders(options);
         foreach (string line in OpenSix.Core.Formats.Gta6.Port.Gta6ModsLayout.Prepare(mods))
             Console.WriteLine(line);
         foreach (var file in Rpf9Manifest.Read(mods))
             Console.WriteLine($"{Path.GetFileName(file.Path),-48} {file.Owner,-32} {file.Lines.Count(),6} line(s)");
-        var archives = Directory.EnumerateFiles(mods, "*.rpf").ToList();
+        // (Also the packs' own folders, such as pack/story000, but not what OpenSix keeps for itself.)
+        var archives = Directory.EnumerateFiles(mods, "*.rpf", SearchOption.AllDirectories)
+            .Where(file => !Path.GetRelativePath(mods, file).StartsWith("opensix", StringComparison.OrdinalIgnoreCase)).ToList();
         var lines = Rpf9Manifest.AllLines(mods).Select(Rpf9PayloadRange.Of).OfType<Rpf9PayloadRange>().ToList();
         foreach (string archive in archives)
         {
             var starts = OpenSix.Core.Formats.Gta6.Port.Gta6ModsRewind.NestedStarts(archive, keys);
             Console.WriteLine($"{Path.GetFileName(archive)}: the data of {lines.Count(range => starts.ContainsKey(range.ArchiveId))} line(s) is checked.");
         }
-        var problems = OpenSix.Core.Formats.Gta6.Port.Gta6ModsRewind.Validate(mods, keys, archives);
-        foreach (string problem in problems)
+        var problems = OpenSix.Core.Formats.Gta6.Port.Gta6ModsRewind.Validate(mods, keys, archives).ToList();
+        // (Read back only from copies that hold their data.)
+        var names = problems.Count == 0 ? OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstallCheck.SharedNames(mods, keys) : [];
+        bool? weaponSounds = OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.SoundsAreCurrent(game, mods, keys);
+        if (weaponSounds == false)
+            problems.Add("the addon weapons' sounds were made before the addon sounds installed now, some of which may be silent: run opensix gta6 weapon-sounds.");
+        if (OpenSix.Core.Formats.Gta6.Port.Gta6ItemInstaller.IsOutdated(mods))
+            problems.Add("an older OpenSix tool has installed weapons here since, which are missing in the game: run opensix gta6 vehicle-shops, and don't use that tool any more.");
+        foreach (string problem in problems.Concat(names))
             Console.WriteLine("PROBLEM: " + problem);
         foreach (var (entry, owners) in Rpf9Manifest.Conflicts(mods))
-            Console.WriteLine($"Shared: {entry} is changed by {string.Join(" and ", owners)} (the later one wins in the game).");
+        {
+            bool onTop = weaponSounds == true && owners[^1] == OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.SoundsOwner;
+            Console.WriteLine($"Shared: {entry} is changed by {string.Join(" and ", owners)} " +
+                (onTop ? "(the last is made on top of the others: nothing is lost)." : "(the later one wins in the game)."));
+        }
         Console.WriteLine(problems.Count == 0 ? "Every archive copy holds every tool's data where its lines say." : $"{problems.Count} problem(s).");
-        return problems.Count == 0 ? 0 : 1;
+        return problems.Count + names.Count == 0 ? 0 : 1;
     }
 
     static int AddonLines(Dictionary<string, string> options, Func<string, string, IReadOnlyList<string>> action)
@@ -942,12 +1223,7 @@ static partial class Gta6Cli
     static int InstallParts(string built, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, mods) = Folders(options);
-        string packs = Path.Combine(mods, "packs.rpf");
-        if (!File.Exists(packs))
-        {
-            Directory.CreateDirectory(mods);
-            File.Copy(Path.Combine(game, "packs.rpf"), packs);
-        }
+        string packs = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleInstaller.ModsCopy(game, mods, "packs.rpf", []);
         foreach (string line in OpenSix.Core.Formats.Gta6.Gta6AddonParts.Install(packs, keys, built))
             Console.WriteLine(line);
         return 0;
@@ -989,7 +1265,7 @@ static partial class Gta6Cli
     static int VehicleDonors(string partsStem, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, _) = Folders(options);
-        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.Shared());
         var model = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(partsStem);
         foreach (var (bone, _) in OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.MatchedBonesFor(model))
             Console.WriteLine($"model {bone}: {(model.TryGetValue(bone, out var p) ? $"{p.X:F2} {p.Y:F2} {p.Z:F2}" : "-")}");
@@ -1027,7 +1303,7 @@ static partial class Gta6Cli
         else
         {
             var (game, _) = Folders(options);
-            using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+            using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.Shared());
             var nested = levels.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash($"levels/americas/vehicles/vehicles_{vehicleClass}"));
             using var archive = levels.OpenNested(nested);
             var entry = archive.Entries.First(e => e.NameHash == Rpf9Names.Hash(entryName) && e.IsResource);
@@ -1056,7 +1332,7 @@ static partial class Gta6Cli
     static int VehicleBody(string vehicleClass, string donorEntry, string partsStem, string output, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, _) = Folders(options);
-        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.Shared());
         var nested = levels.Entries.First(e => e.IsArchive && e.NameHash == Rpf9Names.Hash($"levels/americas/vehicles/vehicles_{vehicleClass}"));
         using var archive = levels.OpenNested(nested);
         var entry = archive.Entries.First(e => e.NameHash == Rpf9Names.Hash(donorEntry) && e.IsResource);
@@ -1130,7 +1406,7 @@ static partial class Gta6Cli
     static int VehicleInfo(string vehicleClass, List<string> names, Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, _) = Folders(options);
-        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var levels = Rpf9Archive.Open(Path.Combine(game, "levels.rpf"), keys, Rpf9Names.Shared());
         ulong archiveHash = Rpf9Names.Hash($"levels/americas/vehicles/vehicles_{vehicleClass}");
         var nested = levels.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == archiveHash)
             ?? throw new InvalidDataException($"levels.rpf has no vehicles_{vehicleClass} archive.");

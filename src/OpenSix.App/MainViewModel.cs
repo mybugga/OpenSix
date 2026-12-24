@@ -125,7 +125,10 @@ public sealed partial class MainViewModel : ObservableObject
         ImportPedCommand = new RelayCommand(ShowPedImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         PortModelCommand = new RelayCommand(ShowModelPorter, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         ImportAnimationsCommand = new RelayCommand(ShowAnimationImport, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        AnimationBuilderCommand = new RelayCommand(ShowAnimationBuilder, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        ParticleBuilderCommand = new RelayCommand(ShowParticleBuilder, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         PortVehicleCommand = new RelayCommand(ShowVehiclePorter, () => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
+        PortModCommand = new RelayCommand(ShowModPorter, _ => Game is { Kind: GameKind.GtaVi } && KeyStore.Rpf9 != null && !IsBusy);
         AddonSoundsCommand = new RelayCommand(ShowAddonSounds, () => Game is { Kind: GameKind.GtaVi } && !IsBusy);
         LearnNamesCommand = new RelayCommand(LearnNames, () => Game is { IsGtaV: true } && !IsBusy);
         BuildGta6NameListsCommand = new RelayCommand(() => StartGta6NameLists(rebuild: true), CanBuildGta6NameLists);
@@ -146,7 +149,10 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand ImportPedCommand { get; }
     public ICommand PortModelCommand { get; }
     public ICommand ImportAnimationsCommand { get; }
+    public ICommand AnimationBuilderCommand { get; }
+    public ICommand ParticleBuilderCommand { get; }
     public ICommand PortVehicleCommand { get; }
+    public ICommand PortModCommand { get; }
     public ICommand AddonSoundsCommand { get; }
     public ICommand LearnNamesCommand { get; }
     public ICommand ArchivePropertiesCommand { get; }

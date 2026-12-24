@@ -269,21 +269,29 @@ public static class Gta6MeshDecimator
         }
 
         // The faces left, on the part's own vertices: a corner whose place survived keeps its vertex (its normal and texture
-        // coordinates), one moved onto another place takes that place's first vertex. A swatch face's corners take its own
-        // coordinate (a vertex of their place split off for it where another swatch's face has the place's vertex).
-        var map = new Dictionary<(int Vertex, Vector2 Uv), int>();
-        var order = new List<(int Vertex, Vector2 Uv)>();
+        // coordinates), one moved onto another place takes that place's first vertex, or the one whose normal suits its face
+        // (see Facing). A swatch face's corners take its own coordinate (a vertex of their place split off for it where
+        // another swatch's face has the place's vertex).
+        var atPlace = new List<int>?[count];
+        for (int v = 0; v < welded.Length; v++)
+            (atPlace[welded[v]] ??= []).Add(v);
+        var map = new Dictionary<(int Vertex, Vector2 Uv, Vector3 Normal), int>();
+        var order = new List<(int Vertex, Vector2 Uv, Vector3 Normal)>();
         var indices = new List<int>();
         for (int f = 0; f < faceCount; f++)
         {
             if (!alive[f])
                 continue;
+            var (facing, _) = Plane(positions, faces, f);
             for (int k = 0; k < 3; k++)
             {
                 int original = part.Indices[f * 3 + k];
                 int vertex = cornerVertex != null ? cornerVertex[f * 3 + k]
                     : welded[original] == faces[f * 3 + k] ? original : representative[faces[f * 3 + k]];
-                var corner = (vertex, swatch?[f] == true ? part.TexCoords[original] : part.TexCoords[vertex]);
+                var normal = part.Normals[vertex];
+                if (vertex != original)
+                    (vertex, normal) = Facing(part, atPlace[faces[f * 3 + k]]!, vertex, original, facing, cornerVertex != null && !swatch![f]);
+                var corner = (vertex, swatch?[f] == true ? part.TexCoords[original] : part.TexCoords[vertex], normal);
                 if (!map.TryGetValue(corner, out int n))
                 {
                     map[corner] = n = order.Count;
@@ -295,10 +303,29 @@ public static class Gta6MeshDecimator
         return part with
         {
             Positions = [.. order.Select(c => part.Positions[c.Vertex])],
-            Normals = [.. order.Select(c => part.Normals[c.Vertex])],
+            Normals = [.. order.Select(c => c.Normal)],
             TexCoords = [.. order.Select(c => c.Uv)],
             Indices = [.. indices],
         };
+    }
+
+    // The vertex a moved corner takes at its new place, and its normal. The place's vertices belong to every face that met
+    // there: on a thin part's front and back sheets (one on the other), or across a sharp edge, the first one's normal can
+    // point away from the face, which is then lit from the wrong side (18.2 of the 422 m2 of c2bus's far body, 2.3 m2 so;
+    // files only, 2026-12-22). Such a corner takes the place's vertex that suits the face best (with keepUv, of the same
+    // texture coordinate), or keeps its own normal.
+    static (int Vertex, Vector3 Normal) Facing(Gta6VehiclePart part, List<int> place, int vertex, int original, Vector3 facing, bool keepUv)
+    {
+        const float Suits = 0.2f;
+        var normal = part.Normals[vertex];
+        if (facing == Vector3.Zero || Vector3.Dot(normal, facing) >= Suits)
+            return (vertex, normal);
+        int best = vertex;
+        foreach (int v in place)
+            if ((!keepUv || Vector2.DistanceSquared(part.TexCoords[v], part.TexCoords[vertex]) <= 1e-10f)
+                && Vector3.Dot(part.Normals[v], facing) > Vector3.Dot(part.Normals[best], facing))
+                best = v;
+        return Vector3.Dot(part.Normals[best], facing) >= Suits ? (best, part.Normals[best]) : (vertex, part.Normals[original]);
     }
 
     static bool HasCorner(int[] faces, int f, int w) => faces[f * 3] == w || faces[f * 3 + 1] == w || faces[f * 3 + 2] == w;

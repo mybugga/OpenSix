@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using OpenSix.Core.Archives.Rpf7;
@@ -99,6 +100,34 @@ public class ModsFolderTests
         Assert.Equal([1, 2, 3], File.ReadAllBytes(Path.Combine(runner, ModsFolder.RunnerPluginFile)));
         Assert.False(File.Exists(Path.Combine(runner, ModsFolder.RunnerPluginFile + ".opensix-backup")));
         Assert.True(Directory.Exists(mods.Root));
+    }
+
+    [Fact]
+    public void RunnerPluginBringsItsScriptHookAndTakesItAwayAgain()
+    {
+        var game = MakeGame();
+        var runner = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        var shipped = Directory.CreateTempSubdirectory("opensix-plugins-").FullName;
+        var plugin = Path.Combine(shipped, ModsFolder.RunnerPluginFile);
+        File.WriteAllBytes(plugin, Encoding.Unicode.GetBytes("opensix-redirects.txt"));
+        File.WriteAllBytes(Path.Combine(shipped, ModsFolder.RunnerScriptHookFile), Encoding.ASCII.GetBytes("xinput1_4.scriptRegister"));
+        var otherScriptHook = Path.Combine(runner, ModsFolder.RunnerScriptHookFile);
+        File.WriteAllBytes(otherScriptHook, [4, 5, 6]);
+        var mods = new ModsFolder(game) { LoadedByRunner = true, RunnerFolder = runner };
+
+        mods.InstallRunnerPlugin(plugin);
+
+        Assert.True(ModsFolder.IsOpenSixScriptHook(otherScriptHook));
+        Assert.Equal([4, 5, 6], File.ReadAllBytes(otherScriptHook + ".opensix-backup"));
+        Assert.False(mods.IsRunnerPluginOutdated(plugin));
+        File.Delete(otherScriptHook);
+        Assert.True(mods.IsRunnerPluginOutdated(plugin));
+
+        mods.InstallRunnerPlugin(plugin);
+        mods.UninstallRunnerPlugin();
+
+        Assert.Equal([4, 5, 6], File.ReadAllBytes(otherScriptHook));
+        Assert.False(File.Exists(otherScriptHook + ".opensix-backup"));
     }
 
     [Fact]
@@ -260,6 +289,36 @@ public class ModsFolderTests
         using var location = Rpf7Path.Open(Path.Combine(lang, "american.gxt2"), keys: null);
         Assert.Equal(5000, location.Archive.Extract((Rpf7File)location.Entry).Length);
         Assert.Equal("3095.0", ReadVersion(Path.Combine(game, "update", "update.rpf")));
+    }
+
+    // Under a name of its own: a stand-in called larp or vodka would make OpenSix think the game is open.
+    [Fact]
+    public void ARunningProgramIsFoundByItsWholeName()
+    {
+        var folder = Directory.CreateTempSubdirectory("opensix-runner-").FullName;
+        var name = "opensix-standin-" + Guid.NewGuid().ToString("N");
+        var program = Path.Combine(folder, name + ".exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), program);
+        Assert.Null(ModsFolder.FindRunning(name));
+        // Without a command it waits for its input, which ends with the test.
+        var start = new ProcessStartInfo(program) { CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+        using (var process = Process.Start(start)!)
+        {
+            try
+            {
+                // Its first output says that it has started up: before that its path may not be readable yet.
+                Assert.NotEqual(-1, process.StandardOutput.Read());
+                Assert.Equal(folder, ModsFolder.FindRunning("opensix-none", name), ignoreCase: true);
+                Assert.Null(ModsFolder.FindRunning(name[..^1]));
+            }
+            finally
+            {
+                process.Kill();
+                process.WaitForExit();
+            }
+        }
+        Assert.Null(ModsFolder.FindRunning(name));
+        Directory.Delete(folder, recursive: true);
     }
 
     static string ReadVersion(string updateRpf)

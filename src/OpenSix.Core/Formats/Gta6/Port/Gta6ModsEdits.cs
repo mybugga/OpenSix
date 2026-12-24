@@ -166,7 +166,7 @@ public static class Gta6ModsEdits
         string name;
         ulong? usedFlags = null;
         bool resource;
-        using (var top = Rpf9Archive.Open(archivePath, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        using (var top = Rpf9Archive.Open(archivePath, keys, Rpf9Names.Shared()))
         {
             Rpf9Archive? nested = null;
             var archive = top;

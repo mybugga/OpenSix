@@ -14,27 +14,6 @@ namespace
 std::once_flag g_loaded;
 std::vector<Name> g_names;
 
-std::wstring ReadText(const std::wstring& path)
-{
-    std::string bytes;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return {};
-    LARGE_INTEGER size = {};
-    if (GetFileSizeEx(file, &size) && size.QuadPart < (64 << 20))
-    {
-        bytes.resize(static_cast<size_t>(size.QuadPart));
-        DWORD read = 0;
-        ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr);
-        bytes.resize(read);
-    }
-    CloseHandle(file);
-    std::wstring text = FromUtf8(bytes);
-    if (!text.empty() && text[0] == 0xFEFF)
-        text.erase(0, 1);
-    return text;
-}
-
 // The flat objects of a JSON array ({"a": "b", ...} with string values), as OpenSix writes its addon lists; other
 // values are skipped.
 std::vector<std::map<std::wstring, std::wstring>> JsonObjects(const std::wstring& text, const std::wstring& array)
@@ -95,6 +74,8 @@ void LoadNamesFile()
             g_names.push_back({NameKind::Ped, words[1]});
         else if (kind == L"object")
             g_names.push_back({NameKind::Object, words[1]});
+        else if (kind == L"particle" && words.size() >= 3)
+            g_names.push_back({NameKind::Particle, words[1], words[2]});
         else if (kind == L"weapon" && words.size() >= 3)
         {
             std::wstring name;
@@ -117,8 +98,12 @@ void LoadAddons()
         g_names.push_back({NameKind::Object, prop[L"name"], {}, L"addon prop"});
     for (auto& sound : JsonObjects(assets, L"sounds"))
         g_names.push_back({NameKind::Sound, sound[L"event"], sound[L"soundSet"], L"addon sound"});
+    for (auto& particle : JsonObjects(assets, L"particles"))
+        g_names.push_back({NameKind::Particle, particle[L"dictionary"], particle[L"effect"], L"addon particle"});
     for (auto& animation : JsonObjects(ReadText(state + L"animations.json"), L"animations"))
         g_names.push_back({NameKind::Animation, animation[L"dictionary"], animation[L"clip"], L"addon animation"});
+    for (auto& clothes : JsonObjects(ReadText(state + L"clothing.json"), L"clothes"))
+        g_names.push_back({NameKind::Clothes, clothes[L"kit"], clothes[L"label"], L"addon clothes"});
     std::erase_if(g_names, [](const Name& name) { return name.name.empty(); });
 }
 
@@ -131,6 +116,27 @@ std::wstring WeaponKey(const std::wstring& name)
     return key;
 }
 } // namespace
+
+std::wstring ReadText(const std::wstring& path)
+{
+    std::string bytes;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return {};
+    LARGE_INTEGER size = {};
+    if (GetFileSizeEx(file, &size) && size.QuadPart < (64 << 20))
+    {
+        bytes.resize(static_cast<size_t>(size.QuadPart));
+        DWORD read = 0;
+        ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr);
+        bytes.resize(read);
+    }
+    CloseHandle(file);
+    std::wstring text = FromUtf8(bytes);
+    if (!text.empty() && text[0] == 0xFEFF)
+        text.erase(0, 1);
+    return text;
+}
 
 const std::vector<Name>& KnownNames()
 {

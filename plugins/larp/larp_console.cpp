@@ -11,10 +11,12 @@
 #include "larp_asi.h"
 #include "larp_commands.h"
 #include "larp_console_text.h"
+#include "larp_crash.h"
 #include "larp_game_commands.h"
 #include "larp_input.h"
 #include "larp_names.h"
 #include "larp_natives.h"
+#include "larp_objects.h"
 #include "larp_overlay.h"
 #include "larp_script.h"
 #include "larp_status.h"
@@ -761,7 +763,7 @@ DWORD WINAPI ConsoleWorker(LPVOID)
         StatusSet(L"console", L"off: " + problem);
         return 0;
     }
-    SetOverlayPainter(&WantsPaint, &Paint);
+    AddOverlayPainter(1, &WantsPaint, &Paint);
     HWND window = nullptr;
     while (!(window = GameWindow()))
         Sleep(100);
@@ -777,10 +779,14 @@ DWORD WINAPI ConsoleWorker(LPVOID)
     SetKeyHandler(&OnKey);
     ConsolePrint(Tone::Dim, L"OpenSix console %d.%d.%d. Type help for the commands; %s or Esc closes it.", OPENSIX_VERSION_MAJOR,
         OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH, KeyLabel().c_str());
-    if (NativesInit(problem) && StartScriptHooks(problem))
+    if (StartGameScripts(problem))
     {
+        if (!StartCrashNotes(GameBase(), GameSize()))
+            ModsLogLine(L"Crash notes: off, this isn't the build they know");
+        if (std::wstring missing; !ObjectsInit(missing))
+            ModsLogLine(L"Console: a spawn may lose what it built, %s", missing.c_str());
         g_actions = FindActions();
-        SetFrameWork(&FrameWork);
+        AddFrameWork(&FrameWork);
         g_gameHooked = true;
         RunAutoexec();
     }

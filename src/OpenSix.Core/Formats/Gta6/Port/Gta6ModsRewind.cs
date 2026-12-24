@@ -11,18 +11,22 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 /// data started; the owner appends anew; <see cref="Finish"/> (or <see cref="Dispose"/>, when the rebuild failed) appends
 /// the others' data again and rewrites their lines' offsets (<see cref="Rpf9PayloadRange.WithOffset"/>). What was taken out
 /// is kept under <see cref="Gta6ModsPaths.Rewind"/> until then, so an interrupted rebuild is finished the next time the
-/// mods folder is used (<see cref="Recover"/>).
+/// mods folder is used (<see cref="Recover"/>). <see cref="BeginKeepingOld"/> also puts the rebuilding owner's own old data
+/// and lines back when its rebuild failed or was interrupted.
 /// </summary>
 public sealed class Gta6ModsRewind : IDisposable
 {
     sealed record Survivor(string Owner, string Line, string Blob, long Start, long Length, long NestedStart);
 
-    sealed record Journal(string Archive, long Cut, List<Survivor> Survivors);
+    // The rebuilding owner's manifest file as it was (no sections: it had none), and its data past the cut.
+    sealed record Old(string Owner, Rpf9ManifestLayer Layer, List<Rpf9ManifestSection> Sections, List<Survivor> Data);
+
+    sealed record Journal(string Archive, long Cut, List<Survivor> Survivors, Old? Old = null);
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     readonly string modsFolder;
-    readonly Journal journal;
+    Journal journal;
     bool finished;
 
     Gta6ModsRewind(string modsFolder, Journal journal) => (this.modsFolder, this.journal) = (modsFolder, journal);
@@ -34,7 +38,17 @@ public sealed class Gta6ModsRewind : IDisposable
     /// Takes the other owners' data past <paramref name="isRebuilding"/>'s out of <paramref name="archivePath"/> and cuts the
     /// file back to where the rebuilding owner's data started (nothing is cut when it has none there yet).
     /// </summary>
-    public static Gta6ModsRewind Begin(string modsFolder, Rpf9Keys keys, string archivePath, Func<string, bool> isRebuilding)
+    public static Gta6ModsRewind Begin(string modsFolder, Rpf9Keys keys, string archivePath, Func<string, bool> isRebuilding) =>
+        Begin(modsFolder, keys, archivePath, isRebuilding, null);
+
+    /// <summary>
+    /// <see cref="Begin"/> for one owner whose old data and lines come back unless <see cref="Finish"/> is reached: a failed
+    /// or interrupted rebuild leaves its mod as it was.
+    /// </summary>
+    public static Gta6ModsRewind BeginKeepingOld(string modsFolder, Rpf9Keys keys, string archivePath, string owner) =>
+        Begin(modsFolder, keys, archivePath, o => o == owner, owner);
+
+    static Gta6ModsRewind Begin(string modsFolder, Rpf9Keys keys, string archivePath, Func<string, bool> isRebuilding, string? keptOwner)
     {
         Gta6ModsLayout.Prepare(modsFolder);
         var starts = NestedStarts(archivePath, keys);
@@ -46,20 +60,32 @@ public sealed class Gta6ModsRewind : IDisposable
 
         string folder = Path.Combine(modsFolder, Gta6ModsPaths.Rewind);
         Directory.CreateDirectory(folder);
-        var survivors = new List<Survivor>();
-        using (var input = File.OpenRead(archivePath))
-            foreach (var shared in placed.Where(x => !isRebuilding(x.Owner) && x.Range!.Value.Start >= cut).GroupBy(x => x.Range!.Value.Start).OrderBy(g => g.Key))
+        List<Survivor> TakeOut(Func<string, bool> isTaken, string prefix)
+        {
+            var taken = new List<Survivor>();
+            using var input = File.OpenRead(archivePath);
+            foreach (var shared in placed.Where(x => isTaken(x.Owner) && x.Range!.Value.Start >= cut).GroupBy(x => x.Range!.Value.Start).OrderBy(g => g.Key))
             {
                 var (start, length, nested) = shared.First().Range!.Value;
-                string blob = $"{survivors.Count:D5}.bin";
+                string blob = $"{prefix}{taken.Count:D5}.bin";
                 var data = new byte[length];
                 input.Position = start;
                 input.ReadExactly(data);
                 File.WriteAllBytes(Path.Combine(folder, blob), data);
-                survivors.AddRange(shared.Select(x => new Survivor(x.Owner, x.Line, blob, start, length, nested)));
+                taken.AddRange(shared.Select(x => new Survivor(x.Owner, x.Line, blob, start, length, nested)));
             }
-        var journal = new Journal(Path.GetFullPath(archivePath), cut, survivors);
-        File.WriteAllText(Path.Combine(folder, "journal.json"), JsonSerializer.Serialize(journal, Json));
+            return taken;
+        }
+        var survivors = TakeOut(owner => !isRebuilding(owner), "");
+        Old? old = null;
+        if (keptOwner != null)
+        {
+            var file = files.FirstOrDefault(f => f.Owner == keptOwner);
+            old = new Old(keptOwner, file == null ? Rpf9ManifestLayer.User : Rpf9Manifest.LayerOf(file.Path), [.. file?.Sections ?? []],
+                TakeOut(owner => owner == keptOwner, "old"));
+        }
+        var journal = new Journal(Path.GetFullPath(archivePath), cut, survivors, old);
+        Save(folder, journal);
 
         // The rebuilding owner's lines past the cut go now: should its rebuild fail, its mod is missing, not pointing at
         // someone else's data.
@@ -79,12 +105,38 @@ public sealed class Gta6ModsRewind : IDisposable
     {
         if (finished)
             return;
+        if (journal.Old != null)
+        {
+            // From here on the rebuilt data stays, also when putting the others' back is interrupted.
+            journal = journal with { Old = null };
+            Save(Path.Combine(modsFolder, Gta6ModsPaths.Rewind), journal);
+        }
+        PutBack();
+    }
+
+    /// <summary>
+    /// Puts the other owners' data back even when the rebuild failed, and the rebuilding owner's old data after
+    /// <see cref="BeginKeepingOld"/>.
+    /// </summary>
+    public void Dispose()
+    {
+        if (!finished)
+            PutBack();
+    }
+
+    void PutBack()
+    {
         Restore(modsFolder, journal);
         finished = true;
     }
 
-    /// <summary>Puts the other owners' data back even when the rebuild failed.</summary>
-    public void Dispose() => Finish();
+    // Written beside the journal and moved over it, so an interruption never leaves half of one.
+    static void Save(string folder, Journal journal)
+    {
+        string path = Path.Combine(folder, "journal.json"), temporary = path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(journal, Json));
+        File.Move(temporary, path, overwrite: true);
+    }
 
     /// <summary>Finishes a rebuild that was interrupted (the journal of <see cref="Begin"/> is still there).</summary>
     public static void Recover(string modsFolder)
@@ -95,14 +147,17 @@ public sealed class Gta6ModsRewind : IDisposable
     }
 
     // Each survivor still in place (its bytes where they were: nothing was cut there) keeps its line; the others are
-    // appended again and their lines moved. Safe to run twice.
+    // appended again and their lines moved. Old data to keep goes back in place of what its owner appended since. Safe to
+    // run twice.
     static void Restore(string modsFolder, Journal journal)
     {
         string folder = Path.Combine(modsFolder, Gta6ModsPaths.Rewind);
         var moved = new Dictionary<string, Dictionary<string, string>>();
         var editsMoved = new Dictionary<string, (string Line, long At)>();
         var editOwners = Gta6ModsEdits.Owners(modsFolder);
-        foreach (var shared in journal.Survivors.GroupBy(s => s.Blob).OrderBy(g => g.First().Start))
+        if (journal.Old != null)
+            Rpf9Redirect.Truncate(journal.Archive, journal.Cut);
+        foreach (var shared in journal.Survivors.Concat(journal.Old?.Data ?? []).GroupBy(s => s.Blob).OrderBy(g => g.First().Start))
         {
             var first = shared.First();
             var data = File.ReadAllBytes(Path.Combine(folder, first.Blob));
@@ -118,6 +173,12 @@ public sealed class Gta6ModsRewind : IDisposable
                 if (survivor.Owner == Gta6ModsEdits.Owner || editOwners.Contains(survivor.Owner))
                     editsMoved[survivor.Line] = (line, at);
             }
+        }
+        if (journal.Old is { } old)
+        {
+            moved.Remove(old.Owner, out var oldLines);
+            Rpf9Manifest.Write(modsFolder, old.Layer, old.Owner, old.Sections.Select(section =>
+                new Rpf9ManifestSection(section.Group, [.. section.Lines.Select(line => oldLines?.GetValueOrDefault(line) ?? line)])));
         }
         foreach (var (owner, lines) in moved)
             Rpf9Manifest.ReplaceLines(modsFolder, owner, lines);

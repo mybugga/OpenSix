@@ -47,7 +47,6 @@ public sealed partial class Rpf9Archive
         return table;
     }
 
-    /// <summary>Where <paramref name="entry"/>'s record and chunk list are in the table.</summary>
     /// <summary>
     /// The entry's row in each column kept in the table (by column id), as the index list gives them: what a new entry
     /// modelled on this one copies (see <see cref="Rpf9Addition"/>).
@@ -55,6 +54,46 @@ public sealed partial class Rpf9Archive
     public IReadOnlyDictionary<ulong, byte[]> RowsOf(Rpf9Entry entry)
     {
         var table = DecryptedTable();
+        var result = new Dictionary<ulong, byte[]>();
+        foreach (var (id, rowSize, rows) in KeptColumns(table))
+        {
+            int match = rows.FindIndex(row => row.Index == entry.Index);
+            if (match >= 0)
+                result[id] = table.AsSpan((int)rows[match].RowAt, rowSize).ToArray();
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Every entry's row in the column <paramref name="id"/>, by the entry's index: what <see cref="RowsOf"/> gives for each,
+    /// from one reading of the table (which it reads again for every entry).
+    /// </summary>
+    internal IReadOnlyDictionary<int, byte[]> ColumnRows(ulong id)
+    {
+        var table = DecryptedTable();
+        var result = new Dictionary<int, byte[]>();
+        foreach (var (_, rowSize, rows) in KeptColumns(table, id))
+            foreach (var (index, rowAt) in rows.DistinctBy(row => row.Index))
+                result[index] = table.AsSpan((int)rowAt, rowSize).ToArray();
+        return result;
+    }
+
+    /// <summary>The entries by the joaat of their names, the first of those that share one; entries without one are left out.</summary>
+    internal IReadOnlyDictionary<uint, Rpf9Entry> EntriesByJoaat()
+    {
+        var entries = new Dictionary<uint, Rpf9Entry>();
+        if (Entries.Count == 0)
+            return entries;
+        var rows = ColumnRows(Rpf9Addition.JoaatColumn);
+        foreach (var entry in Entries)
+            if (rows.TryGetValue(entry.Index, out var row) && row.Length >= sizeof(uint))
+                entries.TryAdd(BinaryPrimitives.ReadUInt32LittleEndian(row), entry);
+        return entries;
+    }
+
+    // The columns kept in the table (or only those of one id), each with its entries' rows.
+    IEnumerable<(ulong Id, int RowSize, List<(int Index, long RowAt)> Rows)> KeptColumns(byte[] table, ulong? only = null)
+    {
         uint declared = Header.EntryCount;
         var described = FindColumn(table, FileColumnHash, RecordSize) ?? FindColumn(table, ResourceColumnHash, ResourceRecordSize)
             ?? throw new InvalidDataException($"{Name} has no record columns.");
@@ -64,22 +103,20 @@ public sealed partial class Rpf9Archive
         while (first >= 24 && IsDescription(table, first - 24, declared))
             first -= 24;
         int fileCount = Entries.Count(e => !e.IsResource && e.RecordAt >= 0);
-        var result = new Dictionary<ulong, byte[]>();
         for (int at = first; IsDescription(table, at, declared); at += 24)
         {
             if ((BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(at + 18)) & 1) != 0)
                 continue;
             ulong id = BinaryPrimitives.ReadUInt64LittleEndian(table.AsSpan(at));
+            if (only is { } wanted && id != wanted)
+                continue;
             int rowSize = BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(at + 16));
             var column = new Column(BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(at + 8)), BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(at + 12)), at);
-            var rows = EntryRows(table, declared, columnData, column, rowSize, Entries.Count, fileCount) ?? [];
-            int match = rows.FindIndex(row => row.Index == entry.Index);
-            if (match >= 0)
-                result[id] = table.AsSpan((int)rows[match].RowAt, rowSize).ToArray();
+            yield return (id, rowSize, EntryRows(table, declared, columnData, column, rowSize, Entries.Count, fileCount) ?? []);
         }
-        return result;
     }
 
+    /// <summary>Where <paramref name="entry"/>'s record and chunk list are in the table.</summary>
     public Rpf9TablePlace TablePlace(Rpf9Entry entry)
     {
         if (entry.RecordAt < 0)

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using OpenSix.Core.Archives.Rpf9;
 
 namespace OpenSix.Core.Formats.Gta6;
 
@@ -48,6 +49,26 @@ public sealed class Gta6TextDatabase
         return new Gta6TextDatabase(result);
     }
 
+    static readonly string[] Languages =
+        ["american", "brazilian", "chinesesimp", "chinesetrad", "french", "german", "italian", "japanese", "korean", "mexican", "polish", "russian", "spanish"];
+
+    /// <summary>
+    /// The languages' archives in data.rpf, in its order, with their paths in its table. The languages known are found
+    /// without a name list too; one the game gets later is found when the list has it.
+    /// </summary>
+    public static List<(string Path, Rpf9Entry Entry)> LanguageArchives(Rpf9Archive data)
+    {
+        const string end = "_final";
+        var known = Languages.Select(language => $"data/lang/{language}{end}").ToDictionary(path => Rpf9Names.Hash(path));
+        var found = new List<(string, Rpf9Entry)>();
+        foreach (var entry in data.Entries.Where(e => e.IsArchive))
+            if (entry.NameHash is ulong hash && known.TryGetValue(hash, out var path))
+                found.Add((path, entry));
+            else if (entry.Path.EndsWith(end + ".rpf", StringComparison.OrdinalIgnoreCase))
+                found.Add((entry.Path[..^4], entry));
+        return found;
+    }
+
     /// <summary>
     /// A text database (inflated resource data) with <paramref name="labels"/> added (or, for labels it has, their text
     /// replaced), in place of nothing it holds: the entries (16 bytes, a string pointer at +8) and their text go in two new
@@ -55,8 +76,12 @@ public sealed class Gta6TextDatabase
     /// each label in a free slot of the map. The map is the game's swiss table keyed by the label itself: its group is
     /// (label &gt;&gt; 7) mod the group count (then the next groups in turn), its control byte label &amp; 0x7F (global.zldbmt:
     /// 36,819 of 36,888 labels sit in their first group). Pointers are a block index and an offset in it (offset &lt;&lt; 20).
+    /// When the system section has too little room (the item text has 8 bytes), it grows: the new blocks go after the old
+    /// data, or at the boundary of the section's two memory chunks when they would cross it, and the page map's chunk
+    /// count follows (as <see cref="Gta6Pso.AppendToResourceBlock"/> grows a block).
     /// </summary>
-    public static byte[] AddLabels(byte[] data, ulong flags, IReadOnlyDictionary<uint, string> labels)
+    /// <returns>The data and its page flags (the given ones unless the system section grew).</returns>
+    public static (byte[] Data, ulong Flags) AddLabels(byte[] data, ulong flags, IReadOnlyDictionary<uint, string> labels)
     {
         var pso = Gta6Pso.LoadResource(data, flags);
         if (TryRead(pso) == null)
@@ -120,8 +145,6 @@ public sealed class Gta6TextDatabase
 
         // New blocks: the entries, then the text, then the block table.
         var ordered = labels.ToList();
-        long entriesAt = (end + 15) & ~15L;
-        long textAt = (entriesAt + ordered.Count * (long)entryInfo.Size + 15) & ~15L;
         var text = new List<byte>();
         var textOffsets = new List<int>();
         foreach (var (_, value) in ordered)
@@ -130,10 +153,38 @@ public sealed class Gta6TextDatabase
             text.AddRange(Encoding.UTF8.GetBytes(value));
             text.Add(0);
         }
-        long tableAt = (textAt + text.Count + 15) & ~15L;
-        long newEnd = tableAt + (blockCount + 2) * 16L;
+        long entriesAt = 0, textAt = 0, tableAt = 0, newEnd = 0;
+        void Place(long from)
+        {
+            entriesAt = (from + 15) & ~15L;
+            textAt = (entriesAt + ordered.Count * (long)entryInfo.Size + 15) & ~15L;
+            tableAt = (textAt + text.Count + 15) & ~15L;
+            newEnd = tableAt + (blockCount + 2) * 16L;
+        }
+        Place(end);
+        ulong newFlags = flags;
         if (newEnd > systemSize)
-            throw new NotSupportedException($"The text database has 0x{systemSize - end:X} bytes to spare; the new labels need 0x{newEnd - end:X}.");
+        {
+            long newSystem = 0;
+            for (int round = 0; round < 4; round++)
+            {
+                newSystem = (newEnd + 15) & ~15L;
+                var chunks = Archives.Rpf9.Rpf9Archive.ResourceChunks(newSystem);
+                long boundary = chunks.Count > 1 ? chunks[0] : 0;
+                if (boundary == 0 || entriesAt >= boundary || newEnd <= boundary)
+                    break;
+                Place(boundary);
+            }
+            if (newSystem > 0x0FFFFFFF)
+                throw new NotSupportedException("The text database's system section can't grow that large.");
+            output = new byte[newSystem + (data.Length - systemSize)];
+            data.AsSpan(0, (int)systemSize).CopyTo(output);
+            data.AsSpan((int)systemSize).CopyTo(output.AsSpan((int)newSystem));
+            long pageMap = resource.Pointer(data.AsSpan(0x08, 8), optional: true);
+            if (pageMap >= 0)
+                output[pageMap + 8] = (byte)Archives.Rpf9.Rpf9Archive.ResourceChunks(newSystem).Count;
+            newFlags = (flags & 0xFFFF_FFFF_0000_000FUL) | (ulong)newSystem;
+        }
         int entriesBlock = blockCount + 1, textBlock = blockCount + 2;
         for (int i = 0; i < ordered.Count; i++)
         {
@@ -186,7 +237,7 @@ public sealed class Gta6TextDatabase
             BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan((int)(place + pair.Members[1].Offset)), pointer);
         }
         BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan((int)mapAt + 4), count);
-        return output;
+        return (output, newFlags);
     }
 
     static bool IsString(Gta6PsoMember member) =>

@@ -51,13 +51,14 @@ Check "other processes are left alone" (-not (Test-Path "$other\asiloader.log") 
 Remove-Item -Recurse -Force $other
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe finds the game folder in larp's options.ini.
+# The stand-in has a name of its own: OpenSix takes a running larp.exe for the game and refuses to install.
 # Problems would also show a message box; the tests read them from the log and the status file instead.
 $env:OPENSIX_NO_MESSAGES = "1"
 $larpFake = Join-Path $repo "artifacts\plugins-build\test\fake_larp.exe"
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("opensix-larp-test-" + [guid]::NewGuid().ToString("N"))
 $game = "$work\game"
 New-Item -ItemType Directory -Force "$work\larp\bin", "$work\larp\logs", "$game\pack\story000", "$game\mods\pack\story000", "$game\mods\data\ttdb", "$game\data\ttdb" | Out-Null
-Copy-Item $larpFake "$work\larp\bin\larp.exe"
+Copy-Item $larpFake "$work\larp\bin\larp-standin.exe"
 Copy-Item (Join-Path $repo "artifacts\plugins\gta6-larp\xinput1_4.dll") "$work\larp\bin"
 # As larp's own options.ini: UTF-8 with a byte order mark, comment lines, the folder after "game_dir =".
 [System.IO.File]::WriteAllText("$work\larp\options.ini", "; larp's options`r`n; game_dir = C:\not\this`r`ngame_dir = $game`r`nframe_rate = 60`r`n", (New-Object System.Text.UTF8Encoding $true))
@@ -69,7 +70,7 @@ Set-Content "$game\mods\pack\story000\story000.rpf" "MODS story copy" -NoNewline
 Set-Content "$game\data\ttdb\peds.ttpf" "ORIGINAL textures" -NoNewline
 Set-Content "$game\mods\data\ttdb\peds.ttpf" "MODS textures" -NoNewline
 Set-Content "$game\common.rpf" "ORIGINAL common" -NoNewline
-$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" "\\?\$game\pack\story000\story000.rpf" "$game\data\ttdb\peds.ttpf" "$game\common.rpf" 2>&1 | Out-String
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" "\\?\$game\pack\story000\story000.rpf" "$game\data\ttdb\peds.ttpf" "$game\common.rpf" 2>&1 | Out-String
 Write-Host "--- larp xinput1_4.dll"
 Write-Host $output.Trim()
 Check "larp archive goes to mods" ($output -match 'packs.rpf => MODS packs copy \[size 15\]')
@@ -85,7 +86,7 @@ $loader = Get-Content "$game\mods\opensix\state\loader.txt" -Raw
 Check "larp records where it runs from in the mods folder" ($loader -match [regex]::Escape("folder=$work\larp\bin") -and $loader -match 'version=\d+\.\d+\.\d+')
 # Without a mods folder nothing is hooked; the log says why.
 Remove-Item -Recurse -Force "$game\mods", "$work\larp\logs\opensix-mods.log"
-$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Check "larp without a mods folder reads the originals" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
 Check "larp without a mods folder says so in the log" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'There is no mods folder')
 Check "larp without an asi folder loads no plugins" (-not (Test-Path "$work\larp\logs\opensix-asi.log"))
@@ -95,7 +96,7 @@ $testAsi = Join-Path $repo "artifacts\plugins-build\test\test_asi.dll"
 New-Item -ItemType Directory -Force "$game\asi" | Out-Null
 Copy-Item $testAsi "$game\asi\test.asi"
 Copy-Item $testAsi "$work\larp\bin\larp-image-test.dll"
-$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Write-Host "--- larp ASI loader"
 Write-Host $output.Trim()
 $asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw
@@ -104,9 +105,38 @@ Check "larp loads asi plugins after the game image" ($output -match 'asi test.as
 Check "larp asi log lists the plugin" ($asiLog -match 'larp-image-test.dll' -and $asiLog -match 'Loaded ".*\\asi\\test.asi"')
 Check "larp with asi plugins still reaches the system" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
 
+# Plugins written for ScriptHookVI need OpenSix's ScriptHookVI.dll beside larp.exe, which forwards to xinput1_4.dll.
+Copy-Item (Join-Path $repo "artifacts\plugins-build\test\test_shv.asi") "$game\asi\test_shv.asi"
+$env:OPENSIX_TEST_WAIT_MS = "1000"
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
+Remove-Item Env:OPENSIX_TEST_WAIT_MS
+Check "larp without ScriptHookVI.dll can't load ScriptHookVI scripts" ($output -notmatch 'shv test_shv.asi' -and
+    (Get-Content "$work\larp\logs\opensix-asi.log" -Raw) -match 'test_shv.asi" failed to load')
+Copy-Item (Join-Path $repo "artifacts\plugins\gta6-larp\ScriptHookVI.dll") "$work\larp\bin"
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
+Write-Host "--- larp ScriptHookVI"
+Write-Host $output.Trim()
+$asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw
+Write-Host $asiLog.Trim()
+Check "larp loads OpenSix's ScriptHookVI.dll before the plugins" ($asiLog -match 'ScriptHookVI.dll" \(OpenSix''s, runs ScriptHookVI scripts\)')
+Check "larp ScriptHookVI scripts register through xinput1_4.dll" ($output -match 'shv test_shv.asi registered' -and $asiLog -match 'ScriptHookVI: test_shv.asi registered a script')
+Check "larp with ScriptHookVI scripts still loads the other plugins" ($output -match 'asi test.asi \(image: yes\)')
+# shviReloadPlugins unloads the ScriptHookVI plugins and loads them again; shviRequestUnload unloads them and stops.
+$env:OPENSIX_TEST_WAIT_MS = "2000"
+$env:OPENSIX_TEST_SHV = "reload"
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
+$asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw
+Check "larp ScriptHookVI reload loads the script plugin again" ([regex]::Matches($output, 'shv test_shv.asi registered').Count -eq 2 -and
+    $asiLog -match 'reloaded, 1 plugins unloaded and 1 loaded')
+$env:OPENSIX_TEST_SHV = "unload"
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
+$asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw
+Check "larp ScriptHookVI unload stops and lets go of ScriptHookVI.dll" ($asiLog -match 'stopped, 1 plugins unloaded' -and $asiLog -match 'Let go of ".*ScriptHookVI.dll"')
+Remove-Item Env:OPENSIX_TEST_SHV, Env:OPENSIX_TEST_WAIT_MS
+
 # No game folder anywhere: nothing loads, and the log and status file say where it looked and what to set.
 [System.IO.File]::WriteAllText("$work\larp\options.ini", "frame_rate = 60`r`n")
-$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 $log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
 Check "larp without a game folder still reaches the system" ($output -match 'packs.rpf => ORIGINAL packs' -and $output -match 'xinput => system')
 Check "larp without a game folder logs where it looked" ($log -match 'game_dir in .*options.ini: \(not set\)' -and $log -match 'PROBLEM: No GTA VI game folder')
@@ -118,7 +148,7 @@ Set-Content "$game\mods\packs.rpf" "MODS packs copy" -NoNewline
 Set-Content "$game\mods\opensix-redirects.txt" "# OpenSix`n  redirect 1 2 3`n" -NoNewline
 [System.IO.File]::WriteAllText("$game\mods\opensix-vehicles.txt", "myvan contender`r`n", [System.Text.Encoding]::Unicode)
 $env:OPENSIX_GAME_DIR = $game
-$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Remove-Item Env:OPENSIX_GAME_DIR
 Check "larp takes the game folder from OPENSIX_GAME_DIR" ($output -match 'packs.rpf => MODS packs copy')
 $log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
@@ -140,7 +170,7 @@ Set-Content "$redirects\90-user.txt" "# pack mine`n$redirect`n" -NoNewline
 Set-Content "$redirects\x.txtx" "$redirect`n" -NoNewline
 Set-Content "$redirects\y.txt.tmp" "$redirect`n" -NoNewline
 $env:OPENSIX_GAME_DIR = $game
-$null = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$null = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 $log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
 $order = [regex]::Matches($log, 'Manifest: .*\\(\S+)') | ForEach-Object { $_.Groups[1].Value }
 Check "larp reads the manifest files in name order" (($order -join ',') -eq '10-peds.txt,30-anim+x.txt,90-user.txt')
@@ -148,17 +178,17 @@ Check "larp counts a redirect named twice once" ($log -match 'Redirects: 1 entri
 Check "larp counts an addition named twice once" ($log -match 'Additions: 2 new entries in 1 archive')
 # The single manifest of an older OpenSix is read only while the folder has none of its own.
 Set-Content "$game\mods\opensix-redirects.txt" "$redirect`n" -NoNewline
-$null = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$null = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Check "larp ignores the old manifest beside the new ones" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'is from an older OpenSix and is ignored')
 Remove-Item -Recurse -Force "$game\mods\opensix"
-$null = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$null = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Remove-Item Env:OPENSIX_GAME_DIR
 $log = Get-Content "$work\larp\logs\opensix-mods.log" -Raw
 Check "larp reads the old manifest when there are no new ones" ($log -match 'Manifest: .*opensix-redirects.txt' -and $log -match 'Redirects: 1 entries')
 Remove-Item "$game\mods\opensix-redirects.txt"
 # A game folder that doesn't exist is a problem, not a silent no-op.
 $env:OPENSIX_GAME_DIR = "$work\missing"
-$output = & "$work\larp\bin\larp.exe" "$game\packs.rpf" 2>&1 | Out-String
+$output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Remove-Item Env:OPENSIX_GAME_DIR
 Check "larp reports a game folder that does not exist" ((Get-Content "$work\larp\logs\opensix-status.txt" -Raw) -match 'problem=The GTA VI game folder larp is set to, .*missing, does not exist')
 Remove-Item -Recurse -Force $work
@@ -170,6 +200,64 @@ Write-Host "--- console"
 $output = & $consoleTest 2>&1 | Out-String
 Write-Host $output.Trim()
 Check "console text handling" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The archive table copies the plugin gives the game, on a made-up table.
+$tablesTest = Join-Path $repo "artifacts\plugins-build\test\tables_test.exe"
+Write-Host "--- tables"
+$output = & $tablesTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "archive table copies" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The console's wear command, on a made-up game.
+$wearTest = Join-Path $repo "artifacts\plugins-build\test\wear_test.exe"
+Write-Host "--- wear"
+$output = & $wearTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "console wear command" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The console's seat command, on a made-up game.
+$seatTest = Join-Path $repo "artifacts\plugins-build\test\seat_test.exe"
+Write-Host "--- seat"
+$output = & $seatTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "console seat command" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The holder of the game's script objects, on a made-up game.
+$objectsTest = Join-Path $repo "artifacts\plugins-build\test\objects_test.exe"
+Write-Host "--- objects"
+$output = & $objectsTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "script objects are held" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The mark on the console's vehicles, on a made-up game.
+$marksTest = Join-Path $repo "artifacts\plugins-build\test\marks_test.exe"
+Write-Host "--- marks"
+$output = & $marksTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "spawned vehicles are marked" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The console's weapon command, on a made-up game.
+$weaponTest = Join-Path $repo "artifacts\plugins-build\test\weapon_test.exe"
+Write-Host "--- weapon"
+$output = & $weaponTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "console weapon command" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The console's particle command, on a made-up game.
+$particlesTest = Join-Path $repo "artifacts\plugins-build\test\particles_test.exe"
+Write-Host "--- particles"
+$output = & $particlesTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "console particle command" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The note about known crashes, once for each of the two ways they show.
+$crashTest = Join-Path $repo "artifacts\plugins-build\test\crash_test.exe"
+foreach ($case in "component", "copy") {
+    Write-Host "--- crash note ($case)"
+    $output = & $crashTest $case 2>&1 | Out-String
+    Write-Host $output.Trim()
+    Check "crash note ($case)" ($LASTEXITCODE -eq 0 -and $output -match 'testcar' -and $output -notmatch 'FAIL')
+}
 
 if ($failures -gt 0) { Write-Host "$failures failed"; exit 1 }
 Write-Host "all passed"

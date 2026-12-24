@@ -21,7 +21,7 @@ public sealed record Gta6SirenPlan(IReadOnlyList<string> Mounts, Vector3 Socket,
 /// <c>veh_proxy_siren</c> lights, one per bar bone with a colour and a facing (type 0x865400AA), and flash patterns over
 /// those bones (type 0x0F93517E), and it raises the trigger (0x011F9D0B) under which the chassis fits the mount. A GTA V
 /// model's bar is geometry on its body's bones siren1..siren20, which no car donor's body has (only the ambulances'), so
-/// the model's bar never flashed. See docs/vehicle-port-status.md, "Emergency lights".
+/// the model's bar never flashed.
 /// </summary>
 public static class Gta6VehicleSirens
 {

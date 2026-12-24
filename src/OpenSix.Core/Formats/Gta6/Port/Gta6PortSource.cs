@@ -98,10 +98,26 @@ public static class Gta6PortSource
         return new Gta6PreparedSource(peds.Count > 0 ? Gta6PortSourceKind.Peds : Gta6PortSourceKind.None, peds, [], notes);
     }
 
-    // Copies a ped file into the gathering folder, or extracts a GTA V archive's ped files there (nested archives too).
+    // Copies a ped file into the gathering folder, or extracts a mod's or GTA V archive's ped files there (nested archives too).
     static void Gather(string file, string into, GtaVKeys? keys, List<string> notes)
     {
         string extension = Path.GetExtension(file).ToLowerInvariant();
+        if (Gta6ModArchive.IsArchive(file))
+        {
+            try
+            {
+                Gta6ModArchive.Unpacked(file, folder =>
+                {
+                    foreach (string inner in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                        Gather(inner, Path.Combine(into, Path.GetFileNameWithoutExtension(file), Path.GetRelativePath(folder, Path.GetDirectoryName(inner)!)), keys, notes);
+                });
+            }
+            catch (Exception error) when (error is InvalidDataException or NotSupportedException or IOException)
+            {
+                notes.Add($"{Path.GetFileName(file)} could not be read: {error.Message}");
+            }
+            return;
+        }
         if (PedExtensions.Contains(extension))
         {
             Directory.CreateDirectory(into);
@@ -122,7 +138,7 @@ public static class Gta6PortSource
         }
     }
 
-    static int Extract(Rpf7Archive archive, string into)
+    internal static int Extract(Rpf7Archive archive, string into)
     {
         int count = 0;
         foreach (var entry in archive.Entries.OfType<Rpf7BinaryFile>())

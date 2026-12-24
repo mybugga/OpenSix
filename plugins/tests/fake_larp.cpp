@@ -47,6 +47,11 @@ int wmain(int argc, wchar_t** argv)
         CloseHandle(file);
         wprintf(L"%s => %S [size %lu%s]\n", argv[i], line.c_str(), data.nFileSizeLow, attributes ? L"" : L", no attributes");
     }
+    // OPENSIX_TEST_WAIT_MS keeps it running a while, for what the plugins do on their own threads.
+    wchar_t wait[16];
+    DWORD waitLength = GetEnvironmentVariableW(L"OPENSIX_TEST_WAIT_MS", wait, ARRAYSIZE(wait));
+    if (waitLength && waitLength < ARRAYSIZE(wait))
+        Sleep(wcstoul(wait, nullptr, 10));
     // No pad is connected in the test, so the system's answer is "not connected".
     XINPUT_STATE state = {};
     DWORD result = XInputGetState(0, &state);

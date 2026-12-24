@@ -29,6 +29,9 @@ public sealed class TextureLookup(IEnumerable<(string Name, Func<byte[]> Load)> 
             known.TryAdd(t.Name, t);
     }
 
+    /// <summary>Adds a texture under a name of its own; one added under several is decoded once.</summary>
+    internal void Add(string name, Texture texture) => known.TryAdd(name, texture);
+
     internal void AddExternal(TextureDictionary dictionary)
     {
         foreach (var texture in dictionary.Textures)

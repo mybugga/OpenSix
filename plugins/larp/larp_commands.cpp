@@ -10,6 +10,7 @@
 #include "larp_names.h"
 #include "larp_natives.h"
 #include "larp_overlay.h"
+#include "larp_shv.h"
 #include "larp_status.h"
 
 namespace
@@ -24,15 +25,18 @@ enum class Source
     Peds,
     Objects,
     Weapons,
+    Clothes,
     Keys,
     Weather,
     Animations,
     Sounds,
+    Particles,
     OnOff,
     Lights,
     Files,
     Teleport,
     Extra,
+    ScriptHook,
 };
 
 struct Command
@@ -59,6 +63,7 @@ void Mods(const Args&);
 void Status(const Args&);
 void Log(const Args& args);
 void OpenLog(const Args&);
+void ScriptHook(const Args& args);
 void Hash(const Args& args);
 
 constexpr Command kCommands[] = {
@@ -75,20 +80,25 @@ constexpr Command kCommands[] = {
     {L"Loader", L"status", L"status", L"what the loader reported, and whether game commands can run", Source::None, 0, &Status},
     {L"Loader", L"log", L"log [filter]", L"the loader's log lines (those containing the filter)", Source::None, 0, &Log},
     {L"Loader", L"openlog", L"openlog", L"opens opensix-mods.log", Source::None, 0, &OpenLog},
+    {L"Loader", L"shv", L"shv [reload|unload]", L"the ScriptHookVI scripts; reload loads rebuilt and new plugins of the asi folder, unload stops them",
+        Source::ScriptHook, 0, &ScriptHook},
     {L"Models", L"hash", L"hash <name>", L"the game's hashes of a name (32-bit, and the 64-bit model hash)", Source::Models, 1, &Hash},
     {L"Models", L"model", L"model <name|0xhash>", L"whether a model is in the game, what kind it is, and where it comes from", Source::Models, 1, &ModelCommand},
     {L"Spawn", L"spawn", L"spawn <model>", L"spawns a vehicle (and puts you in it), a ped or an object, whichever the model is", Source::Models, 1, &SpawnAnyCommand},
-    {L"Spawn", L"veh", L"veh <model>", L"spawns a vehicle and puts you in it", Source::Vehicles, 1, &VehicleCommand},
-    {L"Spawn", L"car", L"car <model>", L"the same as veh", Source::Vehicles, 1, &VehicleCommand},
+    {L"Spawn", L"veh", L"veh <model> [empty]", L"spawns a vehicle and puts you in it (empty: it doesn't)", Source::Vehicles, 1, &VehicleCommand},
+    {L"Spawn", L"car", L"car <model> [empty]", L"the same as veh", Source::Vehicles, 1, &VehicleCommand},
     {L"Spawn", L"ped", L"ped <model>", L"spawns a ped in front of you", Source::Peds, 1, &PedCommand},
-    {L"Spawn", L"obj", L"obj <model>", L"spawns an object in front of you", Source::Objects, 1, &ObjectCommand},
+    {L"Spawn", L"obj", L"obj <model> [loose]", L"spawns an object in front of you, held in place (loose: it can fall and be pushed)", Source::Objects, 1, &ObjectCommand},
     {L"Spawn", L"dv", L"dv", L"deletes the vehicle you are in, or else the last thing you spawned", Source::None, 0, &DeleteCommand},
     {L"Spawn", L"clearspawned", L"clearspawned", L"deletes everything spawned from the console", Source::None, 0, &ClearSpawnedCommand},
     {L"Player", L"weapon", L"weapon <name|0xhash>", L"gives you a weapon", Source::Weapons, 1, &WeaponCommand},
     {L"Player", L"setmodel", L"setmodel [ped]", L"plays as a ped model; alone, back to your own", Source::Peds, 0, &SetModelCommand},
+    {L"Player", L"wear", L"wear <clothes|0xkit> | wear off | wear list", L"puts clothes on you (off: back to what you wore before; list: which clothes you wear)", Source::Clothes, 1, &WearCommand},
     {L"Testing", L"anim", L"anim <dictionary> <clip> [loop]", L"plays an animation on you", Source::Animations, 2, &AnimCommand},
     {L"Testing", L"stopanim", L"stopanim", L"stops what you are playing", Source::None, 0, &StopAnimCommand},
     {L"Testing", L"sound", L"sound <event> <soundset>", L"plays a frontend sound", Source::Sounds, 2, &SoundCommand},
+    {L"Testing", L"particle", L"particle [loop] <dictionary> <effect> [scale] | particle stop | particle list [text]", L"plays a particle effect in front of you (loop: until particle stop; list: the effects known by name)", Source::Particles, 1, &ParticleCommand},
+    {L"Testing", L"seat", L"seat", L"where your body, the seat and the steering wheel are in the vehicle (on foot: from the last one)", Source::None, 0, &SeatCommand},
     {L"Models", L"info", L"info", L"what you aim at (or the vehicle you are in): model, hash, where it comes from, position", Source::None, 0, &InfoCommand},
     {L"Player", L"tp", L"tp <x> <y> <z> | tp wp", L"teleports you (wp: to the waypoint)", Source::Teleport, 1, &TeleportCommand},
     {L"Player", L"pos", L"pos", L"prints where you are and copies \"x y z\"", Source::None, 0, &PositionCommand},
@@ -102,6 +112,7 @@ constexpr Command kCommands[] = {
     {L"Vehicle", L"fix", L"fix", L"repairs the vehicle you are in", Source::None, 0, &FixCommand},
     {L"Vehicle", L"lights", L"lights <on|off|game>", L"the headlights of the vehicle you are in", Source::Lights, 1, &LightsCommand},
     {L"Vehicle", L"extra", L"extra <number> <on|off>", L"turns a vehicle extra on or off", Source::Extra, 2, &ExtraCommand},
+    {L"Vehicle", L"door", L"door <number|all|shut>", L"opens a door (from 0) or all of them, or shuts them all; on foot, of the last vehicle you were in", Source::None, 1, &DoorCommand},
 };
 
 const Command* Find(const std::wstring& name)
@@ -285,7 +296,7 @@ void Mods(const Args&)
     for (const std::wstring& owner : owners)
         ConsolePrint(Tone::Text, L"  %s", owner.c_str());
     const std::pair<NameKind, const wchar_t*> kinds[] = {{NameKind::Ped, L"peds"}, {NameKind::Vehicle, L"vehicles"},
-        {NameKind::Object, L"props"}, {NameKind::Animation, L"animations"}, {NameKind::Sound, L"sounds"}};
+        {NameKind::Object, L"props"}, {NameKind::Animation, L"animations"}, {NameKind::Sound, L"sounds"}, {NameKind::Particle, L"particles"}};
     for (const auto& [kind, label] : kinds)
     {
         size_t count = 0;
@@ -310,6 +321,20 @@ void Status(const Args&)
         ConsolePrint(Tone::Error, L"Game commands: not now, %s", why.c_str());
     if (std::wstring problem = OverlayProblem(); !problem.empty())
         ConsolePrint(Tone::Error, L"Overlay: %s", problem.c_str());
+}
+
+void ScriptHook(const Args& args)
+{
+    std::wstring action = args.empty() ? L"" : Lower(args[0]);
+    if (action == L"reload")
+        ShvReload();
+    else if (action == L"unload")
+        ShvUnload();
+    else if (!action.empty())
+        ConsolePrint(Tone::Error, L"shv: %s is not reload or unload", args[0].c_str());
+    else
+        for (const std::wstring& line : ShvStatus())
+            ConsolePrint(Tone::Text, L"%s", line.c_str());
 }
 
 void Log(const Args& args)
@@ -397,6 +422,18 @@ std::vector<std::wstring> CompletionsFor(const std::vector<std::wstring>& before
         if (argument == 0)
             return NamesOf(NameKind::Sound);
         return argument == 1 ? ExtrasOf(NameKind::Sound, before[1]) : std::vector<std::wstring>();
+    case Source::Particles:
+    {
+        bool loop = argument > 0 && SameText(before[1], L"loop");
+        if (argument == (loop ? 2 : 1))
+            return ExtrasOf(NameKind::Particle, before[argument]);
+        if (argument != (loop ? 1 : 0))
+            return {};
+        std::vector<std::wstring> names = NamesOf(NameKind::Particle);
+        if (!loop)
+            names.insert(names.end(), {L"loop", L"stop", L"list"});
+        return names;
+    }
     case Source::Extra:
         return argument == 1 ? std::vector<std::wstring>{L"on", L"off"} : std::vector<std::wstring>();
     default:
@@ -424,6 +461,13 @@ std::vector<std::wstring> CompletionsFor(const std::vector<std::wstring>& before
         return NamesOf(NameKind::Object);
     case Source::Weapons:
         return NamesOf(NameKind::Weapon);
+    case Source::Clothes:
+    {
+        std::vector<std::wstring> names = NamesOf(NameKind::Clothes);
+        names.push_back(L"off");
+        names.push_back(L"list");
+        return names;
+    }
     case Source::Weather:
         return WeatherNames();
     case Source::OnOff:
@@ -434,6 +478,8 @@ std::vector<std::wstring> CompletionsFor(const std::vector<std::wstring>& before
         return FilesIn(ConsoleFolder(), L"*.cfg");
     case Source::Teleport:
         return {L"wp"};
+    case Source::ScriptHook:
+        return {L"reload", L"unload"};
     default:
         return {};
     }

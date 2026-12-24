@@ -170,13 +170,66 @@ public static class Gta6AwcWriter
             WriteChunk(result, found, found.Table, table ?? []);
         if (found.Peak.Index >= 0)
             WriteChunk(result, found, found.Peak, peaks.Later);
-        int frames = sound.Frames;
-        var nf = result.AsSpan(found.Format.Offset, found.Format.Size);
-        BinaryPrimitives.WriteInt32LittleEndian(nf, frames);
-        BinaryPrimitives.WriteInt32LittleEndian(nf[12..], frames);
-        BinaryPrimitives.WriteUInt16LittleEndian(nf[24..], (ushort)Math.Max(0, frames - 1));
-        BinaryPrimitives.WriteUInt16LittleEndian(nf[26..], peaks.First);
+        SetLength(result.AsSpan(found.Format.Offset, found.Format.Size), sound.Frames, peaks.First);
         return result;
+    }
+
+    /// <summary>
+    /// A new bank like <paramref name="template"/>, a bank of one Opus or PCM sound (its header, sound ID and names kept),
+    /// holding <paramref name="sound"/> (at the template sound's rate and channels), played once, at the template's bitrate, its chunks
+    /// as large as the sound needs: for a bank of its own, which is registered with its own size. The chunks keep the
+    /// template's order, packed after the header, with the sound data on 128 bytes as the template's.
+    /// <paramref name="headroom"/> is what the game takes off the sound's volume, in hundredths of a dB.
+    /// </summary>
+    public static byte[] SingleSoundBank(byte[] template, Gta6Sound sound, short headroom)
+    {
+        if (template.Length < 16 || BinaryPrimitives.ReadInt32LittleEndian(template.AsSpan(8)) != 1)
+            throw new ArgumentException("The template bank must hold exactly one sound.", nameof(template));
+        var found = Find(template, null);
+        var f = template.AsSpan(found.Format.Offset, found.Format.Size);
+        int rate = BinaryPrimitives.ReadUInt16LittleEndian(f[8..]), channels = Math.Max(1, (int)f[29]);
+        byte codec = f[28];
+        if (sound.Rate != rate || sound.Channels != channels)
+            throw new ArgumentException($"The sound is {sound.Rate} Hz, {sound.Channels} channel(s); the template's is {rate} Hz, {channels}.");
+        if (codec is not (Opus or Pcm16) || found.Peak.Index < 0)
+            throw new NotSupportedException("The template's sound must be Opus or PCM with a peaks chunk.");
+        int oldFrames = BinaryPrimitives.ReadInt32LittleEndian(f[12..]);
+        int bitrate = (int)Math.Clamp(oldFrames > 0 ? (long)found.Data.Size * 8 * 48000 / oldFrames : 64000, 32000 * channels, 96000 * channels);
+        static Chunk Unlimited(Chunk chunk) => chunk.Index < 0 ? chunk : chunk with { Size = int.MaxValue };
+        var room = found with { Peak = Unlimited(found.Peak), Data = Unlimited(found.Data), Table = Unlimited(found.Table) };
+        var (data, table, peaks) = Encode(room, codec, sound, bitrate, bitrate)!.Value;
+        byte[] format = f.ToArray();
+        SetLength(format, sound.Frames, peaks.First);
+        // No loop, whatever the template's sound does: the loop start (+4) and its block (+22) as one-shot sounds have them.
+        BinaryPrimitives.WriteInt32LittleEndian(format.AsSpan(4), -1);
+        BinaryPrimitives.WriteUInt16LittleEndian(format.AsSpan(22), ushort.MaxValue);
+        BinaryPrimitives.WriteInt16LittleEndian(format.AsSpan(10), headroom);
+
+        int headerSize = BinaryPrimitives.ReadInt32LittleEndian(template.AsSpan(12));
+        var output = new List<byte>(template.AsSpan(0, headerSize).ToArray());
+        var chunks = new[] { (found.Peak, peaks.Later), (found.Table, table ?? []), (found.Format, format), (found.Data, data) }
+            .Where(chunk => chunk.Item1.Index >= 0).OrderBy(chunk => chunk.Item1.Offset);
+        var places = new List<(Chunk Chunk, int Offset, int Size)>();
+        foreach (var (chunk, contents) in chunks)
+        {
+            if (chunk.Index == found.Data.Index)
+                output.AddRange(new byte[(128 - output.Count % 128) % 128]);
+            places.Add((chunk, output.Count, contents.Length));
+            output.AddRange(contents);
+        }
+        byte[] result = [.. output];
+        foreach (var (chunk, offset, size) in places)
+            SetDescriptor(result, found.Descriptors + 8 * chunk.Index, offset, size);
+        return result;
+    }
+
+    // The format chunk's lengths (frames +0 and +12, last frame +24) and the first 4096-frame block's peak (+26).
+    static void SetLength(Span<byte> format, int frames, ushort firstPeak)
+    {
+        BinaryPrimitives.WriteInt32LittleEndian(format, frames);
+        BinaryPrimitives.WriteInt32LittleEndian(format[12..], frames);
+        BinaryPrimitives.WriteUInt16LittleEndian(format[24..], (ushort)Math.Max(0, frames - 1));
+        BinaryPrimitives.WriteUInt16LittleEndian(format[26..], firstPeak);
     }
 
     static Gta6Sound Take(Gta6Sound sound, int frames) => sound with { Samples = sound.Samples[..(frames * sound.Channels)] };
@@ -302,7 +355,8 @@ public static class Gta6AwcWriter
     /// <summary>A sound's entry and its chunks (Index -1 when it has none); where the header's blocks start (Indices -1 without).</summary>
     readonly record struct Found(int Entry, int First, int Chunks, Chunk Peak, Chunk Data, Chunk Format, Chunk Table, int Indices, int Entries, int Descriptors);
 
-    static Found Find(byte[] file, uint id)
+    // The sound `id` of the bank, or its first sound for null.
+    static Found Find(byte[] file, uint? id)
     {
         var span = file.AsSpan();
         if (file.Length < 16 || BinaryPrimitives.ReadUInt32LittleEndian(span) != Magic || BinaryPrimitives.ReadUInt16LittleEndian(span[4..]) != 1)
@@ -327,7 +381,7 @@ public static class Gta6AwcWriter
         for (int i = 0; i < count; i++)
         {
             uint word = BinaryPrimitives.ReadUInt32LittleEndian(span[(entries + 4 * i)..]);
-            if ((word & 0x1FFFFFFF) != id)
+            if (id != null && (word & 0x1FFFFFFF) != id)
                 continue;
             int chunks = (int)(word >> 29);
             int first = BinaryPrimitives.ReadUInt16LittleEndian(span[(indices + 2 * i)..]);

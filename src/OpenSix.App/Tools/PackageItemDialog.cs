@@ -24,7 +24,7 @@ sealed record PackageBuilderItem(Gta6ModPackageItem Item, IReadOnlyDictionary<st
 sealed class PackageItemDialog : Window
 {
     /// <summary>The item types the builder adds, in the order of its Add menu.</summary>
-    public static readonly string[] Types = ["ped", "vehicle", "replace", "texture", "animation", "asi"];
+    public static readonly string[] Types = ["ped", "vehicle", "replace", "texture", "animation", "particles", "asi"];
 
     readonly Grid form = new();
     readonly TextBlock problems = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
@@ -139,6 +139,18 @@ sealed class PackageItemDialog : Window
                     return Make(name => new Gta6PackageAnimationItem(dictionary.Text.Trim(), name(path), value ?? 0, list,
                         string.IsNullOrWhiteSpace(nested.Text) ? null : Clean(nested)), path);
                 };
+                break;
+            }
+            case "particles":
+            {
+                var item = old?.Item as Gta6PackageParticlesItem;
+                var file = dialog.FileField("Dictionary", "ParticlesFile", "Particle dictionaries (*.zpt)|*.zpt", Source(item?.File));
+                var dictionary = dialog.TextField("DictionaryName", "ParticlesNameExample", item?.Dictionary);
+                var flags = dialog.TextField("Flags", "ParticlesFlagsExample", item?.Flags is { } f and > 0 ? $"0x{f:X}" : null);
+                var label = dialog.TextField("Label", "LabelOptional", item?.Label);
+                dialog.build = () => dialog.Files(file) is not [var path] || !dialog.Flags(flags, optional: false, out ulong? value) ? null
+                    : Make(name => new Gta6PackageParticlesItem(dictionary.Text.Trim(), name(path), value ?? 0,
+                        string.IsNullOrWhiteSpace(label.Text) ? null : label.Text.Trim()), path);
                 break;
             }
             case "asi":

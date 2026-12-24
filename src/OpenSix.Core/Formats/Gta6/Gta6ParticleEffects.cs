@@ -16,6 +16,9 @@ public readonly record struct Gta6Keyframe(float Time, Vector4 Value);
 public sealed record Gta6KeyframeProperty(uint NameHash, IReadOnlyList<Gta6Keyframe> Keyframes)
 {
     public string Name => Gta6ParticleEffects.PropertyName(NameHash);
+
+    /// <summary>Where the property is in the resource.</summary>
+    internal long Offset { get; init; }
 }
 
 /// <summary>An emitter of an effect rule (ptxEventEmitter): the emitter rule and the particle rule it plays.</summary>
@@ -23,7 +26,21 @@ public sealed record Gta6ParticleEventEmitter(string EmitterRule, string Particl
 
 /// <summary>An effect (ptxEffectRule): what a script or the game plays by name.</summary>
 public sealed record Gta6ParticleEffectRule(string Name, IReadOnlyList<Gta6ParticleEventEmitter> Emitters, IReadOnlyList<string> Evolutions,
-    IReadOnlyList<Gta6KeyframeProperty> Properties);
+    IReadOnlyList<Gta6KeyframeProperty> Properties)
+{
+    /// <summary>It starts over until it is stopped; otherwise it plays once. Read off the game's effects, not proven.</summary>
+    public bool Loops { get; init; }
+
+    /// <summary>The least and the most seconds its emitters run. Read off the game's effects, not proven.</summary>
+    public (float Least, float Most) Duration { get; init; }
+
+    /// <summary>
+    /// The evolutions that something in the game has to set, such as a pressure or a vehicle's speed. An effect played
+    /// without them may look different or not show at all. The camera's and the random ones the game sets itself.
+    /// </summary>
+    public IReadOnlyList<string> SetByTheGame => [.. Evolutions.Where(name => !name.StartsWith("cam", StringComparison.OrdinalIgnoreCase) &&
+        !name.EndsWith("random", StringComparison.OrdinalIgnoreCase) && !name.Equals("LOD", StringComparison.OrdinalIgnoreCase))];
+}
 
 /// <summary>
 /// The region an emitter spawns particles in (creation), sends them towards (target) or pulls them to (attractor). A
@@ -187,8 +204,9 @@ public sealed class Gta6ParticleEffects
         return result;
     }
 
-    // ptxEffectRule (0x240): +18 f32 version (4.2), +20 name, +38 atArray of event emitters, +48 evolution list, +C0 five
-    // keyframe properties. Event emitter (0x88): +40 emitter rule name, +48 particle rule name, +50 and +58 the rules.
+    // ptxEffectRule (0x240): +18 f32 version (4.2), +20 name, +38 atArray of event emitters, +48 evolution list, +50 i32 how
+    // often it repeats (-1 for ever), +78 and +7C f32 the least and most seconds it runs, +C0 five
+    // keyframe properties, +230 joaat(name). Event emitter (0x88): +40 emitter rule name, +48 particle rule name, +50 and +58 the rules.
     static Gta6ParticleEffectRule ReadEffectRule(Gta6Resource resource, long offset)
     {
         string name = RequiredString(resource, offset + 0x20);
@@ -204,7 +222,11 @@ public sealed class Gta6ParticleEffects
             for (int i = 0; i < count; i++)
                 evolutions.Add(RequiredString(resource, items + i * EvolutionSize));
         }
-        return new Gta6ParticleEffectRule(name, emitters, evolutions, ReadProperties(resource, offset + 0xC0, EffectPropertyCount));
+        return new Gta6ParticleEffectRule(name, emitters, evolutions, ReadProperties(resource, offset + 0xC0, EffectPropertyCount))
+        {
+            Loops = resource.U32(offset + 0x50) == uint.MaxValue,
+            Duration = (resource.F32(offset + 0x78), resource.F32(offset + 0x7C)),
+        };
     }
 
     // ptxEmitterRule (0x300): +18 f32 version (4.1), +1C joaat(name), +20 name, +30 creation, +38 target and +40 attractor
@@ -322,7 +344,7 @@ public sealed class Gta6ParticleEffects
         [.. Enumerable.Range(0, count).Select(i => ReadProperty(resource, offset + i * KeyframePropertySize))];
 
     // ptxKeyframeProp (0x40): +08 atArray of keyframes, +28 joaat of the property's name. A keyframe (0x20): f32 time,
-    // f32 1 / (next time - time), u64 0, then the value.
+    // f32 1 / (time - previous time) (0 for the first), u64 0, then the value.
     static Gta6KeyframeProperty ReadProperty(Gta6Resource resource, long offset)
     {
         var (items, count) = StructArray(resource, offset + 8);
@@ -334,7 +356,7 @@ public sealed class Gta6ParticleEffects
                 new Vector4(Gta6Resource.F32(keyframe[0x10..]), Gta6Resource.F32(keyframe[0x14..]), Gta6Resource.F32(keyframe[0x18..]),
                     Gta6Resource.F32(keyframe[0x1C..])));
         }
-        return new Gta6KeyframeProperty(Gta6Resource.U32(resource.Slice(offset + 0x28, 4)), keyframes);
+        return new Gta6KeyframeProperty(Gta6Resource.U32(resource.Slice(offset + 0x28, 4)), keyframes) { Offset = offset };
     }
 
     /// <summary>An atArray {T* items; u16 count; u16 capacity} of structures: where the items are, and how many.</summary>

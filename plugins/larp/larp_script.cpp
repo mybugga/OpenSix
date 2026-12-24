@@ -37,7 +37,11 @@ std::atomic<ULONGLONG> g_ranAt;
 std::atomic<bool> g_ticking;
 thread_local int t_ours;
 
-std::atomic<void (*)()> g_frameWork;
+std::atomic<void (*)()> g_frameWork[4];
+SRWLOCK g_startLock = SRWLOCK_INIT;
+bool g_started;
+bool g_startedOk;
+std::wstring g_startProblem;
 CRITICAL_SECTION g_jobsLock;
 std::vector<Job>* g_posted;
 std::vector<Job>* g_running;
@@ -82,8 +86,9 @@ void Tick()
     g_tickedAt = now;
     g_ranAt = now;
     t_ours++;
-    if (auto work = g_frameWork.load())
-        work();
+    for (auto& slot : g_frameWork)
+        if (auto work = slot.load())
+            work();
     RunJobs();
     t_ours--;
     g_ticking = false;
@@ -122,7 +127,6 @@ bool Hook(void* target, void* detour, void** original)
 {
     return target && MH_CreateHook(target, detour, original) == MH_OK && MH_EnableHook(target) == MH_OK;
 }
-} // namespace
 
 bool StartScriptHooks(std::wstring& problem)
 {
@@ -143,6 +147,21 @@ bool StartScriptHooks(std::wstring& problem)
         problem = L"the game's player natives could not be hooked";
     return getPlayerPed || playerPedId;
 }
+} // namespace
+
+bool StartGameScripts(std::wstring& problem)
+{
+    AcquireSRWLockExclusive(&g_startLock);
+    if (!g_started)
+    {
+        g_startedOk = NativesInit(g_startProblem) && StartScriptHooks(g_startProblem);
+        g_started = true;
+    }
+    bool ok = g_startedOk;
+    problem = g_startProblem;
+    ReleaseSRWLockExclusive(&g_startLock);
+    return ok;
+}
 
 void PostJob(std::function<bool()> step, unsigned timeoutMs, std::function<void()> expired)
 {
@@ -153,9 +172,23 @@ void PostJob(std::function<bool()> step, unsigned timeoutMs, std::function<void(
     LeaveCriticalSection(&g_jobsLock);
 }
 
-void SetFrameWork(void (*work)())
+void AddFrameWork(void (*work)())
 {
-    g_frameWork = work;
+    for (auto& slot : g_frameWork)
+    {
+        void (*empty)() = nullptr;
+        if (slot.compare_exchange_strong(empty, work))
+            return;
+    }
+}
+
+void RemoveFrameWork(void (*work)())
+{
+    for (auto& slot : g_frameWork)
+    {
+        void (*expected)() = work;
+        slot.compare_exchange_strong(expected, nullptr);
+    }
 }
 
 bool ScriptsRunning()

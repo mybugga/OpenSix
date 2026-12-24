@@ -71,6 +71,36 @@ public sealed partial class CollisionBound
         return new Reader(resource.ResolveToEnd, rdr2: false).ReadBound(0x50000000, 0);
     }
 
+    /// <summary>The collision bound a GTA V model embeds (a <c>.ydr</c>'s, or a <c>.yft</c>'s physics bound), null when it has none.</summary>
+    public static CollisionBound? LoadEmbedded(byte[] file, string fileName)
+    {
+        const int DrawableBound = 0xC8, LevelBound = 0xE8;
+        var resource = Rsc7Resource.Load(file);
+        ulong place = Path.GetExtension(fileName).Equals(".yft", StringComparison.OrdinalIgnoreCase)
+            ? FragmentLevel(resource) is > 0 and var level ? level + LevelBound : 0 : 0x50000000 + DrawableBound;
+        ulong bound = place == 0 ? 0 : Pointer(resource.Resolve(place, 8));
+        return bound == 0 ? null : new Reader(resource.ResolveToEnd, rdr2: false).ReadBound(bound, 0);
+    }
+
+    /// <summary>
+    /// The force it takes to move the fragment (<c>.yft</c>) <paramref name="file"/>: 0 for one that stands loose, -1 for one no
+    /// force moves; null without physics.
+    /// </summary>
+    public static float? LoadMoveForce(byte[] file)
+    {
+        const int MoveForce = 0x1C;
+        var resource = Rsc7Resource.Load(file);
+        return FragmentLevel(resource) is > 0 and var level ? BinaryPrimitives.ReadSingleLittleEndian(resource.Resolve(level + MoveForce, 4)) : null;
+    }
+
+    // Where a fragment's first physics level is; 0 without one.
+    static ulong FragmentLevel(Rsc7Resource resource)
+    {
+        const int FragmentPhysics = 0xF0, FirstLevel = 0x10;
+        ulong physics = Pointer(resource.Resolve(0x50000000 + FragmentPhysics, 8));
+        return physics == 0 ? 0 : Pointer(resource.Resolve(physics + FirstLevel, 8));
+    }
+
     public static CollisionBound Load(Rsc8Resource resource)
     {
         if (resource.Version != 47)

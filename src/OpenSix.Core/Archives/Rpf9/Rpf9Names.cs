@@ -43,6 +43,28 @@ public sealed class Rpf9Names
     /// <summary>Where the paths found in the user's game files are kept.</summary>
     public static string DefaultFile => Path.Combine(AppDataFolder.Path, "Names", "gta6-paths.txt");
 
+    static readonly Lock sharedLock = new();
+    static WeakReference<Rpf9Names>? shared;
+    static (string Path, DateTime Written, long Length) sharedFrom;
+
+    /// <summary>
+    /// The list of <see cref="DefaultFile"/>, to read only: the one given before while somebody still holds it and its file
+    /// is the same. A vehicle install opened its archives some hundreds of times and loaded the list for each (0.4 s).
+    /// </summary>
+    public static Rpf9Names Shared()
+    {
+        var file = new FileInfo(DefaultFile);
+        var from = (file.FullName, file.Exists ? file.LastWriteTimeUtc : default, file.Exists ? file.Length : 0);
+        lock (sharedLock)
+        {
+            if (sharedFrom == from && shared != null && shared.TryGetTarget(out var held))
+                return held;
+            var names = TryLoad(file.FullName);
+            (shared, sharedFrom) = (new WeakReference<Rpf9Names>(names), from);
+            return names;
+        }
+    }
+
     /// <summary>
     /// The table's path hash: MurmurHash3 (x64, 128-bit, the first 64 bits, seed 0) of the path in lower case with
     /// forward slashes, as <c>data/version.txt</c> or <c>levels/americas/props/signs/am_signs_roadside</c>.

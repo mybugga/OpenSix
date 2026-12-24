@@ -21,6 +21,12 @@ public sealed record Gta6AnimationSource(string Name, string[] Bones, int[] Pare
     public int FrameCount => Frames.Length;
 
     /// <summary>
+    /// The root is already half a turn from the rest pose, as in the game's clips. GTA V's are; other files' characters
+    /// move the way they rest.
+    /// </summary>
+    public bool FacesForward { get; init; }
+
+    /// <summary>
     /// The rest pose and every frame as world rotations and positions in GTA's frame (Z up), resampled to
     /// <paramref name="rate"/> frames per second. Parents come before their children.
     /// </summary>

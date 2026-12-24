@@ -19,6 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\OpenSix.Cli\CommandLine*.cs" LinkBase="Cli" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\OpenSix.Core\OpenSix.Core.csproj" />
   </ItemGroup>
 

@@ -40,6 +40,7 @@ struct Redirect
     uint8_t kind = 0;
     bool recordOnly = false;            // no chunk list: a file stored as it is
     bool done = false;                  // patched at least once
+    bool waiting = false;               // its chunk items had no room by a table (logged once)
     std::vector<uint8_t*> copies;       // the table copies patched (the game may decrypt a table more than once)
 };
 
@@ -162,8 +163,9 @@ bool Apply(Redirect& r, uint8_t* header)
     if (row[6] != 8 || row[7] != r.kind)
         return false;
     // The new chunk items go over the entry's own when they fit (a resource whose sections are each at most 64 KB or a
-    // multiple of it is two streams, and most entries have two items); otherwise into memory allocated after the table,
-    // which fails where the game's memory arena covers the 4 GB after it.
+    // multiple of it is two streams, and most entries have two items); otherwise into memory allocated after the table.
+    // Where the game's memory arena covers the 4 GB after it there is none: the archive's table is then replaced with a
+    // copy that has room for them (larp_addons, LongChunkLists).
     uint32_t oldOffset;
     uint16_t oldCount;
     memcpy(&oldOffset, row, 4);
@@ -171,8 +173,10 @@ bool Apply(Redirect& r, uint8_t* header)
     uint8_t* items = r.items.size() / 8 <= oldCount ? row + oldOffset : AllocateAfter(row, r.items.size());
     if (!items)
     {
-        ModsLogLine(L"Redirects: %zu chunk items don't fit the entry's %u and there is no memory near the table of archive %016llX",
-            r.items.size() / 8, oldCount, r.archive);
+        if (!r.waiting)
+            ModsLogLine(L"Redirects: archive %016llX record +0x%X: %zu chunk items don't fit the entry's %u; waiting for a table with room",
+                r.archive, r.recordAt, r.items.size() / 8, oldCount);
+        r.waiting = true;
         return false;
     }
     memcpy(items, r.items.data(), r.items.size());
@@ -430,6 +434,41 @@ DWORD WINAPI Worker(LPVOID)
     return 0;
 }
 } // namespace
+
+std::vector<LongChunkList> LongChunkLists(const uint8_t* header)
+{
+    std::vector<LongChunkList> list;
+    if (!g_redirects)
+        return list;
+    const uint8_t* table = header + 0x40;
+    uint32_t payload;
+    uint64_t id;
+    memcpy(&payload, header + 4, 4);
+    memcpy(&id, header + 0x10, 8);
+    AcquireSRWLockShared(&g_lock);
+    for (const auto& r : *g_redirects)
+    {
+        if (r.archive != id || r.recordOnly || r.recordAt + r.record.size() > payload - 0x40 || r.rowAt + 8 > payload - 0x40)
+            continue;
+        const uint8_t* row = table + r.rowAt;
+        uint16_t count;
+        memcpy(&count, row + 4, 2);
+        if (row[6] == 8 && row[7] == r.kind && r.items.size() / 8 > count)
+            list.push_back({ r.recordAt, r.rowAt, r.kind, r.record, r.items });
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return list;
+}
+
+void LongChunkListPlaced(uint64_t archive, uint32_t recordAt)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    for (auto& r : *g_redirects)
+        if (r.archive == archive && r.recordAt == recordAt)
+            r.done = true;
+    ReleaseSRWLockExclusive(&g_lock);
+    ModsLogLine(L"Redirects: archive %016llX record +0x%X redirected in the table's copy", archive, recordAt);
+}
 
 void StartArchiveRedirects(const std::vector<std::wstring>& manifests, bool hasAdditions)
 {

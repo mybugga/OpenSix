@@ -144,6 +144,31 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSE
 WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## ScriptHookVI
+
+`plugins/third_party/scripthookvi` holds the SDK headers of ScriptHookVI 1.0 (`scripthook_vi.h`, `native_caller.h`,
+`natives.h`, `nod_renderer.h`), which the GTA VI plugin implements so plugins written for ScriptHookVI run under larp,
+under the MIT licence. The ways `plugins/larp/larp_shv_world.cpp` finds the game's entity pools, control lock, render
+camera and entity mask colours, and the menu icons `plugins/larp/larp_shv_ui.cpp` draws, are taken from ScriptHookVI
+1.0's source. Its licence text is in `plugins/third_party/scripthookvi/LICENSE`.
+
+MIT License
+
+Copyright (c) 2026 Travers (ScriptHookVI & Nod Menu)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## Game pictures
 
 `src/OpenSix.App/Assets/Games/*.png` are 128-pixel crops of Rockstar Games artwork, shown in the game picker to

@@ -17,23 +17,11 @@
 namespace
 {
 std::wstring g_folder;
+std::wstring g_scriptHook;
 FILE* g_log;
+SRWLOCK g_logLock = SRWLOCK_INIT;
 HANDLE g_loaded;
-
-void Log(const wchar_t* format, ...)
-{
-    if (!g_log)
-        return;
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    fwprintf(g_log, L"%02u/%02u/%04u %02u:%02u:%02u.%03u ", t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    va_list args;
-    va_start(args, format);
-    vfwprintf(g_log, format, args);
-    va_end(args);
-    fputwc(L'\n', g_log);
-    fflush(g_log);
-}
+HMODULE g_scriptHookModule;
 
 // The game image larp has mapped, or null while there is none yet.
 HMODULE FindGameImage(std::wstring& name)
@@ -47,6 +35,54 @@ HMODULE FindGameImage(std::wstring& name)
     });
 }
 
+// Our ScriptHookVI.dll only forwards its functions to this DLL, so a function it exports lies in this DLL's code;
+// another ScriptHookVI.dll (one that runs scripts itself) is left to do so.
+void LoadScriptHook()
+{
+    if (g_scriptHookModule || GetFileAttributesW(g_scriptHook.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return;
+    HMODULE scriptHook = LoadLibraryW(g_scriptHook.c_str());
+    if (!scriptHook)
+    {
+        AsiLog(L"\"%s\" failed to load (error %lu): plugins written for ScriptHookVI will not load", g_scriptHook.c_str(), GetLastError());
+        return;
+    }
+    HMODULE self = nullptr, owner = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&LoadScriptHook), &self);
+    if (FARPROC registered = GetProcAddress(scriptHook, "scriptRegister"))
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(registered), &owner);
+    AsiLog(L"Loaded \"%s\" (%s)", g_scriptHook.c_str(), owner == self ? L"OpenSix's, runs ScriptHookVI scripts" : L"not OpenSix's");
+    g_scriptHookModule = scriptHook;
+}
+
+// Loads the plugins of the folder that aren't loaded: all of them at start, later the new ones and those unloaded.
+int LoadFolder()
+{
+    int loaded = 0;
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW((g_folder + L"\\*.asi").c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE)
+        return 0;
+    do
+    {
+        std::wstring path = g_folder + L"\\" + found.cFileName;
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || GetModuleHandleW(path.c_str()))
+            continue;
+        HMODULE module = LoadLibraryW(path.c_str());
+        if (module)
+        {
+            AsiLog(L"Loaded \"%s\" at %p", path.c_str(), static_cast<void*>(module));
+            loaded++;
+        }
+        else
+            AsiLog(L"\"%s\" failed to load (error %lu)", path.c_str(), GetLastError());
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
+    return loaded;
+}
+
 DWORD WINAPI AsiWorker(LPVOID)
 {
     std::wstring image;
@@ -58,52 +94,72 @@ DWORD WINAPI AsiWorker(LPVOID)
             Sleep(50);
     }
     if (game)
-        Log(L"Game image %s at %p", image.c_str(), static_cast<void*>(game));
+        AsiLog(L"Game image %s at %p", image.c_str(), static_cast<void*>(game));
     else
-        Log(L"The game image was not loaded within 60 seconds: loading the plugins anyway");
+        AsiLog(L"The game image was not loaded within 60 seconds: loading the plugins anyway");
 
-    Log(L"Loading *.asi plugins from %s", g_folder.c_str());
-    WIN32_FIND_DATAW found;
-    HANDLE search = FindFirstFileW((g_folder + L"\\*.asi").c_str(), &found);
-    if (search != INVALID_HANDLE_VALUE)
-    {
-        do
-        {
-            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                continue;
-            std::wstring path = g_folder + L"\\" + found.cFileName;
-            HMODULE module = LoadLibraryW(path.c_str());
-            if (module)
-                Log(L"Loaded \"%s\" at %p", path.c_str(), static_cast<void*>(module));
-            else
-                Log(L"\"%s\" failed to load (error %lu)", path.c_str(), GetLastError());
-        } while (FindNextFileW(search, &found));
-        FindClose(search);
-    }
-    Log(L"Finished loading *.asi plugins");
+    LoadScriptHook();
+    AsiLog(L"Loading *.asi plugins from %s", g_folder.c_str());
+    LoadFolder();
+    AsiLog(L"Finished loading *.asi plugins");
     SetEvent(g_loaded);
     return 0;
 }
 } // namespace
 
-void StartAsiLoader(const std::wstring& folder, const std::wstring& log)
+void StartAsiLoader(const std::wstring& folder, const std::wstring& log, const std::wstring& scriptHook)
 {
     g_folder = folder;
+    g_scriptHook = scriptHook;
     g_log = _wfsopen(log.c_str(), L"w, ccs=UTF-8", _SH_DENYWR);
     g_loaded = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    Log(L"OpenSix ASI loader for larp %d.%d.%d", OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH);
+    AsiLog(L"OpenSix ASI loader for larp %d.%d.%d", OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH);
     HANDLE thread = CreateThread(nullptr, 0, AsiWorker, nullptr, 0, nullptr);
     if (thread)
         CloseHandle(thread);
     else
     {
-        Log(L"Unable to start the loader (error %lu): no plugins will be loaded", GetLastError());
+        AsiLog(L"Unable to start the loader (error %lu): no plugins will be loaded", GetLastError());
         SetEvent(g_loaded);
     }
+}
+
+int LoadNewAsiPlugins()
+{
+    WaitForAsiPlugins();
+    LoadScriptHook();
+    return g_folder.empty() ? 0 : LoadFolder();
+}
+
+void ReleaseScriptHook()
+{
+    WaitForAsiPlugins();
+    if (!g_scriptHookModule)
+        return;
+    FreeLibrary(g_scriptHookModule);
+    g_scriptHookModule = nullptr;
+    AsiLog(L"Let go of \"%s\"", g_scriptHook.c_str());
 }
 
 void WaitForAsiPlugins()
 {
     if (g_loaded)
         WaitForSingleObject(g_loaded, INFINITE);
+}
+
+void AsiLog(const wchar_t* format, ...)
+{
+    if (!g_log)
+        return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    AcquireSRWLockExclusive(&g_logLock);
+    fwprintf(g_log, L"%02u/%02u/%04u %02u:%02u:%02u.%03u ", t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list args;
+    va_start(args, format);
+    vfwprintf(g_log, format, args);
+    va_end(args);
+    fputwc(L'\n', g_log);
+    fflush(g_log);
+    ReleaseSRWLockExclusive(&g_logLock);
 }

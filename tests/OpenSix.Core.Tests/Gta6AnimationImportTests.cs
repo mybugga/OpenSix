@@ -163,6 +163,10 @@ public class Gta6AnimationImportTests
             Assert.Equal("mp_player_int_salute", source.Name);
             Assert.InRange(source.FrameCount, 90, 96);
             Assert.True(Gta6AnimationBoneMap.Map(source.Bones, source.Parents).Count >= 40);
+            // Its root stands half a turn from the rest pose, as in GTA VI's clips.
+            int root = Array.IndexOf(source.Bones, "SKEL_ROOT");
+            Assert.True(source.FacesForward);
+            Assert.InRange(MathF.Abs(Quaternion.Dot(source.Frames[0][root].Rotation, source.Rest[root].Rotation)), 0, 0.2f);
         }
         finally
         {
@@ -279,6 +283,10 @@ public class Gta6AnimationImportTests
             Assert.True(MathF.Abs(MathF.Abs(Vector4.Dot(Track("SKEL_L_Forearm", f), new Vector4(forearm.X, forearm.Y, forearm.Z, forearm.W))) - 1) < 1e-4f);
             Assert.True(MathF.Abs(MathF.Abs(Vector4.Dot(Track("SKEL_L_Calf", f), new Vector4(calf.X, calf.Y, calf.Z, calf.W))) - 1) < 1e-4f);
         }
+        // It faces +Y, half a turn from its rest pose; a source that has the turn already (GTA V's) keeps it.
+        Assert.Equal(1, MathF.Abs(Track("SKEL_ROOT", 0).Z), 1e-4f);
+        clip = Gta6AnimationRetarget.Run(source with { FacesForward = true }, target, "self", new Gta6RetargetOptions(KeepRestFrames: true)).Clip;
+        Assert.Equal(1, MathF.Abs(Track("SKEL_ROOT", 0).W), 1e-4f);
         // The clip carries the stock mover channels.
         Assert.Contains(clip.Tracks, t => t.BoneId == 0 && t.Type == Gta6ClipDictionaryWriter.MoverTranslation);
         Assert.Contains(clip.Tracks, t => t.BoneId == 0 && t.Type == Gta6ClipDictionaryWriter.MoverRotation);

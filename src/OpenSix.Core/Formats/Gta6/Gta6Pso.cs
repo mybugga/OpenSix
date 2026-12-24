@@ -44,7 +44,9 @@ public enum Gta6PsoType : byte
     AtArray32 = 92,
     /// <summary>{u32 count; u32 capacity; T* data}, the data pointer with bit 63 set (owned).</summary>
     AtArray32Owned = 94,
-    Enum8 = 96, Enum16 = 97, Enum32 = 98, Bitset8 = 99, Bitset16 = 100, Bitset32 = 101,
+    Enum8 = 96, Enum16 = 97, Enum32 = 98, Bitset8 = 99, Bitset16 = 100,
+    /// <summary>As many u32 words as its bit count (<see cref="Gta6PsoMember.Index"/>) needs: the kits' lists of hidden mesh pieces have 256 bits.</summary>
+    Bitset32 = 101,
     /// <summary>{u32* words; u16 word count; u16 bit count}, the words in a u32 block.</summary>
     AtBitset = 103,
     InlineBitset = 104,
@@ -474,6 +476,41 @@ public sealed class Gta6Pso
     }
 
     /// <summary>
+    /// A copy of a PSO file (PSIN first) with other data blocks: the PSIN chunk made anew, the root's number and the count of
+    /// blocks in the LRSC chunk, everything else as it was. Its checksum is not updated.
+    /// </summary>
+    internal static byte[] WithBlocks(byte[] file, IReadOnlyList<(uint Type, byte[] Data)> blocks, int root)
+    {
+        if (!file.AsSpan(0, 4).SequenceEqual("PSIN"u8))
+            throw new NotSupportedException("Only PSO files that start with PSIN can get new blocks.");
+        var output = new List<byte>(file.Length + blocks.Sum(b => b.Data.Length + 16));
+        output.AddRange(file.AsSpan(0, 8));
+        Span<byte> record = stackalloc byte[16];
+        foreach (var (type, data) in blocks)
+        {
+            // The last eight bytes are the pointer the game sets when it has loaded the block; the files keep them filled.
+            record.Fill(0xAA);
+            BinaryPrimitives.WriteUInt32LittleEndian(record, type);
+            BinaryPrimitives.WriteUInt32LittleEndian(record[4..], (uint)data.Length);
+            output.AddRange(record);
+        }
+        output.AddRange(new byte[-output.Count & 15]);
+        foreach (var (_, data) in blocks)
+        {
+            output.AddRange(data);
+            output.AddRange(new byte[-output.Count & 15]);
+        }
+        int end = (int)BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(4)), added = output.Count - end;
+        output.AddRange(file.AsSpan(end));
+        byte[] made = [.. output];
+        BinaryPrimitives.WriteUInt32BigEndian(made.AsSpan(4), (uint)(end + added));
+        int header = Chunks(made)["LRSC"].Start + 8;
+        BinaryPrimitives.WriteUInt32LittleEndian(made.AsSpan(header + 0x10), (uint)root);
+        BinaryPrimitives.WriteUInt16LittleEndian(made.AsSpan(header + 0x3C), checked((ushort)blocks.Count));
+        return made;
+    }
+
+    /// <summary>
     /// A copy of a PSO resource (<see cref="LoadResource"/>) with <paramref name="bytes"/> added at the end of block
     /// <paramref name="block"/>, and its new page flags. The block moves, whole, to the end of the system section, which
     /// grows by it: its record in the block table points at the new place with the new size, so every pointer into it
@@ -501,16 +538,20 @@ public sealed class Gta6Pso
         int length = added + bytes.Length;
 
         // After the old data, 16-byte aligned, and not across the chunk boundary of the grown section.
-        long at = (systemSize + 15) & ~15L, newSystem = 0;
-        for (int round = 0; round < 4; round++)
+        long first = (systemSize + 15) & ~15L, at = first, newSystem = 0;
+        bool placed = false;
+        for (int round = 0; round < 4 && !placed; round++)
         {
             newSystem = (at + length + 15) & ~15L;
             var chunks = Archives.Rpf9.Rpf9Archive.ResourceChunks(newSystem);
             long boundary = chunks.Count > 1 ? chunks[0] : 0;
-            if (boundary == 0 || at >= boundary || at + length <= boundary)
-                break;
-            at = boundary;
+            placed = boundary == 0 || at >= boundary || at + length <= boundary;
+            if (!placed)
+                at = boundary;
         }
+        // A long block can cross the boundary wherever it goes: then the section is filled up to one chunk, a multiple of 64 KB.
+        if (!placed)
+            (at, newSystem) = (first, (first + length + 0xFFFF) & ~0xFFFFL);
         if (newSystem > 0x0FFFFFFF)
             throw new NotSupportedException("The resource's system section can't grow that large.");
 
@@ -680,7 +721,8 @@ public sealed class Gta6Pso
         Gta6PsoType.Bool or Gta6PsoType.S8 or Gta6PsoType.U8 or Gta6PsoType.Enum8 or Gta6PsoType.Bitset8 => 1,
         Gta6PsoType.S16 or Gta6PsoType.U16 or Gta6PsoType.Float16 or Gta6PsoType.Enum16 or Gta6PsoType.Bitset16 => 2,
         Gta6PsoType.S32 or Gta6PsoType.U32 or Gta6PsoType.Float or Gta6PsoType.StringHash or Gta6PsoType.PartialStringHash or
-            Gta6PsoType.NamespacedHash or Gta6PsoType.Enum32 or Gta6PsoType.Bitset32 => 4,
+            Gta6PsoType.NamespacedHash or Gta6PsoType.Enum32 => 4,
+        Gta6PsoType.Bitset32 => Math.Max(1, (member.Index + 31) / 32) * 4,
         Gta6PsoType.Pointer or Gta6PsoType.OwnedPointer or Gta6PsoType.UInt64Id or Gta6PsoType.HashInUInt64 or Gta6PsoType.S64 or Gta6PsoType.U64 or Gta6PsoType.Double or
             Gta6PsoType.Vec2 or Gta6PsoType.StringPointer or Gta6PsoType.NamespacedHash64 or Gta6PsoType.PointerWithCounter => 8,
         Gta6PsoType.Vec3 => 12,
@@ -704,6 +746,7 @@ public sealed class Gta6Pso
     {
         Gta6PsoType.Struct => Math.Max(4, Struct(member.Extra)?.Alignment ?? 4),
         Gta6PsoType.ArrayMember or Gta6PsoType.AtFixedArray or Gta6PsoType.AtRangeArray => AlignmentOf(Element(member)),
+        Gta6PsoType.Bitset32 or Gta6PsoType.InlineBitset => 4,
         _ => Math.Clamp(SizeOf(member), 4, 16),
     };
 

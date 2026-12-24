@@ -44,7 +44,7 @@ Everything OpenSix saves goes to `%LOCALAPPDATA%\OpenSix`:
 | `settings.json` | your settings and game folders (change them in **Options**, not by hand) |
 | `Keys\` | the keys you imported |
 | `Names\`, `Meta\` | file and metadata names OpenSix learned |
-| `port\` | work files of the GTA VI model and vehicle porters |
+| `port\`, `Porter\` | work files of the GTA VI porters (`Porter\`: clothes) |
 | `logs\crash-<time>.txt` | details of any error that closed OpenSix, for bug reports |
 
 To try something without touching your real settings, set `OPENSIX_DATA_FOLDER` to another folder before starting

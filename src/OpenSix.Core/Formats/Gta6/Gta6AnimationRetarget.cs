@@ -7,6 +7,9 @@ namespace OpenSix.Core.Formats.Gta6;
 /// <summary>The GTA VI skeleton an animation is retargeted onto: bone names, parents and rest pose relative to the parent.</summary>
 public sealed record Gta6TargetSkeleton(string[] Bones, int[] Parents, Quaternion[] RestRotation, Vector3[] RestTranslation)
 {
+    /// <summary>The index of <c>SKEL_ROOT</c>.</summary>
+    public int Root { get; } = Array.IndexOf(Bones, "SKEL_ROOT");
+
     /// <summary>A ped skeleton (parents before children), such as <see cref="Gta6Ped.ViewSkeleton"/>.</summary>
     public static Gta6TargetSkeleton From(Skeleton skeleton)
     {
@@ -27,26 +30,25 @@ public sealed record Gta6TargetSkeleton(string[] Bones, int[] Parents, Quaternio
 }
 
 /// <summary>Retarget options: the output frame rate, root motion and the source's leading rest-pose frames.</summary>
-public sealed record Gta6RetargetOptions(float FramesPerSecond = 30, bool InPlace = false, bool KeepRestFrames = false);
+public sealed record Gta6RetargetOptions(float FramesPerSecond = 30, bool InPlace = false, bool KeepRestFrames = false)
+{
+    /// <summary>What carries the clip through the world.</summary>
+    public Gta6ClipTravel Travel { get; init; } = Gta6ClipTravel.Mover;
+
+    /// <summary>Tags the clip where its feet come down (<see cref="Gta6FootSteps"/>).</summary>
+    public bool FootSteps { get; init; }
+}
 
 /// <summary>
 /// Retargets a source animation onto a GTA VI skeleton the way the GTA-6-Webshooters converter does (retarget.py; GPL-3.0),
 /// which plays in the game: each mapped GTA bone takes the source bone's world rotation change from its rest pose, on top
 /// of GTA's own rest pose, after the bone directions (limbs) and palm planes (hands, fingers) of the two rest poses are
 /// aligned; the root follows the source's pelvis, its travel scaled by the ratio of the two skeletons' leg lengths. Bones
-/// the source does not drive keep their rest pose. The clip also gets the mover tracks the game's own clips carry.
+/// the source does not drive keep their rest pose. The clip gets the mover tracks the game's own clips carry
+/// (<see cref="Gta6PedClip"/>), which take over the root's travel.
 /// </summary>
 public static class Gta6AnimationRetarget
 {
-    static readonly uint Rotation = GtaHash.Joaat("boneRotation"), Translation = GtaHash.Joaat("boneTranslation");
-    static readonly (uint Type, int Format, Vector4 Value)[] MoverTracks =
-    [
-        (Gta6ClipDictionaryWriter.MoverTranslation, Gta6AnimationTrack.Vector3Format, new Vector4(0, 0, 1, 0)),
-        (Gta6ClipDictionaryWriter.MoverRotation, Gta6AnimationTrack.QuaternionFormat, new Vector4(0, 0, 0, 1)),
-        (0xBD8D191D, Gta6AnimationTrack.QuaternionFormat, new Vector4(0, 0, 0, 1)),
-        (0x60D0644C, Gta6AnimationTrack.FloatFormat, Vector4.Zero),
-    ];
-
     /// <summary>The retargeted clip, and how many source bones were matched.</summary>
     public static (Gta6ClipSource Clip, int Mapped, string[] Unmapped) Run(Gta6AnimationSource source, Gta6TargetSkeleton target, string clipName,
         Gta6RetargetOptions? options = null)
@@ -131,19 +133,17 @@ public static class Gta6AnimationRetarget
 
         int pel = sn["pelvis"];
         int root = g["SKEL_ROOT"];
-        var tracks = new List<Gta6AnimationTrack>();
-        var values = new List<Vector4[]>();
-        var rootRotation = new Vector4[frames];
-        var rootTranslation = new Vector4[frames];
-        var local = new Vector4[names.Length][];
+        var rootRotation = new Quaternion[frames];
+        var rootTranslation = new Vector3[frames];
+        var local = new Quaternion[]?[names.Length];
         var world = new Quaternion[names.Length];
         for (int f = 0; f < frames; f++)
         {
             Quaternion D(int s) => sw[f][s] * Quaternion.Conjugate(SW[s]);
             world[root] = Quaternion.Normalize(turn * D(pel) * W[root]);
-            rootRotation[f] = ToVector(world[root]);
+            rootRotation[f] = world[root];
             var travel = Vector3.Transform((spp[f][pel] - SP[pel]) * scale, turn);
-            rootTranslation[f] = new Vector4(P[root] + travel, 0);
+            rootTranslation[f] = P[root] + travel;
             for (int i = 0; i < names.Length; i++)
             {
                 if (i == root)
@@ -153,7 +153,7 @@ public static class Gta6AnimationRetarget
                 if (srcmap.TryGetValue(i, out int s) && names[i] is not ("SKEL_Pelvis" or "SKEL_Spine_Root"))
                 {
                     world[i] = Quaternion.Normalize(turn * D(s) * (align.TryGetValue(i, out var al) ? al : Quaternion.Identity) * W[i]);
-                    (local[i] ??= new Vector4[frames])[f] = ToVector(Quaternion.Normalize(Quaternion.Conjugate(pw) * world[i]));
+                    (local[i] ??= new Quaternion[frames])[f] = Quaternion.Normalize(Quaternion.Conjugate(pw) * world[i]);
                 }
                 else
                     world[i] = Quaternion.Normalize(pw * lr[i]);
@@ -163,27 +163,16 @@ public static class Gta6AnimationRetarget
         {
             var drift = rootTranslation[^1] - rootTranslation[0];
             for (int f = 0; f < frames; f++)
-                rootTranslation[f] -= new Vector4(drift.X, drift.Y, 0, 0) * (f / (float)Math.Max(1, frames - 1));
+                rootTranslation[f] -= new Vector3(drift.X, drift.Y, 0) * (f / (float)Math.Max(1, frames - 1));
         }
 
-        tracks.Add(new Gta6AnimationTrack(GtaHash.Joaat(names[root]), Rotation, Gta6AnimationTrack.QuaternionFormat));
-        values.Add(Continuous(rootRotation));
-        tracks.Add(new Gta6AnimationTrack(GtaHash.Joaat(names[root]), Translation, Gta6AnimationTrack.Vector3Format));
-        values.Add(rootTranslation);
-        for (int i = 0; i < names.Length; i++)
-        {
-            if (i == root || !names[i].StartsWith("SKEL_", StringComparison.Ordinal))
-                continue;
-            tracks.Add(new Gta6AnimationTrack(GtaHash.Joaat(names[i]), Rotation, Gta6AnimationTrack.QuaternionFormat));
-            values.Add(local[i] is { } v ? Continuous(v) : Enumerable.Repeat(ToVector(lr[i]), frames).ToArray());
-        }
-        foreach (var (type, format, value) in MoverTracks)
-        {
-            tracks.Add(new Gta6AnimationTrack(0, type, format));
-            values.Add(Enumerable.Repeat(value, frames).ToArray());
-        }
+        if (!source.FacesForward)
+            Gta6PedClip.FaceForward(rootRotation, rootTranslation);
+        var clip = Gta6PedClip.Create(clipName, options.FramesPerSecond, target, rootRotation, rootTranslation, local, options.Travel);
+        if (options.FootSteps)
+            clip = clip with { Steps = Gta6FootSteps.Detect(clip, target) };
         string[] unmapped = source.Bones.Where((_, i) => !canonical.ContainsKey(i)).ToArray();
-        return (new Gta6ClipSource(clipName, options.FramesPerSecond, tracks, values), pairs.Select(p => p.Source).Distinct().Count(), unmapped);
+        return (clip, pairs.Select(p => p.Source).Distinct().Count(), unmapped);
     }
 
     /// <summary>Drops the leading frames still in the rest pose (motion capture takes start with a calibration T pose).</summary>
@@ -237,14 +226,4 @@ public static class Gta6AnimationRetarget
     }
 
     static Vector3 Normalize(Vector3 v) => v.LengthSquared() > 1e-12f ? Vector3.Normalize(v) : Vector3.UnitZ;
-
-    static Vector4 ToVector(Quaternion q) => new(q.X, q.Y, q.Z, q.W);
-
-    static Vector4[] Continuous(Vector4[] quaternions)
-    {
-        for (int f = 1; f < quaternions.Length; f++)
-            if (Vector4.Dot(quaternions[f], quaternions[f - 1]) < 0)
-                quaternions[f] = -quaternions[f];
-        return quaternions;
-    }
 }

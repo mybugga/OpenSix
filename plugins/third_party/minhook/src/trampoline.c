@@ -126,7 +126,8 @@ BOOL CreateTrampolineFunction(PTRAMPOLINE ct)
         ULONG_PTR pNewInst = (ULONG_PTR)ct->pTrampoline + newPos;
 
         copySize = HDE_DISASM((LPVOID)pOldInst, &hs);
-        if (hs.flags & F_ERROR)
+        // OpenSix: the first instruction that stays where it is needn't be one HDE knows (it has no AVX).
+        if ((hs.flags & F_ERROR) && oldPos < sizeof(JMP_REL))
             return FALSE;
 
         pCopySrc = (LPVOID)pOldInst;

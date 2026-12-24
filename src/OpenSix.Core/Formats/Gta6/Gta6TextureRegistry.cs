@@ -6,27 +6,43 @@ namespace OpenSix.Core.Formats.Gta6;
 /// <summary>
 /// The ped texture registries (<c>packs/base/models/metaped_textures_&lt;archive&gt;.psin</c>): a map of texture hash to
 /// {properties, guid, two lists, average colour 0x8E9261BB, flag 0xB03B6E39}. The game uses a part texture a kit names
-/// only when it is listed here (a texture added to a texture database alone is not drawn).
+/// only when it is listed here (a texture added to a texture database alone is not drawn). The flag is set for masks (the
+/// linear formats) and not for colour maps (the sRGB ones). Normal maps have a map of their own, where both are zero.
 /// </summary>
 public static class Gta6TextureRegistry
 {
-    /// <summary>The root map of texture entries.</summary>
+    /// <summary>The root map of colour maps and masks.</summary>
     public const uint TextureMap = 0x4EEB5CCD;
-    const uint AverageColour = 0x8E9261BB;
+    /// <summary>The root map of normal maps (of the 1,602 the game's kits name, one is in <see cref="TextureMap"/>).</summary>
+    public const uint NormalMap = 0xEBC1D7A8;
+    const uint AverageColour = 0x8E9261BB, MaskFlag = 0xB03B6E39;
 
     /// <summary>The registry file of a metaped archive (<c>metapeds_s</c> -> <c>packs/base/models/metaped_textures_s</c>, hashed without the extension).</summary>
     public static string FileOf(string archive) => "packs/base/models/" + archive.Replace("metapeds_", "metaped_textures_", StringComparison.Ordinal);
 
-    /// <summary>
-    /// A copy of a registry file with these textures listed (a texture already listed gets the new colour). Each entry is
-    /// modelled on the one for <paramref name="modelOn"/> (key and guid replaced, average colour 0xAABBGGRR set) and put
-    /// in the swiss table as the game places keys: control byte key &amp; 0x7F, home group (key &gt;&gt; 7) % groups, the
-    /// next group when that one is full. The size, count and checksum stay.
-    /// </summary>
-    public static byte[] AddTextures(byte[] file, ulong modelOn, IReadOnlyList<(ulong Hash, uint Colour)> textures) =>
-        AddModelled(file, TextureMap, [.. textures.Select(t => new ModelledEntry(modelOn, t.Hash, new Dictionary<ulong, ulong> { [modelOn] = t.Hash }, t.Colour))]);
+    /// <summary>A texture to list: a colour map with its average colour (0xAABBGGRR), or a normal map.</summary>
+    public sealed record ListedTexture(ulong Hash, uint Colour, bool Normal);
 
-    /// <summary>A new entry of a registry map: a copy of <see cref="ModelOn"/>'s with every 64-bit value in <see cref="Swaps"/> replaced.</summary>
+    /// <summary>
+    /// A copy of a registry file with these textures listed, colour maps and normal maps each in their own map (a texture
+    /// already listed gets the new colour). Each entry is modelled on the map's first plain one, key and guid replaced.
+    /// </summary>
+    public static byte[] AddTextures(byte[] file, IReadOnlyList<ListedTexture> textures)
+    {
+        foreach (var kind in textures.GroupBy(t => t.Normal))
+        {
+            uint map = kind.Key ? NormalMap : TextureMap;
+            ulong modelOn = Plain(file, map);
+            file = AddModelled(file, map, [.. kind.Select(t => new ModelledEntry(modelOn, t.Hash,
+                new Dictionary<ulong, ulong> { [modelOn] = t.Hash }, kind.Key ? null : t.Colour))]);
+        }
+        return file;
+    }
+
+    /// <summary>
+    /// A new entry of a registry map: a copy of <see cref="ModelOn"/>'s with every 64-bit value in <see cref="Swaps"/>
+    /// replaced. One with a colour is a colour map's: its mask flag is cleared.
+    /// </summary>
     public sealed record ModelledEntry(ulong ModelOn, ulong Key, IReadOnlyDictionary<ulong, ulong> Swaps, uint? Colour = null);
 
     /// <summary>
@@ -52,11 +68,12 @@ public static class Gta6TextureRegistry
         int tableAt = pso.Blocks[target.Block - 1].Offset + target.Offset;
         int ControlAt(int g, int j) => tableAt + g * group.Size + control.Offset + j;
         int SlotAt(int g, int j) => tableAt + g * group.Size + slots.Offset + j * stride;
-        // The value's colour member (texture registries), relative to the slot.
+        // The value's colour and mask flag members (texture registries), relative to the slot.
         var pair = pso.Struct(slotMember.Extra) ?? throw new InvalidDataException("The map's slots are not pairs.");
         var valueMember = pair.Members[1];
-        int colourAt = pso.Struct(valueMember.Extra)?.Members.FirstOrDefault(m => m.NameHash == AverageColour) is { } colourMember
-            ? valueMember.Offset + colourMember.Offset : -1;
+        int MemberAt(uint name) => pso.Struct(valueMember.Extra)?.Members.FirstOrDefault(m => m.NameHash == name) is { } member
+            ? valueMember.Offset + member.Offset : -1;
+        int colourAt = MemberAt(AverageColour), maskAt = MemberAt(MaskFlag);
 
         var output = (byte[])file.Clone();
         (int G, int J)? Find(ulong key)
@@ -77,6 +94,8 @@ public static class Gta6TextureRegistry
             BinaryPrimitives.WriteUInt64LittleEndian(slot, entry.Key);
             if (colourAt >= 0 && entry.Colour is uint colour)
                 BinaryPrimitives.WriteUInt32LittleEndian(slot.AsSpan(colourAt), colour);
+            if (maskAt >= 0 && entry.Colour != null)
+                slot[maskAt] = 0;
             if (Find(entry.Key) is not { } place)
             {
                 int home = (int)((entry.Key >> 7) % groups);
@@ -209,11 +228,11 @@ public static class Gta6TextureRegistry
         return -1;
     }
 
-    /// <summary>The key of a texture entry with no properties and empty lists (one to model new entries on).</summary>
-    public static ulong Plain(byte[] file)
+    /// <summary>The key of a map's first entry with no properties and empty lists (one to model new entries on).</summary>
+    static ulong Plain(byte[] file, uint map)
     {
         var pso = Gta6Pso.Load(file);
-        foreach (var item in Gta6PsoNode.Root(pso).Field(TextureMap).Items())
+        foreach (var item in Gta6PsoNode.Root(pso).Field(map).Items())
             if (item.Value.Members().All(m => m.Value.Member is not { } member || !IsContainer(member.Type) || !m.Value.Items().Any()))
                 return item.Key.UInt64;
         throw new InvalidDataException("The registry has no plain entry.");

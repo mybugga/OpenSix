@@ -11,10 +11,20 @@ public static class Gta6ModsPaths
     public const string State = @"opensix\state";
     public const string PedState = @"opensix\state\peds.json";
     public const string VehicleState = @"opensix\state\vehicles.json";
+    /// <summary>How the installed vehicles' bodies were compressed, so a rebuild needn't again (<see cref="Gta6KeptBodies"/>).</summary>
+    public const string VehicleBodies = @"opensix\state\vehicle-bodies.json";
+    public const string WeaponState = @"opensix\state\weapons.json";
+    /// <summary>The addon weapons' built models (a folder per weapon), added to models/weapons.rpf at every rebuild.</summary>
+    public const string WeaponModels = @"opensix\weapons";
+    public const string ObjectState = @"opensix\state\objects.json";
+    /// <summary>The addon objects' built models, added to a prop archive at every rebuild.</summary>
+    public const string ObjectModels = @"opensix\objects";
     public const string Edits = @"opensix\state\edits.json";
     public const string PedImport = @"opensix\state\ped-import.json";
     /// <summary>The installed animations by dictionary and clip, with their menu labels, for the in-game menu.</summary>
     public const string AnimationCatalog = @"opensix\state\animations.json";
+    /// <summary>The installed clothes by kit, with their menu labels, for the in-game menu and console.</summary>
+    public const string ClothingCatalog = @"opensix\state\clothing.json";
     /// <summary>The installed props, particle effects and sounds, with their menu labels, for the in-game menu.</summary>
     public const string AssetCatalog = @"opensix\state\assets.json";
     /// <summary>Where the larp plugin last ran from and its version, written by the plugin at every start (larp_mods.cpp).</summary>
@@ -51,8 +61,11 @@ public static class Gta6ModsPaths
     /// </summary>
     public static string TextureBackup(string modsFolder, string relative, string suffix)
     {
-        string path = Path.Combine(modsFolder, Backups, "ttdb", relative + suffix);
+        string path = Path.Combine(modsFolder, TextureBackup(relative, suffix));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         return path;
     }
+
+    /// <summary>The path of that record in the mods folder; makes no folder for it.</summary>
+    public static string TextureBackup(string relative, string suffix) => Path.Combine(Backups, "ttdb", relative + suffix);
 }

@@ -43,7 +43,7 @@ static partial class Gta6Cli
         opensix gta6 anim-export <path> <output.xml>      animation data (clips, dictionaries) as XML
         """;
 
-    static readonly Rpf9Names? PathNames = Rpf9Names.TryLoad(Rpf9Names.DefaultFile);
+    static readonly Rpf9Names? PathNames = Rpf9Names.Shared();
 
     static int ExtractFile(string path, string output, Rpf9Keys keys)
     {

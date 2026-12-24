@@ -25,7 +25,7 @@ OpenSix.asi.
 On PC, GTA VI runs through larp. OpenSix's plugin, `xinput1_4.dll` beside `larp.exe`, makes it:
 
 - read `<game>\mods\<path>` in place of any game file that has a copy there (loose files too);
-- add the peds, vehicles, animations and sounds OpenSix installs;
+- add the peds, clothes, vehicles, weapons, objects, animations and sounds OpenSix installs;
 - load every `*.asi` in `<game>\asi` once the game has loaded.
 
 ### Install
@@ -48,12 +48,13 @@ texture database copies under `data\`. Everything else of OpenSix's is in `mods\
 
 | Path | What |
 |---|---|
-| `redirects\` | one file per installed thing (`10-peds.txt`, `20-vehicle~c2bus.txt`, `30-anim+my_moves.txt`, `80-edits.txt`, ...): the entries the plugin swaps or adds at run time. The plugin reads them in name order, so your own Edit mode changes (`80-edits.txt`) win. |
-| `state\` | what is installed: `peds.json`, `vehicles.json`, `edits.json`, `ped-import.json`, `loader.txt` (where the mods support plugin last ran from, so OpenSix finds a plugin you copied in by hand), and `animations.json` and `assets.json` (the animations, props, particles and sounds the in-game menu lists) |
-| `packs\` | the installed ped and vehicle packs (`.o6ped`, `.o6veh`) |
+| `redirects\` | one file per installed thing (`10-peds.txt`, `20-vehicle~my_car.txt`, `30-anim+my_moves.txt`, `80-edits.txt`, ...): the entries the plugin swaps or adds at run time. The plugin reads them in name order, so your own Edit mode changes (`80-edits.txt`) win. |
+| `state\` | what is installed: `peds.json`, `vehicles.json`, `weapons.json`, `objects.json`, `edits.json`, `ped-import.json`, `loader.txt` (where the mods support plugin last ran from, so OpenSix finds a plugin you copied in by hand), and `animations.json`, `clothing.json` and `assets.json` (the animations, clothes, props, particles and sounds the in-game menu lists) |
+| `packs\` | the installed ped, clothing and vehicle packs (`.o6ped`, `.o6veh`) |
+| `weapons\`, `objects\` | the models of the installed addon weapons and objects |
 | `edits\` | the contents of your Edit mode replacements |
 | `vehicles.txt` | addon vehicle names the plugin registers on their donors; only there when a vehicle needs it (vehicles ported with their own metadata, the usual case, do not) |
-| `backups\` | old files OpenSix replaced, such as the single `opensix-redirects.txt` older versions wrote, and in `ttdb\` the texture databases as they were before addon peds' textures went in |
+| `backups\` | old files OpenSix replaced, such as the single `opensix-redirects.txt` older versions wrote, and in `ttdb\` the texture databases as they were before the textures of addon peds, clothes and weapons went in. OpenSix goes back to these files when you add or remove one. If those of the peds and clothes are gone, it makes them again from the game's own files; without the weapons' one, some unused pictures stay behind after the last weapon is taken out |
 | `console\` | the [in-game console](console.md): `console.ini` (its key, set when mods support is installed or in the ASI Manager), and the `binds.cfg`, `history.txt` and `autoexec.cfg` it keeps and reads |
 | `dev\` | research switches for developers; leave empty |
 
@@ -61,6 +62,15 @@ texture database copies under `data\`. Everything else of OpenSix's is in `mods\
 only rewrites its own file in `redirects\`, and when it rebuilds what it added to an archive it moves the other tools'
 data out of the way and back, so installing in any order is safe. A file you add yourself to `redirects\` (without an
 `# owner` line, named `90-...` to load last) is read but never changed.
+
+If installing or removing peds or clothes is interrupted (closed, crash, out of memory), do it again: the mods come out
+right. What had been written until then stays unused in `packs.rpf`, though, so the file can stay some hundred MB larger.
+
+Known limit: the game's four ped texture files each have room for about 2,200 more textures. The textures of clothes you take out
+keep their place there for now. When a file is full, or more than 256 MB of them have piled up, the next install or uninstall of clothes adds
+every installed pack anew without them, which takes longer and can't be cancelled; the window says so. OpenSix leaves that to you when it
+doesn't know where some of the textures come from, as with clothes taken out by an older version: if an install then stops with "has no
+room for ... more textures", run `opensix gta6 pack-rebuild` and install again.
 
 An older OpenSix kept all these files directly in `mods\`; OpenSix moves them into `mods\opensix\` the first time it
 opens the folder. `opensix gta6 mods-check` lists what each tool installed and checks that every archive copy still holds

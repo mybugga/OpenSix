@@ -64,10 +64,54 @@ public sealed class Gta6PedPartOptions
     /// </summary>
     public bool KeepTemplateBones { get; init; }
     /// <summary>
+    /// A transform the GTA V mesh is placed with (positions and normals) before it is fitted: a rigid model moved from its
+    /// own grip onto the one it is held by in GTA VI (a weapon's).
+    /// </summary>
+    public Matrix4x4? Placement { get; init; }
+    /// <summary>
+    /// A transform the GTA V mesh takes before it is moved onto the body: a prop's (a hat, glasses, a watch), modelled in
+    /// the space of the bone it hangs on, into the ped's.
+    /// </summary>
+    public Matrix4x4? SourcePlacement { get; init; }
+    /// <summary>
+    /// With <see cref="FitOverTemplate"/>: push the part out of the body only (<see cref="BodySurfaces"/>), not over the
+    /// surface of the part it replaces, so it keeps its own cut.
+    /// </summary>
+    public bool FitOverSkinOnly { get; init; }
+    /// <summary>With <see cref="SkinToFollow"/>: build the copy of the garment that is worn under other clothes, closer to the skin.</summary>
+    public bool Under { get; init; }
+    /// <summary>The part hangs on the shoulders by straps (a rig, a backpack): they are set down on them.</summary>
+    public bool OnShoulders { get; init; }
+    /// <summary>The part is a top: with <see cref="SkinToFollow"/>, a tight one is drawn in to the skin (<see cref="IsTight"/>).</summary>
+    public bool Top { get; init; }
+    /// <summary>The part is worn on the legs: with <see cref="SkinToFollow"/>, trousers (<see cref="HasLegs"/>) are drawn in round the hips, where tops hang over them.</summary>
+    public bool Bottom { get; init; }
+    /// <summary>How far off the body's skin the part is kept (metres); null for a garment's usual clearance.</summary>
+    public float? SkinClearance { get; init; }
+    /// <summary>
     /// Give the new part's vertices near the replaced part its skin weights (garment bones included), blended into their
     /// own further off, so the new garment bends as the old one did.
     /// </summary>
     public bool TransferWeights { get; init; } = true;
+    /// <summary>
+    /// Hang the part on the bones of the wearer's skin under it instead of its own (<see cref="FollowSkin"/>), so the skin
+    /// does not come through it as the body's shape bones move; null to keep its own.
+    /// </summary>
+    public Gta6BodySkin? SkinToFollow { get; init; }
+    /// <summary>Store tangent frames as the game's own clothes do (<see cref="Gta6GeometryWriter.Mesh.GameFrames"/>).</summary>
+    public bool GameFrames { get; init; }
+
+    /// <summary>Make vertices of the source alike in all but their tangents one (<see cref="Gta6PedPartConverter.FirstOfEach"/>); otherwise each stays.</summary>
+    public bool JoinVertices { get; init; }
+    /// <summary>The part is a pair of shoes: set them on the feet of <see cref="SkinToFollow"/> first (<see cref="SlideOntoFeet"/>).</summary>
+    public bool Shoes { get; init; }
+    /// <summary>
+    /// Keeps the fitted mesh for the source's other conversions, which differ only in <see cref="Under"/> and in what is taken
+    /// from the template (<see cref="Replaced"/>, <see cref="Name"/>, <see cref="Diffuse"/>): a garment's levels of detail. Null fits it each time.
+    /// </summary>
+    public Gta6PedPartConverter.Fitting? Fitting { get; init; }
+    /// <summary>Told of the mesh after each step of the fitting (not of an <see cref="Under"/> copy's); it goes on being changed.</summary>
+    internal Action<Port.Gta6PortStep, Gta6PedPartConverter.SourceMesh>? Reached { get; init; }
     /// <summary>
     /// Give every vertex the template's most common value for the vertex elements the source lacks (colours, extra texture
     /// coordinates), not its nearest vertex's: the nearest vertex carries the template's own marks (masks, decals) onto
@@ -105,7 +149,7 @@ public static partial class Gta6PedPartConverter
     const float WeightTransferNear = 0.01f, WeightTransferFar = 0.04f;
 
     /// <summary>A vertex of the GTA V part on the GTA VI body.</summary>
-    sealed class SourceMesh
+    internal sealed class SourceMesh
     {
         public List<Vector3> Positions { get; } = [];
         public List<Vector3> Normals { get; } = [];
@@ -113,6 +157,17 @@ public static partial class Gta6PedPartConverter
         public List<(int Bone, float Weight)[]> Influences { get; } = [];
         public List<int> Triangles { get; } = [];
         public Vector4[] Tangents { get; set; } = [];
+
+        public SourceMesh Copy()
+        {
+            var copy = new SourceMesh { Tangents = Tangents };
+            copy.Positions.AddRange(Positions);
+            copy.Normals.AddRange(Normals);
+            copy.TexCoords.AddRange(TexCoords);
+            copy.Influences.AddRange(Influences);
+            copy.Triangles.AddRange(Triangles);
+            return copy;
+        }
     }
 
     /// <param name="templateData">The template part resource's data (system section, then graphics section).</param>
@@ -125,7 +180,6 @@ public static partial class Gta6PedPartConverter
         Skeleton sourceSkeleton, Gta6Skeleton body, Gta6PedPartOptions? options = null)
     {
         options ??= new Gta6PedPartOptions();
-        var notes = new List<string>();
         var resource = new Gta6Resource(templateData, templateFlags);
         long drawable = templateKind switch
         {
@@ -141,37 +195,7 @@ public static partial class Gta6PedPartConverter
         if (resource.SystemSize > ChunkSize)
             throw new NotSupportedException("Templates whose system section is over 64 KB are not supported.");
 
-        var retarget = new Gta6PedRetarget(sourceSkeleton, body, options.Retarget);
-        // The region the replaced part covers (its most detailed level's boxes), a few centimetres wider.
         var replaced = options.Replaced ?? templateDrawable;
-        var region = replaced.GeometryBounds.FirstOrDefault(boxes => boxes.Count > 0) is { } templateBoxes
-            ? (templateBoxes.Aggregate(new Vector3(float.MaxValue), (sum, box) => Vector3.Min(sum, box.Minimum)) - new Vector3(RegionMargin),
-               templateBoxes.Aggregate(new Vector3(float.MinValue), (sum, box) => Vector3.Max(sum, box.Maximum)) + new Vector3(RegionMargin))
-            : ((Vector3, Vector3)?)null;
-        var meshes = new SourceMesh?[4];
-        for (int lod = 0; lod < 4; lod++)
-        {
-            var geometries = source.Lods[lod].Where(geometry => options.IncludeGeometry?.Invoke(geometry) ?? true).ToList();
-            if (options.IncludeGeometry == null && options.KeepToTemplateRegion && region is var (low, high) && geometries.Count > 1)
-            {
-                // A GTA V part may hold what other GTA VI parts cover (an upper body's bare arms belong to the GTA VI
-                // hands part): geometries lying mostly outside the replaced part's region are left out, unless all are.
-                var inside = geometries.Select(geometry => ReadSource([geometry], retarget, sourceSkeleton.Bones.Count, []).Positions)
-                    .Select(positions => positions.Count(position => Vector3.Clamp(position, low, high) == position) / (float)Math.Max(1, positions.Count)).ToList();
-                var kept = geometries.Where((_, i) => inside[i] >= RegionShare).ToList();
-                if (kept.Count > 0 && kept.Count < geometries.Count)
-                {
-                    for (int i = 0; i < geometries.Count; i++)
-                        if (inside[i] < RegionShare)
-                            notes.Add($"LOD {lod}: geometry {i + 1} ({geometries[i].VertexCount:N0} vertices, {inside[i]:P0} inside the replaced part's region) left out.");
-                    geometries = kept;
-                }
-            }
-            if (geometries.Count > 0)
-                meshes[lod] = ReadSource(geometries, retarget, sourceSkeleton.Bones.Count, notes);
-        }
-        if (meshes.All(mesh => mesh == null))
-            throw new InvalidDataException("The GTA V part has no geometry to convert.");
         // Bones beyond the body's (the replaced garment's own, such as GM_ garment bones) by index past the body's.
         var extraBones = new List<uint>();
         int BoneIndex(uint id)
@@ -207,20 +231,12 @@ public static partial class Gta6PedPartConverter
             return BoneIndex(own.Bones[own.Bones[at].Parent].Id);
         }
 
-        var shoulders = ShoulderPoints(body);
-        if ((options.FitOverTemplate ?? replaced.Skeleton is { Bones.Count: > 0 }) &&
-            replaced.Model.Lods.FirstOrDefault(lod => lod.Count > 0) is { } surface)
-            foreach (var mesh in meshes.OfType<SourceMesh>().Distinct())
-            {
-                if (FitOver(mesh, surface, _ => 0.004f) is > 0 and var pushed)
-                    notes.Add($"{pushed:N0} vertices pushed out to the replaced part's surface.");
-                // Then out of the body's skin, where the new garment reaches past the old one (long legs for shorts), with
-                // more room at the shoulders.
-                if (options.BodySurfaces is { Count: > 0 } skin && FitOver(mesh, [.. skin], position => SkinClearanceAt(position, shoulders)) is > 0 and var pushedOut)
-                    notes.Add($"{pushedOut:N0} vertices pushed out of the body's skin.");
-                if (options.TransferWeights && TransferWeights(mesh, replaced, surface, BoneIndex) is > 0 and var transferred)
-                    notes.Add($"{transferred:N0} vertices weighted (wholly or partly) like the replaced part's nearest vertex.");
-            }
+        var surface = options.FitOverTemplate ?? replaced.Skeleton is { Bones.Count: > 0 } ? replaced.Model.Lods.FirstOrDefault(lod => lod.Count > 0) : null;
+        Fitted OntoBody() => Fit(source, sourceSkeleton, body, options, replaced, surface, BoneIndex);
+        var fitted = options.Fitting is { } fitting && !FitsByTemplate(options, surface) ? fitting.Of(source, options.Under, surface != null, OntoBody, onBody => Settle(onBody, options, body))
+            : Settle(OntoBody(), options, body);
+        var meshes = fitted.Meshes;
+        var notes = fitted.Notes.ToList();
 
         var patch = templateData.AsSpan(0, (int)resource.SystemSize).ToArray();
         var appended = new List<(byte[] Bytes, Action<long> Placed)>();
@@ -289,7 +305,9 @@ public static partial class Gta6PedPartConverter
                         map.Add(vertex, local = used.Count);
                         used.Add(vertex);
                     }
-                    indices[t - first * 3] = checked((ushort)local);
+                    if (local > ushort.MaxValue)
+                        throw new PartTooLargeException($"More than {ushort.MaxValue + 1:N0} vertices in one piece, the most a part of GTA VI can have.");
+                    indices[t - first * 3] = (ushort)local;
                 }
                 chunks.Add((indices, used.ToArray()));
             }
@@ -347,6 +365,8 @@ public static partial class Gta6PedPartConverter
                 }
                 var positions = used.Select(vertex => mesh.Positions[vertex]).ToArray();
                 var raw = TransferFromTemplate(resource, layout, positions, geometryOffsets, templateLayouts, templateGeometries, options.UniformTemplateElements);
+                if (templateDrawable.Skeleton?.Bones.Count != body.Bones.Count)   // not a model on its own skeleton (a weapon)
+                    ClearWeightGradients(raw, layout);
                 var encoded = Gta6GeometryWriter.Encode(layout, new Gta6GeometryWriter.Mesh
                 {
                     Positions = positions,
@@ -357,6 +377,7 @@ public static partial class Gta6PedPartConverter
                     Weights = weights,
                     Raw = raw,
                     Indices = indices,
+                    GameFrames = options.GameFrames,
                 }, low, high);
                 vertices += used.Length;
                 triangles += encoded.Triangles;
@@ -537,7 +558,26 @@ public static partial class Gta6PedPartConverter
         BinaryPrimitives.WriteUInt16LittleEndian(patch.AsSpan((int)descriptor + 0x08), (ushort)encoded.Meshlets);
         BinaryPrimitives.WriteUInt16LittleEndian(patch.AsSpan((int)descriptor + 0x0A), (ushort)encoded.Triangles);
         uint word = BinaryPrimitives.ReadUInt32LittleEndian(patch.AsSpan((int)descriptor + 0x0C));
-        BinaryPrimitives.WriteUInt32LittleEndian(patch.AsSpan((int)descriptor + 0x0C), (word & 0x8000_00FF) | (uint)encoded.References << 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(patch.AsSpan((int)descriptor + 0x0C),
+            ReferenceWord(word, encoded.References, HasWeights(resource.Slice(declaration, Gta6GeometryWriter.DeclarationSize)), HasWeights(encoded.Declaration)));
+    }
+
+    const uint UnweightedFlags = 0x8000_0080;
+
+    static bool HasWeights(ReadOnlySpan<byte> declaration) => declaration[Gta6GeometryWriter.DeclarationStrides + Gta6GeometryWriter.WeightSlot] > 0;
+
+    /// <summary>
+    /// An index buffer descriptor's word at +0C: the vertex references in bits 8-30 and the template's flags. Bit 7 says the
+    /// vertices have no blend weights (one bone each, or none): set with bit 31 on all 434 such geometries of 21 vehicle
+    /// bodies of the game, clear on their 48 weighted ones. A geometry written in another layout than the template's takes
+    /// the bit of its new one (the ported f22a and as350 had one-bone geometries still marked as weighted, 2026-12-22).
+    /// </summary>
+    internal static uint ReferenceWord(uint word, int references, bool wasWeighted, bool weighted)
+    {
+        uint flags = word & 0x8000_00FF;
+        if (weighted != wasWeighted)
+            flags = weighted ? flags & ~0x80u : flags | UnweightedFlags;
+        return flags | (uint)references << 8;
     }
 
     const uint DiffuseParameter = 0xC8E8C282; // joaat("DiffuseTex")
@@ -638,6 +678,24 @@ public static partial class Gta6PedPartConverter
         return dictionary >= 0 && resource.U16(dictionary + 0x38) > 0;
     }
 
+    /// <summary>The vertex slot of a ped part's skin weight gradients.</summary>
+    internal const int WeightGradientSlot = 33;
+
+    // How the skin weights change over the surface, with which the game turns the normals of a bent limb: a half float scale,
+    // then for each bone after the first its weight's direction along the tangent and the bitangent (unorm bytes, 80 is
+    // none; the game's clothes have as many as bones less one). A vertex of the template says nothing of the new weights:
+    // its values on every vertex made a shirt's sleeves dark whichever way the sun stood (2026-12-22). With a scale of zero, as
+    // the game's own rigid vertices have, the normals only turn with the bones. (A vehicle keeps its damage patches in this
+    // slot, so this is for ped parts alone.)
+    internal static void ClearWeightGradients(Dictionary<int, byte[]> raw, Gta6GeometryWriter.Layout layout)
+    {
+        if (!raw.TryGetValue(WeightGradientSlot, out var gradients) || layout.Find(WeightGradientSlot) is not { Stride: > 2 } element)
+            return;
+        gradients.AsSpan().Fill(0x80);
+        for (int at = 0; at < gradients.Length; at += element.Stride)
+            gradients.AsSpan(at, 2).Clear();
+    }
+
     // Each new vertex takes the elements the writer does not compute from the template's nearest vertex whose geometry has
     // the element in the same format.
     internal static Dictionary<int, byte[]> TransferFromTemplate(Gta6Resource resource, Gta6GeometryWriter.Layout layout, Vector3[] positions,
@@ -702,9 +760,86 @@ public static partial class Gta6PedPartConverter
         return raw;
     }
 
+    // The mesh moved by `placement` (positions and normals), when there is one.
+    /// <summary>The box GTA V geometries take up once moved onto the GTA VI body.</summary>
+    internal static (Vector3 Low, Vector3 High) MappedBounds(List<DrawableGeometry> geometries, Skeleton skeleton, Gta6Skeleton body, Matrix4x4? placement)
+    {
+        var positions = ReadSource(geometries, new Gta6PedRetarget(skeleton, body), skeleton.Bones.Count, [], placement).Positions;
+        return (positions.Aggregate(new Vector3(float.MaxValue), Vector3.Min), positions.Aggregate(new Vector3(float.MinValue), Vector3.Max));
+    }
+
+    static SourceMesh Place(SourceMesh mesh, Matrix4x4? placement)
+    {
+        if (placement is not { } transform)
+            return mesh;
+        for (int i = 0; i < mesh.Positions.Count; i++)
+        {
+            mesh.Positions[i] = Vector3.Transform(mesh.Positions[i], transform);
+            mesh.Normals[i] = Vector3.Normalize(Vector3.TransformNormal(mesh.Normals[i], transform));
+        }
+        return mesh;
+    }
+
+    /// <summary>A piece has more vertices than its triangles can number.</summary>
+    internal sealed class PartTooLargeException(string message) : NotSupportedException(message);
+
+    // Makes vertices alike in all but their tangents one. After the fitting: how that eases a push into the cloth around
+    // it goes by which triangles share vertices, so joining them earlier would change the garment's shape.
+    static void Join(SourceMesh mesh)
+    {
+        var first = FirstOfEach(mesh.Positions, mesh.Normals, mesh.TexCoords, mesh.Influences, mesh.Tangents);
+        int[] kept = [.. Enumerable.Range(0, first.Length).Where(v => first[v] == v)];
+        if (kept.Length == first.Length)
+            return;
+        var sums = new Vector3[first.Length];
+        for (int v = 0; v < first.Length; v++)
+            sums[first[v]] += new Vector3(mesh.Tangents[v].X, mesh.Tangents[v].Y, mesh.Tangents[v].Z);
+        var numbers = new int[first.Length];
+        for (int i = 0; i < kept.Length; i++)
+            numbers[kept[i]] = i;
+        // (Those that cancel out keep the first one's.)
+        mesh.Tangents = [.. kept.Select(v => sums[v].LengthSquared() > 1e-6f ? new Vector4(Vector3.Normalize(sums[v]), mesh.Tangents[v].W) : mesh.Tangents[v])];
+        Keep(mesh.Positions);
+        Keep(mesh.Normals);
+        Keep(mesh.TexCoords);
+        Keep(mesh.Influences);
+        for (int i = 0; i < mesh.Triangles.Count; i++)
+            mesh.Triangles[i] = numbers[first[mesh.Triangles[i]]];
+
+        void Keep<T>(List<T> list)
+        {
+            T[] left = [.. kept.Select(v => list[v])];
+            list.Clear();
+            list.AddRange(left);
+        }
+    }
+
+    /// <summary>
+    /// For each vertex the first one like it. Some GTA V parts give every triangle its own three, which differ in their
+    /// tangents only: those are one vertex, except where the texture turns over into its mirror image.
+    /// </summary>
+    internal static int[] FirstOfEach(IReadOnlyList<Vector3> positions, IReadOnlyList<Vector3> normals, IReadOnlyList<Vector2> texCoords,
+        IReadOnlyList<(int Bone, float Weight)[]> influences, IReadOnlyList<Vector4> tangents)
+    {
+        var alike = new Dictionary<(Vector3, Vector3, Vector2, bool), List<int>>();
+        var first = new int[positions.Count];
+        for (int v = 0; v < first.Length; v++)
+        {
+            var key = (positions[v], normals[v], texCoords[v], tangents[v].W < 0);
+            if (!alike.TryGetValue(key, out var others))
+                alike.Add(key, others = []);
+            int same = others.FindIndex(other => influences[other].AsSpan().SequenceEqual(influences[v]));
+            first[v] = same < 0 ? v : others[same];
+            if (same < 0)
+                others.Add(v);
+        }
+        return first;
+    }
+
     // Reads the GTA V geometries into one mesh on the GTA VI body: positions and normals moved by the retarget, the
     // first texture coordinates, skin weights by GTA V bone index, and tangents from the texture coordinates.
-    static SourceMesh ReadSource(List<DrawableGeometry> geometries, Gta6PedRetarget retarget, int boneCount, List<string> notes)
+    static SourceMesh ReadSource(List<DrawableGeometry> geometries, Gta6PedRetarget retarget, int boneCount, List<string> notes,
+        Matrix4x4? placement = null)
     {
         var mesh = new SourceMesh();
         Span<(int, float)> influences = stackalloc (int, float)[4];
@@ -712,6 +847,11 @@ public static partial class Gta6PedPartConverter
         {
             var positions = geometry.Positions();
             var normals = geometry.Normals();
+            if (placement is { } place)
+            {
+                positions = [.. positions.Select(position => Vector3.Transform(position, place))];
+                normals = normals?.Select(normal => Vector3.Normalize(Vector3.TransformNormal(normal, place))).ToArray();
+            }
             var texCoords = geometry.TexCoords(0);
             int weightAt = geometry.OffsetOf(1), indexAt = geometry.OffsetOf(2);
             var palette = geometry.BonePalette.Span;
@@ -774,7 +914,7 @@ public static partial class Gta6PedPartConverter
     // Pushes vertices lying behind the template's surface (its nearest vertex, along that vertex's normal) out to just in
     // front of it, at most 5 cm, then eases the pushes into the neighbouring vertices so the surface stays smooth (a
     // vertex keeps the larger of its own push and its neighbours' average). Returns how many vertices had to move.
-    static int FitOver(SourceMesh mesh, List<DrawableGeometry> surface, Func<Vector3, float> marginAt)
+    static int FitOver(SourceMesh mesh, List<DrawableGeometry> surface, Func<Vector3, Vector3, float> marginAt, bool layered = false)
     {
         const float reach = 0.05f;
         var points = new List<Vector3>();
@@ -788,29 +928,24 @@ public static partial class Gta6PedPartConverter
         if (points.Count == 0)
             return 0;
         var grid = new NearestGrid([.. points]);
-        // Vertices at one place (a flat-shaded part keeps one per face) move as one, or the surface would crack open.
-        var placeOf = new int[mesh.Positions.Count];
-        var places = new List<Vector3>();
-        var byPlace = new Dictionary<(int, int, int), int>();
-        for (int v = 0; v < placeOf.Length; v++)
-        {
-            var p = mesh.Positions[v];
-            var key = ((int)MathF.Round(p.X * 1e4f), (int)MathF.Round(p.Y * 1e4f), (int)MathF.Round(p.Z * 1e4f));
-            if (!byPlace.TryGetValue(key, out placeOf[v]))
-            {
-                byPlace.Add(key, placeOf[v] = places.Count);
-                places.Add(p);
-            }
-        }
+        var (placeOf, vertices) = PlacesOf(mesh.Positions);
+        var places = vertices.Select(list => mesh.Positions[list[0]]).ToList();
         int count = places.Count, pushed = 0;
         var required = new Vector3[count];
+        // Where any of a place's vertices faces: a lining faces the body everywhere.
+        var facing = new List<Vector3>[count];
+        for (int v = 0; layered && v < placeOf.Length; v++)
+            (facing[placeOf[v]] ??= []).Add(mesh.Normals[v]);
+        var lining = new bool[count];
         for (int v = 0; v < count; v++)
         {
             int nearest = grid.Nearest(places[v]);
             var offset = places[v] - points[nearest];
             float depth = Vector3.Dot(offset, normals[nearest]);
-            float margin = marginAt(places[v]);
-            if (offset.Length() > reach || depth >= margin)
+            float margin = marginAt(places[v], normals[nearest]);
+            // A lining may sink into the body, where nothing shows of it; pushed out by itself it would come through the cloth.
+            lining[v] = layered && facing[v].All(normal => Vector3.Dot(normal, normals[nearest]) < 0.1f);
+            if (lining[v] || offset.Length() > reach || depth >= margin)
                 continue;
             required[v] = normals[nearest] * Math.Min(margin - depth, reach);
             pushed++;
@@ -825,6 +960,13 @@ public static partial class Gta6PedPartConverter
                 (neighbours[a] ??= []).Add(b);
                 (neighbours[b] ??= []).Add(a);
             }
+        if (layered)
+        {
+            var moves = MoveAsOne(places, lining, facing, neighbours, points, normals, grid, marginAt, reach);
+            for (int v = 0; v < placeOf.Length; v++)
+                mesh.Positions[v] += moves[placeOf[v]];
+            return pushed;
+        }
         var offsets = (Vector3[])required.Clone();
         for (int pass = 0; pass < 3; pass++)
         {
@@ -1169,6 +1311,28 @@ public static partial class Gta6PedPartConverter
                     break;
             }
             return best >= 0 ? best : 0;
+        }
+
+        /// <summary>Fills <paramref name="found"/> with the points at most <paramref name="reach"/> away.</summary>
+        public void Within(Vector3 point, float reach, List<int> found)
+        {
+            found.Clear();
+            var (lowX, lowY, lowZ) = Cell(point - new Vector3(reach));
+            var (highX, highY, highZ) = Cell(point + new Vector3(reach));
+            float limit = reach * reach;
+            // A wide reach over small cells: every point.
+            if ((highX - lowX + 1L) * (highY - lowY + 1L) * (highZ - lowZ + 1L) > points.Length)
+            {
+                for (int i = 0; i < points.Length; i++)
+                    if (Vector3.DistanceSquared(points[i], point) <= limit)
+                        found.Add(i);
+                return;
+            }
+            for (int x = lowX; x <= highX; x++)
+                for (int y = lowY; y <= highY; y++)
+                    for (int z = lowZ; z <= highZ; z++)
+                        if (cells.TryGetValue((x, y, z), out var list))
+                            found.AddRange(list.Where(i => Vector3.DistanceSquared(points[i], point) <= limit));
         }
     }
 }

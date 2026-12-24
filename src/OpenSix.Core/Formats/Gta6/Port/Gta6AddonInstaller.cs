@@ -14,12 +14,15 @@ public sealed class Gta6AddonState
 {
     public int Version { get; set; } = 1;
     public List<Gta6InstalledPack> Packs { get; set; } = [];
+    /// <summary>The name hashes of the textures of clothes taken out that are still in the texture databases.</summary>
+    public List<ulong> LeftTextures { get; set; } = [];
 }
 
 /// <summary>
 /// Puts addon model packs (<see cref="Gta6ModelPack"/>) into a GTA VI mods folder and takes them out, one pack per model,
-/// like dlc.rpf packs. Every change rebuilds what the packs add from the game's own files, so packs never pile up and
-/// removing the last one leaves the mods folder as it was:
+/// like dlc.rpf packs. Clothing packs go in and out beside the peds (<see cref="ChangeClothes"/>); every other change rebuilds
+/// what the packs add from the game's own files, so packs never pile up and removing the last one leaves the mods folder as
+/// it was:
 /// <list type="number">
 /// <item>packs.rpf is cut back to where the packs' data starts (<see cref="Gta6ModsRewind"/>, which moves other tools' data
 /// out of the way and back), the ped texture databases go back to their state before the addons;</item>
@@ -30,6 +33,7 @@ public sealed class Gta6AddonState
 /// texture registries of their archives;</item>
 /// <item>each model gets its own kit, a new entry named after it: the template's kit (from the game) naming the model's
 /// parts and textures under kit hashes of its own, and its own outfit list in kitped_definitions;</item>
+/// <item>a clothing pack's garments (<see cref="Gta6ClothingPort"/>) become kits of the shared kit library, or take over ones it has;</item>
 /// <item>the packs' manifest file the larp plugin reads (redirects and new entries, owner <see cref="Owner"/>) is written anew.</item>
 /// </list>
 /// The template ped only lends its outfit's layout: nothing of it changes, and any number of models share one.
@@ -73,20 +77,126 @@ public static class Gta6AddonInstaller
     {
         Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
+        if (Refusal(state, packFiles) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        bool beside = CanChangeClothes(modsFolder, state) && packFiles.All(IsClothing);
+        var names = new List<string>();
+        Gta6ModsWriter.NeedRoom(modsFolder, Need(gameFolder, modsFolder, packFiles));
+        var recovered = new List<string>();
+        Gta6TextureBackups.Recover(gameFolder, modsFolder, recovered, beside ? packFiles.SelectMany(ShardsOf) : Gta6TextureBackups.All);
+        if (beside && WhyRebuild(modsFolder, state, packFiles, []) is { } why)
+        {
+            recovered.Add(why);
+            beside = false;
+            (progress, cancellation) = ToTheEnd(progress, cancellation);
+        }
+        var before = state.Packs.ToList();
+        List<string> arrived = [], replaced = [];
         Directory.CreateDirectory(Path.Combine(modsFolder, PacksFolder));
+        try
+        {
+            foreach (string packFile in packFiles)
+            {
+                Gta6PackManifest manifest;
+                using (var pack = Gta6ModelPack.Open(packFile))
+                    manifest = pack.Manifest;
+                names.Add(manifest.Name);
+                string stored = Path.Combine(modsFolder, PacksFolder, manifest.Name + Gta6ModelPack.Extension);
+                if (!string.Equals(Path.GetFullPath(stored), Path.GetFullPath(packFile), StringComparison.OrdinalIgnoreCase))
+                {
+                    // The version it replaces, for the lists that one is in and to go back to.
+                    if (File.Exists(stored) && !arrived.Contains(stored))
+                    {
+                        File.Move(stored, stored + ReplacedSuffix, overwrite: true);
+                        replaced.Add(stored + ReplacedSuffix);
+                    }
+                    arrived.Add(stored);
+                    File.Copy(packFile, stored, overwrite: true);
+                }
+                state.Packs.RemoveAll(p => p.Name == manifest.Name);
+                state.Packs.Add(new Gta6InstalledPack(manifest.Name, manifest.Donor, Path.Combine(PacksFolder, manifest.Name + Gta6ModelPack.Extension)));
+            }
+            IReadOnlyList<string> log;
+            if (beside)
+            {
+                log = ChangeClothes(gameFolder, modsFolder, keys, state, names, replaced, progress, cancellation);
+                Save(modsFolder, state);
+            }
+            else
+            {
+                Save(modsFolder, state);
+                log = Rebuild(gameFolder, modsFolder, keys, progress, cancellation);
+            }
+            replaced.ForEach(File.Delete);
+            return [.. recovered, .. log];
+        }
+        catch
+        {
+            // Nothing that isn't in the game stays listed as installed, or behind as a file.
+            arrived.ForEach(File.Delete);
+            foreach (string old in replaced)
+                File.Move(old, old[..^ReplacedSuffix.Length], overwrite: true);
+            if (!beside)
+                Save(modsFolder, new Gta6AddonState { Packs = before, LeftTextures = state.LeftTextures });
+            throw;
+        }
+    }
+
+    /// <summary>Why <see cref="Install(IReadOnlyList{string}, string, string, Rpf9Keys, IProgress{Gta6ImportProgress}?, CancellationToken)"/>
+    /// would refuse these packs, or null when it takes them.</summary>
+    public static string? Refusal(string modsFolder, IReadOnlyList<string> packFiles) => Refusal(Load(modsFolder), packFiles);
+
+    /// <summary>
+    /// The room installing packs needs: a copy of packs.rpf and of each texture database their textures go in, a second one
+    /// of each database as it was before the addons, those only that aren't there yet; and to work in, one database (each is
+    /// written anew beside itself) and the packs' own data. Without packs, for some not made yet: every database.
+    /// </summary>
+    public static Gta6SpaceNeed Need(string gameFolder, string modsFolder, IReadOnlyList<string>? packFiles = null)
+    {
+        // The installed ones too: a rebuild adds theirs again.
+        var shards = packFiles == null ? [.. Gta6TextureBackups.All]
+            : packFiles.Concat(Load(modsFolder).Packs.Select(pack => Path.Combine(modsFolder, pack.File)).Where(File.Exists)).SelectMany(ShardsOf).ToHashSet();
+        string[] databases = [.. shards.Order().Select(Gta6TextureBackups.Database)];
+        var copies = Gta6ModsWriter.Missing(gameFolder, modsFolder, ["packs.rpf", .. databases]).ToList();
+        long largest = 0;
+        foreach (string database in databases)
+        {
+            string copy = Path.Combine(modsFolder, database), backup = Gta6ModsPaths.TextureBackup(database, Gta6AddonParts.BeforeAddonsSuffix);
+            long length = Gta6ModsWriter.LengthOf(File.Exists(copy) ? copy : Path.Combine(gameFolder, database));
+            largest = Math.Max(largest, length);
+            if (!File.Exists(Path.Combine(modsFolder, backup)))
+                copies.Add((backup, length));
+        }
+        // Each pack is kept, and its data goes into the copies.
+        return new Gta6SpaceNeed(copies, largest + 2 * (packFiles ?? []).Sum(Gta6ModsWriter.LengthOf));
+    }
+
+    static IEnumerable<int> ShardsOf(string packFile)
+    {
+        using var pack = Gta6ModelPack.Open(packFile);
+        return TexturesOf([pack]).Select(t => ShardOf(t.Texture)).Distinct().ToList();
+    }
+
+    // The texture database a texture goes in: the game looks it up only in ttdb_peds_<hash % 4>_3.
+    static int ShardOf(Gta6PackTexture texture) => (int)(Rpf9Names.Hash(texture.Name) % Gta6AddonParts.PedTextureShards);
+
+    // A pack replaces the installed one of its name, but clothes don't take the place of a ped, nor a ped that of clothes:
+    // GTA V's own names (player_zero) fit both.
+    static string? Refusal(Gta6AddonState state, IReadOnlyList<string> packFiles)
+    {
+        var arriving = new Dictionary<string, bool>();
         foreach (string packFile in packFiles)
         {
-            Gta6PackManifest manifest;
-            using (var pack = Gta6ModelPack.Open(packFile))
-                manifest = pack.Manifest;
-            string stored = Path.Combine(modsFolder, PacksFolder, manifest.Name + Gta6ModelPack.Extension);
-            if (!string.Equals(Path.GetFullPath(stored), Path.GetFullPath(packFile), StringComparison.OrdinalIgnoreCase))
-                File.Copy(packFile, stored, overwrite: true);
-            state.Packs.RemoveAll(p => p.Name == manifest.Name);
-            state.Packs.Add(new Gta6InstalledPack(manifest.Name, manifest.Donor, Path.Combine(PacksFolder, manifest.Name + Gta6ModelPack.Extension)));
+            using var pack = Gta6ModelPack.Open(packFile);
+            var (name, clothes) = (pack.Manifest.Name, pack.Manifest.Donor.Length == 0);
+            if (state.Packs.Any(p => p.Name == name && p.Donor.Length == 0 != clothes))
+                return $"{(clothes ? "A ped" : "A clothing pack")} named {name} is installed, and this {(clothes ? "clothing pack" : "ped")} " +
+                    $"would take its place. Port it under another name (--name), or take the installed one out first (pack-uninstall {name}).";
+            if (arriving.TryGetValue(name, out bool other) && other != clothes)
+                return $"A ped and a clothing pack are both named {name}, so one would take the other's place. Port one of them under another name (--name).";
+            arriving[name] = clothes;
         }
-        Save(modsFolder, state);
-        return Rebuild(gameFolder, modsFolder, keys, progress, cancellation);
+        return null;
     }
 
     /// <summary>Takes a pack out and rebuilds (with none left, the mods folder is as before the addons).</summary>
@@ -95,14 +205,32 @@ public static class Gta6AddonInstaller
     {
         Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
+        string stored = Path.Combine(modsFolder, PacksFolder, name + Gta6ModelPack.Extension);
+        bool clothing = File.Exists(stored) && IsClothing(stored);
         if (state.Packs.RemoveAll(p => p.Name == name) == 0)
             throw new InvalidOperationException($"{name} is not installed.");
+        var log = new List<string>();
+        bool beside = clothing && CanChangeClothes(modsFolder, state);
+        if (beside && WhyRebuild(modsFolder, state, [], [stored]) is { } why)
+        {
+            log.Add(why);
+            beside = false;
+            (progress, cancellation) = ToTheEnd(progress, cancellation);
+        }
+        if (beside)
+        {
+            var changes = ChangeClothes(gameFolder, modsFolder, keys, state, [], [stored], progress, cancellation).ToList();
+            Save(modsFolder, state);
+            File.Delete(stored);
+            changes.Add($"{name} uninstalled.");
+            return changes;
+        }
+        Gta6TextureBackups.Recover(gameFolder, modsFolder, log, Gta6TextureBackups.All);
         Save(modsFolder, state);
-        var log = Rebuild(gameFolder, modsFolder, keys, progress, cancellation).ToList();
-        string stored = Path.Combine(modsFolder, PacksFolder, name + Gta6ModelPack.Extension);
+        log.AddRange(Rebuild(gameFolder, modsFolder, keys, progress, cancellation));
         if (File.Exists(stored))
             File.Delete(stored);
-        log.Add($"{name} uninstalled (its model name stays registered, with nothing to wear).");
+        log.Add(clothing ? $"{name} uninstalled." : $"{name} uninstalled (its model name stays registered, with nothing to wear).");
         return log;
     }
 
@@ -112,33 +240,38 @@ public static class Gta6AddonInstaller
     {
         var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         var state = Load(modsFolder);
+        Gta6TextureBackups.Recover(gameFolder, modsFolder, log, Gta6TextureBackups.All);
         string packsPath = Path.Combine(modsFolder, "packs.rpf");
         if (!File.Exists(packsPath))
         {
             progress?.Report(new("Copying packs.rpf into the mods folder", 0.01));
-            Directory.CreateDirectory(modsFolder);
-            File.Copy(Path.Combine(gameFolder, "packs.rpf"), packsPath);
+            Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, "packs.rpf", log);
         }
 
         // 1. Back to before the addons (other tools' data in packs.rpf is moved out of the way and back).
         progress?.Report(new("Taking out the addons' data", 0.03));
         using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, packsPath, owner => owner == Owner);
-        for (int shard = 0; shard < Gta6AddonParts.PedTextureShards; shard++)
-        {
-            string relative = string.Format(CultureInfo.InvariantCulture, Gta6AddonParts.PedTextureShard, shard);
+        foreach (string relative in Gta6TextureBackups.All.Select(Gta6TextureBackups.Database))
             Gta6AddonParts.RestoreBeforeAddons(Path.Combine(modsFolder, relative), modsFolder, relative);
+        if (state.LeftTextures.Count > 0)
+        {
+            state.LeftTextures = [];
+            Save(modsFolder, state);
         }
         var redirects = new List<(string, Rpf9Redirect)>();
         var additions = new List<(string, Rpf9Addition)>();
         if (state.Packs.Count == 0)
         {
             Rpf9Manifest.Remove(modsFolder, Owner);
+            Gta6ClothingInstall.SaveCatalog(modsFolder, []);
             rewind.Finish();
             log.Add("No addon packs installed: the mods folder is back to before them.");
             return log;
         }
 
         var packs = state.Packs.Select(p => Gta6ModelPack.Open(Path.Combine(modsFolder, p.File))).ToList();
+        // A clothing pack adds parts, textures and kits like a ped's, but no ped.
+        var peds = packs.Where(p => p.Manifest.Garments.Count == 0).ToList();
         try
         {
             // 2. Model names (each its own asset owner) and parts: new entries named after the model, beside the template
@@ -148,112 +281,68 @@ public static class Gta6AddonInstaller
             byte[] metapeds;
             using (var archive = Rpf9Archive.Open(packsPath, keys))
                 metapeds = archive.Extract(archive.Entries.First(e => e.NameHash == Rpf9Names.Hash(Gta6AddonPeds.MetapedsPath) && !e.IsArchive && !e.IsResource));
-            var withRows = Gta6AddonPeds.AddMetapedsRows(metapeds, packs.Select(p => (p.Manifest.Name, p.Manifest.Donor)), log);
+            var withRows = Gta6AddonPeds.AddMetapedsRows(metapeds, peds.Select(p => (p.Manifest.Name, p.Manifest.Donor)), log);
             if (!withRows.AsSpan().SequenceEqual(metapeds))
                 redirects.Add(("models", Gta6AddonParts.RedirectFile(packsPath, keys, Gta6AddonPeds.MetapedsPath, withRows).Redirect));
             int total = packs.Sum(p => p.Manifest.Parts.Count), done = 0;
-            foreach (var pack in packs)
-            {
-                var manifest = pack.Manifest;
-                foreach (var part in manifest.Parts)
+            using (var archives = new Gta6NestedArchives(packsPath, keys))
+                foreach (var pack in packs)
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    additions.Add((manifest.Name, Gta6AddonParts.AddEntry(packsPath, keys, Gta6PedAssembly.ModelsPath + part.Archive,
-                        archive => Gta6AddonParts.FindEntry(archive, part.Entry), PartName(manifest.Name, part.Entry), pack.Read(part.File),
-                        part.Flags, part.Kind)));
-                    progress?.Report(new($"{manifest.Name}: {part.Entry}", 0.05 + 0.4 * ++done / Math.Max(1, total)));
+                    var manifest = pack.Manifest;
+                    foreach (var part in manifest.Parts)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        additions.Add((manifest.Name, Gta6AddonParts.AddEntry(archives, Gta6PedAssembly.ModelsPath + part.Archive,
+                            archive => Gta6AddonParts.FindEntry(archive, part.Entry), part.Name ?? PartName(manifest.Name, part.Entry), pack.Read(part.File),
+                            part.Flags, part.Kind)));
+                        progress?.Report(new($"{manifest.Name}: {part.Entry}", 0.05 + 0.4 * ++done / Math.Max(1, total)));
+                    }
+                    log.Add($"{manifest.Name}: {manifest.Parts.Count} part entries of its own.");
                 }
-                log.Add($"{manifest.Name}: {manifest.Parts.Count} part entries of its own.");
-            }
 
             // 2b. The part registries (packs/base/models/metapeds_<x>, one per archive): the game draws a part a kit names only
             //     when it is listed there, with its +hi/+lo levels. Each from the game's own file, every pack's parts added.
             progress?.Report(new("Listing the parts", 0.47));
             using (var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys))
-                foreach (var archive in packs.SelectMany(pack => pack.Manifest.Parts.Select(part => (Model: pack.Manifest.Name, Part: part)))
-                             .GroupBy(x => x.Part.Archive))
-                {
-                    string path = Gta6PedAssembly.ModelsPath + archive.Key;
-                    ulong hash = Rpf9Names.Hash(path);
-                    var file = original.Extract(original.Entries.First(e => !e.IsArchive && !e.IsResource && e.NameHash == hash));
-                    var listed = Gta6TextureRegistry.Slots(file, Gta6TextureRegistry.PartMap).Select(s => s.Key).ToHashSet();
-                    var parts = archive.Select(x => (Template: BaseName(x.Part.Entry), x.Model)).Distinct()
-                        .Where(x => listed.Contains(Rpf9Names.Hash(x.Template)))
-                        .Select(x => (x.Template, PartName(x.Model, x.Template))).ToList();
-                    var (redirect, _) = Gta6AddonParts.RedirectFile(packsPath, keys, path, Gta6TextureRegistry.AddParts(file, parts));
-                    redirects.Add(("parts", redirect));
-                    log.Add($"{path}: {parts.Count} parts listed.");
-                }
+                foreach (string archive in packs.SelectMany(pack => pack.Manifest.Parts).Select(part => part.Archive).Distinct())
+                    redirects.Add(("parts", ListParts(original, packsPath, keys, archive, packs, log)));
 
             // 3. Textures: the databases (by shard), then the registries.
             progress?.Report(new("Adding the textures", 0.5));
-            // Each model's textures under names of its own (models built on the same template from GTA V peds share texture
-            // names like head_diff_000_a: the first one in would dress them all).
-            var textures = packs.SelectMany(pack => pack.Manifest.Textures.Select(texture => (Pack: pack,
-                    Texture: texture with { Name = TextureName(pack.Manifest.Name, texture.Name) })))
-                .DistinctBy(t => t.Texture.Name).ToList();
-            var normals = textures.Where(t => t.Texture.Normal).Select(t => Rpf9Names.Hash(t.Texture.Name)).ToHashSet();
-            foreach (var shard in textures.GroupBy(t => (int)(Rpf9Names.Hash(t.Texture.Name) % Gta6AddonParts.PedTextureShards)))
-            {
-                cancellation.ThrowIfCancellationRequested();
-                string relative = string.Format(CultureInfo.InvariantCulture, Gta6AddonParts.PedTextureShard, shard.Key);
-                string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative);
-                if (Gta6ModsPaths.TextureBackup(modsFolder, relative, Gta6AddonParts.BeforeAddonsSuffix) is var pristine && !File.Exists(pristine))
-                    File.Copy(copy, pristine);
-                long before = Gta6AddonParts.DataStart(copy);
-                var list = shard.Select(t => (Rpf9Names.Hash(t.Texture.Name), t.Pack.Read(t.Texture.File), t.Texture.Width, t.Texture.Height)).ToList();
-                log.AddRange(Gta6TexturePack.AddTextures(copy, list, normals));
-                if (Gta6AddonParts.DataStart(copy) - before is > 0 and var shift)
-                {
-                    var importManifest = Gta6ImportManifest.Load(modsFolder);
-                    importManifest.Slots = [.. importManifest.Slots.Select(slot => slot.File == Gta6ImportManifest.Normalize(relative) && slot.Offset >= before
-                        ? slot with { Offset = slot.Offset + shift } : slot)];
-                    importManifest.Save(modsFolder);
-                }
-                File.WriteAllText(Gta6ModsPaths.TextureBackup(modsFolder, relative, Gta6AddonParts.AddonShiftSuffix),
-                    string.Create(CultureInfo.InvariantCulture, $"{before} {Gta6AddonParts.DataStart(copy) - before}"));
-            }
+            AddTextures(gameFolder, modsFolder, packs, log, cancellation);
             progress?.Report(new("Registering the textures", 0.75));
             using (var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys))
-            {
-                // The head archives (metapeds_head_fr ...) have no registry of their own: their parts' textures are listed in
-                // another one.
-                var files = original.Entries.Where(e => !e.IsArchive && !e.IsResource).GroupBy(e => e.NameHash).ToDictionary(g => g.Key, g => g.First());
-                string RegistryOf(string archive) =>
-                    files.ContainsKey(Rpf9Names.Hash(Gta6TextureRegistry.FileOf(archive))) ? Gta6TextureRegistry.FileOf(archive) : Gta6TextureRegistry.FileOf(FallbackRegistry);
-                foreach (var registry in textures.GroupBy(t => RegistryOf(t.Texture.Archive)))
-                {
-                    ulong hash = Rpf9Names.Hash(registry.Key);
-                    var file = original.Extract(files.TryGetValue(hash, out var found) ? found
-                        : throw new InvalidDataException($"packs.rpf has no texture registry {registry.Key}."));
-                    var edited = Gta6TextureRegistry.AddTextures(file, Gta6TextureRegistry.Plain(file),
-                        [.. registry.Select(t => (Rpf9Names.Hash(t.Texture.Name), t.Texture.Colour))]);
-                    var (redirect, _) = Gta6AddonParts.RedirectFile(packsPath, keys, registry.Key, edited);
-                    redirects.Add(("textures", redirect));
-                    log.Add($"{registry.Key}: {registry.Count()} textures listed.");
-                }
-            }
+                redirects.AddRange(ListTextures(original, packsPath, keys, packs, packs, log).Select(redirect => ("textures", redirect)));
 
             // 4. Kits: each model's own, made from the template's, under kit hashes of its own; then the models' own outfit
             //    lists naming them (kitped_definitions, rewritten from the game's and redirected).
             progress?.Report(new("Making the models' kits", 0.85));
             var outfits = new List<(string, string, IReadOnlyDictionary<uint, uint>, float)>();
-            foreach (var pack in packs)
+            using (var archives = new Gta6NestedArchives(packsPath, keys))
+                foreach (var pack in peds)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var (addition, edits, kits) = InstallKit(gameFolder, archives, keys, pack.Manifest);
+                    additions.Add((pack.Manifest.Name, addition));
+                    outfits.Add((pack.Manifest.Name, pack.Manifest.Donor, kits, pack.Manifest.Options.Scale));
+                    log.Add($"{pack.Manifest.Name}: its own kit, from {pack.Manifest.Donor}'s ({edits} values, {kits.Count} kits).");
+                }
+            if (outfits.Count > 0)
             {
-                cancellation.ThrowIfCancellationRequested();
-                var (addition, edits, kits) = InstallKit(gameFolder, packsPath, keys, pack.Manifest);
-                additions.Add((pack.Manifest.Name, addition));
-                outfits.Add((pack.Manifest.Name, pack.Manifest.Donor, kits, pack.Manifest.Options.Scale));
-                log.Add($"{pack.Manifest.Name}: its own kit, from {pack.Manifest.Donor}'s ({edits} values, {kits.Count} kits).");
-            }
-            using (var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys))
-            {
+                using var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
                 ulong hash = Rpf9Names.Hash(Gta6AddonPeds.KitpedPath);
                 var kitped = original.Extract(original.Entries.First(e => !e.IsArchive && !e.IsResource && e.NameHash == hash));
                 var (redirect, _) = Gta6AddonParts.RedirectFile(packsPath, keys, Gta6AddonPeds.KitpedPath, Gta6AddonPeds.OwnOutfits(kitped, outfits));
                 redirects.Add(("outfits", redirect));
                 log.Add($"kitped_definitions: {outfits.Count} model(s) with outfits of their own.");
             }
+
+            // 4b. Clothes: kits of the library every ped shares, rewritten from the game's and redirected.
+            progress?.Report(new("Adding the clothes", 0.92));
+            var garments = packs.SelectMany(p => p.Manifest.Garments).ToList();
+            if (garments.Count > 0)
+                redirects.Add((ClothesGroup, DressLibrary(gameFolder, packsPath, keys, garments, log)));
+            Gta6ClothingInstall.SaveCatalog(modsFolder, garments);
         }
         finally
         {
@@ -269,6 +358,259 @@ public static class Gta6AddonInstaller
         progress?.Report(new("Done", 1));
         log.Add($"{state.Packs.Count} pack(s) installed: {additions.Count} new entries, {redirects.Count} redirects; packs.rpf ends at {new FileInfo(packsPath).Length:N0} bytes.");
         return log;
+    }
+
+    /// <summary>
+    /// Adds and takes out clothing packs without rebuilding the peds: a clothing pack's entries stand alone, so they are
+    /// appended, and only the lists its parts, textures and kits are in are written again (from the game's own and every
+    /// pack's manifest). What the old lists and a removed pack took up in the files stays unused until the next
+    /// <see cref="Rebuild"/>. Cancelled or failed, it leaves the files as they were.
+    /// </summary>
+    static IReadOnlyList<string> ChangeClothes(string gameFolder, string modsFolder, Rpf9Keys keys, Gta6AddonState state, IReadOnlyList<string> added,
+        IReadOnlyList<string> removed, IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation)
+    {
+        var log = new List<string>();
+        string packsPath = Path.Combine(modsFolder, "packs.rpf");
+        var current = Rpf9Manifest.Find(modsFolder, Owner) ?? throw new InvalidDataException("The installed packs have no manifest: rebuild them first.");
+        var packs = state.Packs.Select(p => Gta6ModelPack.Open(Path.Combine(modsFolder, p.File))).ToList();
+        var gone = removed.Select(file => Gta6ModelPack.Open(file)).ToList();
+        using var undo = new Gta6ChangeUndo(modsFolder);
+        undo.Archive("packs.rpf");
+        undo.SmallFile(Gta6ModsPaths.ClothingCatalog);
+        try
+        {
+            var arriving = packs.Where(p => added.Contains(p.Manifest.Name)).ToList();
+            var changed = arriving.Concat(gone).ToList();
+            var fresh = new List<(string Group, string Line)>();
+            // The redirects of the game's lists that no pack's parts or textures are in any more.
+            var emptied = new HashSet<string>();
+            progress?.Report(new("Adding the clothes' parts", 0.05));
+            using (var archives = new Gta6NestedArchives(packsPath, keys))
+                foreach (var pack in arriving)
+                    foreach (var part in pack.Manifest.Parts)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        fresh.Add((pack.Manifest.Name, Gta6AddonParts.AddEntry(archives, Gta6PedAssembly.ModelsPath + part.Archive,
+                            archive => Gta6AddonParts.FindEntry(archive, part.Entry), part.Name!, pack.Read(part.File), part.Flags, part.Kind).ToLine()));
+                    }
+            using (var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys))
+            {
+                progress?.Report(new("Listing the parts", 0.2));
+                var partArchives = packs.SelectMany(pack => pack.Manifest.Parts).Select(part => part.Archive).ToHashSet();
+                foreach (string archive in changed.SelectMany(pack => pack.Manifest.Parts).Select(part => part.Archive).Distinct())
+                    if (partArchives.Contains(archive))
+                        fresh.Add(("parts", ListParts(original, packsPath, keys, archive, packs, log).ToLine()));
+                    else
+                        emptied.Add(Gta6AddonParts.RedirectKey(original, Gta6PedAssembly.ModelsPath + archive));
+                progress?.Report(new("Adding the textures", 0.3));
+                AddTextures(gameFolder, modsFolder, arriving, log, cancellation, undo);
+                cancellation.ThrowIfCancellationRequested();
+                progress?.Report(new("Registering the textures", 0.8));
+                fresh.AddRange(ListTextures(original, packsPath, keys, packs, changed, log, emptied).Select(redirect => ("textures", redirect.ToLine())));
+            }
+            progress?.Report(new("Adding the clothes", 0.9));
+            var garments = packs.SelectMany(p => p.Manifest.Garments).ToList();
+            if (garments.Count > 0)
+                fresh.Add((ClothesGroup, DressLibrary(gameFolder, packsPath, keys, garments, log).ToLine()));
+
+            Gta6ClothingInstall.SaveCatalog(modsFolder, garments);
+            cancellation.ThrowIfCancellationRequested();
+            // The manifest last: until it is written the game sees nothing of the change.
+            Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Peds, Owner, Merge(current.Sections, changed.Select(p => p.Manifest.Name).ToHashSet(), fresh, emptied));
+            undo.Keep();
+            state.LeftTextures = [.. state.LeftTextures.Union(HashesOf(gone)).Except(HashesOf(packs)).Order()];
+        }
+        finally
+        {
+            foreach (var pack in packs.Concat(gone))
+                pack.Dispose();
+        }
+        progress?.Report(new("Done", 1));
+        log.Add($"{state.Packs.Count} pack(s) installed; the peds among them were left as they are.");
+        return log;
+    }
+
+    /// <summary>
+    /// The manifest after a change of clothes: the changed packs' own lines and the lists written anew (<paramref name="fresh"/>)
+    /// replace the ones there, and the <paramref name="emptied"/> lists' redirects go, as the game's own say the same. Every
+    /// other line stays as it is.
+    /// </summary>
+    internal static IReadOnlyList<Rpf9ManifestSection> Merge(IEnumerable<Rpf9ManifestSection> current, IReadOnlySet<string> changed,
+        IReadOnlyList<(string Group, string Line)> fresh, IReadOnlySet<string> emptied)
+    {
+        var replaced = fresh.Where(x => x.Line.StartsWith("redirect ", StringComparison.Ordinal)).Select(x => Rpf9Manifest.EntryKey(x.Line)).Concat(emptied).ToHashSet();
+        var sections = current.Where(section => !changed.Contains(section.Group) && section.Group != ClothesGroup)
+            .Select(section => (section.Group, Lines: section.Lines.Where(line => !replaced.Contains(Rpf9Manifest.EntryKey(line))).ToList())).ToList();
+        foreach (var group in fresh.GroupBy(x => x.Group))
+        {
+            if (sections.FindIndex(section => section.Group == group.Key) is >= 0 and var at)
+                sections[at].Lines.AddRange(group.Select(x => x.Line));
+            else
+                sections.Add((group.Key, [.. group.Select(x => x.Line)]));
+        }
+        return [.. sections.Where(section => section.Lines.Count > 0).Select(section => new Rpf9ManifestSection(section.Group, section.Lines))];
+    }
+
+    const string ReplacedSuffix = ".replaced";
+
+    // The manifest section of the shared kit library's redirect.
+    const string ClothesGroup = "clothes";
+
+    // The sections every pack's lists go in; the others are named after their pack.
+    internal static readonly IReadOnlySet<string> SharedGroups = new HashSet<string> { "models", "parts", "textures", "outfits", ClothesGroup };
+
+    /// <summary>
+    /// Whether clothes go in and out beside what is installed, so that a change of them that is cancelled leaves everything as
+    /// it was. A <see cref="Rebuild"/> that is cancelled leaves the installed packs out of the game until the next one.
+    /// </summary>
+    public static bool ChangesClothesBeside(string modsFolder) => CanChangeClothes(modsFolder, Load(modsFolder));
+
+    // Whether the clothes can go in or out beside what is installed: something is, and its files are where it left them.
+    static bool CanChangeClothes(string modsFolder, Gta6AddonState state) => state.Packs.Count > 0 &&
+        File.Exists(Path.Combine(modsFolder, "packs.rpf")) && Rpf9Manifest.Find(modsFolder, Owner) != null;
+
+    // For a rebuild that nobody asked for: cancelled halfway, it would leave what is installed out of the game.
+    static (IProgress<Gta6ImportProgress>?, CancellationToken) ToTheEnd(IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        return (progress == null ? null : new UncancellableProgress(progress), CancellationToken.None);
+    }
+
+    sealed class UncancellableProgress(IProgress<Gta6ImportProgress> progress) : IProgress<Gta6ImportProgress>
+    {
+        public void Report(Gta6ImportProgress value) =>
+            progress.Report(value with { Message = $"Adding every installed pack anew, can't be cancelled: {value.Message}", Cancellable = false });
+    }
+
+    // Why changing the clothes beside the others won't do, to be told; null when it will. `state` no longer has the packs of the
+    // files `leaving`, and still has those that the ones `arriving` take the place of.
+    static string? WhyRebuild(string modsFolder, Gta6AddonState state, IReadOnlyList<string> arriving, IReadOnlyList<string> leaving)
+    {
+        var opened = new List<Gta6ModelPack>();
+        List<Gta6ModelPack> Open(IEnumerable<string> files)
+        {
+            var packs = files.Select(file => Gta6ModelPack.Open(file)).ToList();
+            opened.AddRange(packs);
+            return packs;
+        }
+        try
+        {
+            var (coming, going, installed) = (Open(arriving), Open(leaving), Open(state.Packs.Select(pack => Path.Combine(modsFolder, pack.File))));
+            var replaced = installed.Where(pack => coming.Any(other => other.Manifest.Name == pack.Manifest.Name)).ToList();
+            return Gta6TextureRoom.WhyRebuild(modsFolder, HashesOf(installed.Except(replaced)).ToHashSet(), HashesOf(coming).ToHashSet(),
+                    state.LeftTextures.Concat(HashesOf(going)).Concat(HashesOf(replaced)).ToHashSet()) is { } why
+                ? $"The ped textures were made anew with those of every installed pack: {why}." : null;
+        }
+        finally
+        {
+            opened.ForEach(pack => pack.Dispose());
+        }
+    }
+
+    static IEnumerable<ulong> HashesOf(IEnumerable<Gta6ModelPack> packs) => TexturesOf(packs).Select(t => Rpf9Names.Hash(t.Texture.Name));
+
+    static bool IsClothing(string packFile)
+    {
+        using var pack = Gta6ModelPack.Open(packFile);
+        return pack.Manifest.Garments.Count > 0;
+    }
+
+    // The part registry of an archive (packs/base/models/metapeds_<x>): the game's own, every pack's parts added.
+    static Rpf9Redirect ListParts(Rpf9Archive original, string packsPath, Rpf9Keys keys, string archive, IReadOnlyList<Gta6ModelPack> packs, List<string> log)
+    {
+        string path = Gta6PedAssembly.ModelsPath + archive;
+        ulong hash = Rpf9Names.Hash(path);
+        var file = original.Extract(original.Entries.First(e => !e.IsArchive && !e.IsResource && e.NameHash == hash));
+        var listed = Gta6TextureRegistry.Slots(file, Gta6TextureRegistry.PartMap).Select(s => s.Key).ToHashSet();
+        var parts = packs.SelectMany(pack => pack.Manifest.Parts.Where(part => part.Archive == archive)
+                .Select(part => (Template: BaseName(part.Entry), Name: BaseName(part.Name ?? PartName(pack.Manifest.Name, part.Entry))))).Distinct()
+            .Where(x => listed.Contains(Rpf9Names.Hash(x.Template))).ToList();
+        var (redirect, _) = Gta6AddonParts.RedirectFile(packsPath, keys, path, parts.Count == 0 ? file : Gta6TextureRegistry.AddParts(file, parts));
+        log.Add($"{path}: {parts.Count} parts listed.");
+        return redirect;
+    }
+
+    // Every texture of the packs under a name of its own (models built on the same template from GTA V peds share texture
+    // names like head_diff_000_a: the first one in would dress them all).
+    static List<(Gta6ModelPack Pack, Gta6PackTexture Texture)> TexturesOf(IEnumerable<Gta6ModelPack> packs) =>
+        [.. packs.SelectMany(pack => pack.Manifest.Textures.Select(texture => (Pack: pack,
+            Texture: texture with { Name = TextureName(pack.Manifest.Name, texture.Name) }))).DistinctBy(t => t.Texture.Name)];
+
+    // The packs' textures into the texture databases, each in the shard its hash picks. A shard that has addon textures
+    // already (its shift file is there) takes them beside those.
+    internal static void AddTextures(string gameFolder, string modsFolder, IEnumerable<Gta6ModelPack> packs, List<string> log, CancellationToken cancellation,
+        Gta6ChangeUndo? undo = null)
+    {
+        var textures = TexturesOf(packs);
+        var normals = textures.Where(t => t.Texture.Normal).Select(t => Rpf9Names.Hash(t.Texture.Name)).ToHashSet();
+        foreach (var shard in textures.GroupBy(t => ShardOf(t.Texture)))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            string relative = Gta6TextureBackups.Database(shard.Key);
+            undo?.TextureDatabase(relative);
+            string shiftFile = Gta6ModsPaths.TextureBackup(modsFolder, relative, Gta6AddonParts.AddonShiftSuffix), copy = Path.Combine(modsFolder, relative);
+            var earlier = File.Exists(shiftFile) && File.Exists(copy)
+                ? File.ReadAllText(shiftFile).Split(' ').Select(value => long.Parse(value, CultureInfo.InvariantCulture)).ToArray() : null;
+            if (earlier == null)
+                copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative);
+            Gta6TextureBackups.KeepOnce(modsFolder, relative);
+            long before = Gta6AddonParts.DataStart(copy);
+            // (A pack is a zip: one reader at a time.)
+            byte[] Read(Gta6ModelPack pack, string file)
+            {
+                lock (pack)
+                    return pack.Read(file);
+            }
+            var list = shard.Select(t => (Rpf9Names.Hash(t.Texture.Name), new Func<byte[]>(() => Read(t.Pack, t.Texture.File)), t.Texture.Width, t.Texture.Height)).ToList();
+            log.AddRange(Gta6TexturePack.AddTextures(copy, list, normals, hash => shard.First(t => Rpf9Names.Hash(t.Texture.Name) == hash).Texture.Name));
+            long shift = Gta6AddonParts.DataStart(copy) - before;
+            if (shift > 0)
+            {
+                var importManifest = Gta6ImportManifest.Load(modsFolder);
+                importManifest.Slots = [.. importManifest.Slots.Select(slot => slot.File == Gta6ImportManifest.Normalize(relative) && slot.Offset >= before
+                    ? slot with { Offset = slot.Offset + shift } : slot)];
+                importManifest.Save(modsFolder);
+            }
+            File.WriteAllText(shiftFile, string.Create(CultureInfo.InvariantCulture, $"{earlier?[0] ?? before} {(earlier?[1] ?? 0) + shift}"));
+        }
+    }
+
+    // The texture registries the changed packs' textures are in: the game's own, every pack's textures added. One with none
+    // left isn't written: its redirect goes in `emptied`.
+    static List<Rpf9Redirect> ListTextures(Rpf9Archive original, string packsPath, Rpf9Keys keys, IReadOnlyList<Gta6ModelPack> packs, IReadOnlyList<Gta6ModelPack> changed,
+        List<string> log, HashSet<string>? emptied = null)
+    {
+        // The head archives (metapeds_head_fr ...) have no registry of their own: their parts' textures are listed in
+        // another one.
+        var files = original.Entries.Where(e => !e.IsArchive && !e.IsResource).GroupBy(e => e.NameHash).ToDictionary(g => g.Key, g => g.First());
+        string RegistryOf(string archive) =>
+            files.ContainsKey(Rpf9Names.Hash(Gta6TextureRegistry.FileOf(archive))) ? Gta6TextureRegistry.FileOf(archive) : Gta6TextureRegistry.FileOf(FallbackRegistry);
+        var redirects = new List<Rpf9Redirect>();
+        var listed = TexturesOf(packs).ToLookup(t => RegistryOf(t.Texture.Archive), t => t.Texture);
+        foreach (string registry in TexturesOf(changed).Select(t => RegistryOf(t.Texture.Archive)).Distinct())
+        {
+            if (emptied != null && !listed.Contains(registry))
+            {
+                emptied.Add(Gta6AddonParts.RedirectKey(original, registry));
+                continue;
+            }
+            var file = original.Extract(files.TryGetValue(Rpf9Names.Hash(registry), out var found) ? found
+                : throw new InvalidDataException($"packs.rpf has no texture registry {registry}."));
+            var textures = listed[registry].Select(texture => new Gta6TextureRegistry.ListedTexture(Rpf9Names.Hash(texture.Name), texture.Colour, texture.Normal)).ToList();
+            file = Gta6TextureRegistry.AddTextures(file, textures);
+            redirects.Add(Gta6AddonParts.RedirectFile(packsPath, keys, registry, file).Redirect);
+            log.Add($"{registry}: {textures.Count} textures listed.");
+        }
+        return redirects;
+    }
+
+    // The shared kit library: the game's own with the garments in it.
+    static Rpf9Redirect DressLibrary(string gameFolder, string packsPath, Rpf9Keys keys, IReadOnlyList<Gta6PackGarment> garments, List<string> log)
+    {
+        byte[] library;
+        using (var original = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys))
+            library = original.Extract(original.Entries.First(e => !e.IsArchive && !e.IsResource && e.NameHash == Rpf9Names.Hash(Gta6ClothingKits.LibraryPath)));
+        return Gta6AddonParts.RedirectFile(packsPath, keys, Gta6ClothingKits.LibraryPath, Gta6ClothingInstall.Dress(library, garments, log)).Redirect;
     }
 
     /// <summary>A model's own entry for one of its template's part entries (<c>cj__head_mr1_000_full+hi</c>).</summary>
@@ -315,7 +657,7 @@ public static class Gta6AddonInstaller
     const uint PlainPreset = 0xB4D9D470, SkinPreset = 0xC31870ED;
     const int PresetAfterAlbedo = 48;
 
-    static (Rpf9Addition Addition, int Edits, IReadOnlyDictionary<uint, uint> Kits) InstallKit(string gameFolder, string packsPath, Rpf9Keys keys, Gta6PackManifest manifest)
+    static (Rpf9Addition Addition, int Edits, IReadOnlyDictionary<uint, uint> Kits) InstallKit(string gameFolder, Gta6NestedArchives archives, Rpf9Keys keys, Gta6PackManifest manifest)
     {
         var kitParts = Gta6PedAssembly.OutfitParts(gameFolder, keys, manifest.Donor);
         byte[] kit;
@@ -390,7 +732,7 @@ public static class Gta6AddonInstaller
                     edits++;
                 }
         }
-        var addition = Gta6AddonParts.AddEntry(packsPath, keys, Gta6PedAssembly.SharedKitsPath,
+        var addition = Gta6AddonParts.AddEntry(archives, Gta6PedAssembly.SharedKitsPath,
             archive => archive.Entries.First(e => e.NameHash == modelHash && e.IsResource), manifest.Name, kit, flags, kind, joaat: true);
         return (addition, edits, renamed);
     }

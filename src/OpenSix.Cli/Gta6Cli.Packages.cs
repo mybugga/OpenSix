@@ -6,7 +6,7 @@ using OpenSix.Core.Formats.Gta6.Packages;
 static partial class Gta6Cli
 {
     const string PackagesUsage = """
-        Mod packages (.o6mod: one file with peds, vehicles, animations, replacements, textures and ASI plugins):
+        Mod packages (.o6mod: one file with peds, vehicles, animations, particle effects, replacements, textures, ASI plugins):
         opensix gta6 package-info <file.o6mod>            what a package holds, and what is wrong with it
         opensix gta6 package-install <file.o6mod> [--yes] [--game <game>]
                                                           install a package into the mods folder (an installed version of

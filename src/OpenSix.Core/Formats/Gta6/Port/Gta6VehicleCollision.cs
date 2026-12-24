@@ -44,7 +44,7 @@ public sealed record Gta6CollisionMesh(string Bound, string Bone, Vector3[] Posi
 /// same for the shrunk vertices (+78), +20 two clusters, +28 the bound back, +30 u32 and float (unknown). The clusters
 /// (+10 and +70 of that, 0x60 each): +00 box minimum (w: u32 cluster index), +10 maximum (w: its x again), +20 u32
 /// vertex indices (into the copy) and count, +30 polygons (copies of the bound's, 16 bytes) and count, +40 a byte per
-/// polygon, +58 adjacency.
+/// polygon, +50 a table of the same kind with the two it is cut into, or none, +58 adjacency.
 /// </para>
 /// <para>
 /// More of a geometry (2026-12-15): +2C its margin (the shrunk vertices sit about 1.5 margins in), +84 the vertex count
@@ -109,7 +109,7 @@ public static class Gta6VehicleCollision
     /// hull isn't grown.
     /// </summary>
     internal static void Rebuild(Gta6Resource resource, byte[] patch, IReadOnlyList<Gta6CollisionMesh> model, List<string> notes, bool physics = true,
-        List<(byte[] Bytes, Action<long> Placed)>? appended = null)
+        List<(byte[] Bytes, Action<long> Placed)>? appended = null, float bigger = 1)
     {
         long composite = CompositeAt(resource);
         if (composite < 0 || model.Count == 0)
@@ -214,7 +214,8 @@ public static class Gta6VehicleCollision
         // lay in each other, and a bump under the nose threw the bonnet open or off and set the engine on fire (2026-12-16).
         // (The chassis box, a bounding volume, still goes face by face onto the outermost of the model's box within 50 cm:
         // the Contender's is 34 cm above the Sierra's roof.)
-        const float Reach = 0.3f, NearReach = 0.1f, BoxReach = 0.5f, Shell = 0.08f;
+        // (On a donor made bigger, see Gta6VehicleResize, all of them as much.)
+        float Reach = 0.3f * bigger, NearReach = 0.1f * bigger, BoxReach = 0.5f * bigger, Shell = 0.08f * bigger;
         var info = PieceInfo(resource, count);
         var meshTriangles = model.Where(m => !m.IsBox).Select(m => (m.Bone, Triangles: Enumerable.Range(0, m.Indices.Length / 3)
             .Select(t => (m.Positions[m.Indices[t * 3]] - polygonShift, m.Positions[m.Indices[t * 3 + 1]] - polygonShift, m.Positions[m.Indices[t * 3 + 2]] - polygonShift)).ToList())).ToList();
@@ -222,11 +223,43 @@ public static class Gta6VehicleCollision
         var ownBox = Centred(model.Where(m => m.IsBox), [], "box").Triangles;
         foreach (var child in children.Where(c => c.Type == GeometryType && RoleOf(info[c.Index]) != Role.Inside))
             targets[child] = Targets(info[child.Index], meshTriangles, modelPolygons, ownBox);
+        // A door whose hinge went far (see MoveHinges): its piece starts on the model's bound of it, not where the donor's
+        // door was, out of the snap's reach (the C2 bus's front leaves' pieces stayed 2 m ahead of them, and its rear door,
+        // on bus2's side door's bone, had none, 2026-12-22).
+        var starts = new Dictionary<Child, Matrix4x4>();
+        foreach (var (child, target) in targets.Where(t => Gta6DoorAxes.IsDoor(info[t.Key.Index].Group)
+            && Vector3.Distance(t.Key.Old.Translation, t.Key.New.Translation) > Reach
+            && meshTriangles.Any(m => m.Bone.Equals(info[t.Key.Index].Group, StringComparison.OrdinalIgnoreCase))))
+            if (Onto(BoxOf(placed[child]), BoxOf(target.SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 }))) is { } start)
+                starts[child] = start;
+        if (starts.Count > 0)
+            notes.Add($"Collision: the pieces of doors moved far put onto the model's: {string.Join(", ", starts.Keys.Select(c => info[c.Index].Group))}.");
+        // A hull longer than the donor's by more than the snap's reach, at either end (the C2 bus is 1.1 m longer behind the wheels
+        // than bus2: its last corners had no collision, 2026-12-22): the donor's pieces that go onto it start stretched to
+        // its ends, from the wheels on, which stay where they are.
+        bool OnHull(Child child) => !starts.ContainsKey(child) && (child.Type == BoxType ? RoleOf(info[child.Index]) == Role.Hull
+            : targets.ContainsKey(child) && (RoleOf(info[child.Index]) == Role.Hull || !meshTriangles.Any(m => m.Bone.Equals(info[child.Index].Group, StringComparison.OrdinalIgnoreCase))));
+        var stretch = LengthStretch.Between(
+            BoxOf(children.Where(c => c.Type == GeometryType && targets.ContainsKey(c) && RoleOf(info[c.Index]) == Role.Hull).SelectMany(c => placed[c])),
+            BoxOf(Targets(new Piece("chassis", false), meshTriangles, modelPolygons, []).SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 })),
+            WheelSpan(OtherPieces(resource, childTable, matrices, info)), Reach);
+        if (stretch != null)
+            notes.Add(FormattableString.Invariant($"Collision: the hull's pieces stretched along to the model's ends (behind {stretch.Back.From:0.00} to {stretch.Back.To:0.00} m, ahead {stretch.Front.From:0.00} to {stretch.Front.To:0.00} m)."));
+        Vector3 Begin(Child child, Vector3 p) => starts.TryGetValue(child, out var start) ? Vector3.Transform(p, start) : stretch != null && OnHull(child) ? stretch.Apply(p) : p;
+        var begun = children.ToDictionary(c => c, c => placed[c].Select(p => Begin(c, p)).ToArray());
+        Vector3[] Start(Child child) => begun[child];
+        // The doors put into the model's ends: a stretched wall stops at their inside (bus2 has no door in its rear, so its
+        // wall there leaves none room: the C2 bus's rear door lay up to 17 cm in it).
+        var endDoors = stretch == null ? [] : starts.Keys.Select(d => BoxOf(targets[d].SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 })))
+            .Where(d => d.High.Y - d.Low.Y < d.High.X - d.Low.X).ToList();
         // What counts as the donor's shell for the outside test: its polygon pieces, not its boxes (bounding volumes, the
         // Contender's 9 cm wider on the right than the left: every right-hand hull piece lay "inside" it and followed other
         // pieces' moves, and the Sierra's collision came out 10 cm narrower on the right, 2026-12-15).
         var donorShell = children.Where(c => c.Type == GeometryType)
-            .SelectMany(c => polygonsOf[c].Select(t => (placed[c][t.A], placed[c][t.B], placed[c][t.C]))).ToList();
+            .SelectMany(c => (starts.ContainsKey(c) ? placed[c] : begun[c]) is var p ? polygonsOf[c].Select(t => (p[t.A], p[t.B], p[t.C])) : []).ToList();
+        // (A piece put onto the model's door is no longer in the donor's: only it itself is in its way.)
+        List<(Vector3, Vector3, Vector3)> ShellOf(Child child, Vector3[] points) =>
+            starts.ContainsKey(child) ? [.. polygonsOf[child].Select(t => (points[t.A], points[t.B], points[t.C]))] : donorShell;
         var (donorLow, donorHigh) = BoxOf(donorTriangles.SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 }));
         var donorMiddle = (donorLow + donorHigh) / 2;
         var anchors = new List<(Vector3 At, Vector3 Move)>();
@@ -235,7 +268,8 @@ public static class Gta6VehicleCollision
         int outer = 0;
         foreach (var child in children.Where(c => c.Type == GeometryType && targets.ContainsKey(c)))
         {
-            var points = placed[child];
+            var points = Start(child);
+            var shell = ShellOf(child, points);
             var normals = new Vector3[points.Length];
             foreach (var (a, b, c) in polygonsOf[child])
             {
@@ -262,13 +296,22 @@ public static class Gta6VehicleCollision
                 var n = Vector3.Normalize(normals[v]);
                 if (sheet ? Vector3.Dot(n, points[v] - donorMiddle) < 0 : volume < 0)
                     n = -n;
-                if (Beyond(points[v] + n * 0.01f, n, donorShell) > Shell)
+                if (Beyond(points[v] + n * 0.01f, n, shell) > Shell)
                     continue;
-                if (Snap(points[v], n, targets[child], Reach, NearReach) is not { } to)
+                // (A stretched piece's end lies level with the model's, where a corner's normal can pass it by: then it goes
+                // where it would have gone unstretched, and that stretched. The C2 bus's whole-length block stayed 25 cm
+                // wide of it at the back.)
+                var to = Snap(points[v], n, targets[child], Reach, NearReach);
+                if (to == null && stretch != null && OnHull(child) && Snap(placed[child][v], n, targets[child], Reach, NearReach) is { } before)
+                    to = stretch.Apply(before);
+                if (to is not { } onto)
                     continue;
-                move[v] = to - points[v];
-                anchors.Add((points[v], to - points[v]));
-                (ownAnchors.TryGetValue(child, out var own) ? own : ownAnchors[child] = []).Add((points[v], to - points[v]));
+                if (points[v] != placed[child][v] && OnHull(child) && !info[child.Index].Slab)
+                    foreach (var door in endDoors.Where(d => polygonsOf[child].Any(t => (t.A == v || t.B == v || t.C == v) && Covers(points[t.A], points[t.B], points[t.C], d))))
+                        onto = InsideOf(onto, door);
+                move[v] = onto - points[v];
+                anchors.Add((points[v], onto - points[v]));
+                (ownAnchors.TryGetValue(child, out var own) ? own : ownAnchors[child] = []).Add((points[v], onto - points[v]));
                 outer++;
             }
         }
@@ -276,7 +319,7 @@ public static class Gta6VehicleCollision
         var faces = new Dictionary<Child, float[]>();
         foreach (var child in children.Where(c => c.Type == BoxType))
         {
-            var (low, high) = BoxOf(placed[child]);
+            var (low, high) = BoxOf(Start(child));
             var middle = (low + high) / 2;
             var face = faces[child] = [low.X, low.Y, low.Z, high.X, high.Y, high.Z];
             for (int f = 0; f < 6; f++)
@@ -322,7 +365,7 @@ public static class Gta6VehicleCollision
             if (child.Type == BoxType)
             {
                 // A box stays a box, about its own middle (the translation follows it).
-                var (oldBoxLow, oldBoxHigh) = BoxOf(placed[child]);
+                var (oldBoxLow, oldBoxHigh) = BoxOf(Start(child));
                 var face = faces[child];
                 float Face(int f, float old) => float.IsNaN(face[f]) ? old + Inner(f < 3 ? oldBoxLow : oldBoxHigh)[f % 3] : face[f];
                 var low = new Vector3(Face(0, oldBoxLow.X), Face(1, oldBoxLow.Y), Face(2, oldBoxLow.Z));
@@ -352,7 +395,7 @@ public static class Gta6VehicleCollision
                 movedVertices += 8;
                 continue;
             }
-            var points = placed[child];
+            var points = Start(child);
             if (!moves.ContainsKey(child))
             {
                 // Inside the body: the donor's shape, where its matrix (MoveHinges) puts it; nothing written.
@@ -364,7 +407,8 @@ public static class Gta6VehicleCollision
             flat += polygonsOf[child].Count(t => Vector3.Cross(moved[t.B] - moved[t.A], moved[t.C] - moved[t.A]).Length() < 1e-6f);
             // The rest copy's points inside the piece move as the vertices around them do (see WriteGeometry).
             Vector3[] inside = child.Rest is { } rest
-                ? [.. rest.Points.Skip(points.Length).Select(v => Vector3.Transform(v, child.Old)).Select(p => Vector3.Transform(p + Inner(p, child), toLocal))]
+                ? [.. rest.Points.Skip(points.Length).Select(v => Begin(child, Vector3.Transform(v, child.Old)))
+                    .Select(p => Vector3.Transform(p + Inner(p, child), toLocal))]
                 : [];
             if (child.Rest != null)
                 rests++;
@@ -372,7 +416,7 @@ public static class Gta6VehicleCollision
         }
         if (flat > 0)
             notes.Add($"Collision: {flat} polygons came out flat (their corners met on the model's surface).");
-        FollowPanels(children, placed, shapes, polygonsOf, info, kept, notes);
+        FollowPanels(children, placed, shapes, polygonsOf, info, kept, [.. starts.Keys], notes);
 
         // What of the model's collision no piece now covers (the Sierra's bed and tailgate: the Contender's are a part of
         // their own, 2026-12-15), added to the hull (see Shells), then what still isn't covered, for the notes.
@@ -456,7 +500,7 @@ public static class Gta6VehicleCollision
     // broke their glass, dropped the AMG One's engine cover and lost the Sierra's windows within seconds of standing
     // still (God Mode off), while those with the donor's collision (copy and bound the same, byte for byte) stood
     // unharmed. Now the copy gets the very bytes the bound gets, its inside points move as the vertices about them do
-    // (Inner), and the quantum and origin cover both. The two clusters' boxes move with their points (each side by its
+    // (Inner), and the quantum and origin cover both. The clusters' boxes move with their points (each side by its
     // points' own move, which keeps the few millimetres they sit off them).
     static (Vector3 Low, Vector3 High) WriteGeometry(Gta6Resource resource, byte[] patch, Child child, Vector3[] local, Vector3[] inside, bool physics,
         List<(int A, int B, int C)> triangles, ShellSet? shells, List<(byte[] Bytes, Action<long> Placed)>? appended)
@@ -589,9 +633,8 @@ public static class Gta6VehicleCollision
                     BinaryPrimitives.WriteUInt32LittleEndian(patch.AsSpan((int)rest.At + 0x10), (uint)copy.Length);
                     BinaryPrimitives.WriteUInt32LittleEndian(patch.AsSpan((int)rest.At + 0x14), (uint)copy.Length);
                 }
-                for (int c = 0; rest.Clusters >= 0 && c < 2; c++)
+                foreach (var (node, _) in Gta6VehicleResize.Clusters(resource, rest.Clusters))
                 {
-                    long node = rest.Clusters + 0x10 + c * 0x60L;
                     long list = resource.PointerAt(node + 0x20);
                     for (int k = 0; list >= 0 && k < resource.U32(node + 0x28); k++)
                         if (resource.U32(list + k * 4L) is var index && index >= vertexCount)
@@ -670,7 +713,7 @@ public static class Gta6VehicleCollision
 
     // The vertices furthest along some direction of an octant (o: bit 0 x negative, bit 1 y, bit 2 z; the order of the
     // octant map's lists), over a fine spread of directions.
-    static IEnumerable<int> Supports(Vector3[] points, int octant)
+    internal static IEnumerable<int> Supports(Vector3[] points, int octant)
     {
         var sign = new Vector3((octant & 1) != 0 ? -1 : 1, (octant & 2) != 0 ? -1 : 1, (octant & 4) != 0 ? -1 : 1);
         var found = new HashSet<int>();
@@ -721,6 +764,91 @@ public static class Gta6VehicleCollision
     internal static Role RoleOf(Piece piece) =>
         piece.Root || piece.Group is "chassis" or "bodyshell" or "chassis_lowlod" or "chassis_dummy" ? Role.Hull
         : PanelBones.Any(b => piece.Group.StartsWith(b, StringComparison.OrdinalIgnoreCase)) ? Role.Panel : Role.Inside;
+
+    /// <summary>
+    /// What takes a door's piece (its box) onto the model's bound of the door: turned a quarter about z when they lie in
+    /// different sides of the vehicle (a side door's piece onto a rear door), its outside out, and stretched to its size.
+    /// Null when they already overlap.
+    /// </summary>
+    internal static Matrix4x4? Onto((Vector3 Low, Vector3 High) piece, (Vector3 Low, Vector3 High) target)
+    {
+        if (piece.Low.X <= target.High.X && target.Low.X <= piece.High.X && piece.Low.Y <= target.High.Y && target.Low.Y <= piece.High.Y
+            && piece.Low.Z <= target.High.Z && target.Low.Z <= piece.High.Z)
+            return null;
+        // The quarter of a turn the box's outside (away from the origin along its thin side) faces: 0 right, 1 ahead, 2 left, 3 back.
+        static int Facing((Vector3 Low, Vector3 High) box)
+        {
+            var (size, middle) = (box.High - box.Low, box.Low + box.High);
+            return size.X <= size.Y ? middle.X >= 0 ? 0 : 2 : middle.Y >= 0 ? 1 : 3;
+        }
+        int quarters = (Facing(target) - Facing(piece) + 4) % 4;
+        Vector3 from = Vector3.Max(piece.High - piece.Low, new Vector3(1e-3f)), to = Vector3.Max(target.High - target.Low, new Vector3(1e-3f));
+        if (quarters % 2 == 1)
+            from = new Vector3(from.Y, from.X, from.Z);
+        return Matrix4x4.CreateTranslation(-(piece.Low + piece.High) / 2) * Matrix4x4.CreateRotationZ(quarters * MathF.PI / 2)
+            * Matrix4x4.CreateScale(to / from) * Matrix4x4.CreateTranslation((target.Low + target.High) / 2);
+    }
+
+    /// <summary>
+    /// Takes the donor's hull pieces to a longer model's ends: what lies behind (or ahead of) the wheels is stretched
+    /// evenly to the model's end, what lies between them stays. Never shorter: a donor's end can be a hitch (the
+    /// Contender's), and a body squeezed by it came out 40 cm short.
+    /// </summary>
+    internal sealed record LengthStretch((float Fixed, float From, float To) Back, (float Fixed, float From, float To) Front)
+    {
+        /// <summary>The stretch from the donor's hull to the model's; null when neither end is more than <paramref name="reach"/> past the donor's.</summary>
+        internal static LengthStretch? Between((Vector3 Low, Vector3 High) donor, (Vector3 Low, Vector3 High) model, (float Low, float High)? span, float reach)
+        {
+            // (A boat has no wheels to stretch from: its hull stays, and what it leaves open is added, see Shells.)
+            if (span is not { } wheels)
+                return null;
+            // (A donor with next to nothing past its wheels has no pieces there to stretch.)
+            float Target(float from, float to, float line, int side) => (to - from) * side > reach && (from - line) * side > reach ? to : from;
+            float back = Target(donor.Low.Y, model.Low.Y, wheels.Low, -1), front = Target(donor.High.Y, model.High.Y, wheels.High, 1);
+            return back == donor.Low.Y && front == donor.High.Y ? null : new((wheels.Low, donor.Low.Y, back), (wheels.High, donor.High.Y, front));
+        }
+
+        internal Vector3 Apply(Vector3 p)
+        {
+            static float Along(float y, (float Fixed, float From, float To) end) => end.Fixed + (y - end.Fixed) * (end.To - end.Fixed) / (end.From - end.Fixed);
+            return p.Y < Back.Fixed && Back.To != Back.From ? p with { Y = Along(p.Y, Back) }
+                : p.Y > Front.Fixed && Front.To != Front.From ? p with { Y = Along(p.Y, Front) } : p;
+        }
+    }
+
+    // Whether a triangle's box, seen along the vehicle, lies over a door's.
+    static bool Covers(Vector3 a, Vector3 b, Vector3 c, (Vector3 Low, Vector3 High) door)
+    {
+        Vector3 low = Vector3.Min(Vector3.Min(a, b), c), high = Vector3.Max(Vector3.Max(a, b), c);
+        return low.X < door.High.X && high.X > door.Low.X && low.Z < door.High.Z && high.Z > door.Low.Z;
+    }
+
+    /// <summary>A point of a wall over a door in the vehicle's front or rear, taken back to the door's inside when it lies past it.</summary>
+    internal static Vector3 InsideOf(Vector3 p, (Vector3 Low, Vector3 High) door) =>
+        p with { Y = door.Low.Y + door.High.Y < 0 ? MathF.Max(p.Y, door.High.Y) : MathF.Min(p.Y, door.Low.Y) };
+
+    /// <summary>
+    /// Where the wheels end behind and ahead, of the pieces that are neither polygons nor boxes; null for a vehicle without
+    /// wheels. By their bones: calder's glass and hull are such pieces too, up to 40 cm from its bow, mammatus' lamps
+    /// lie a metre behind its hull, and helicopters' rotors are discs like wheels.
+    /// </summary>
+    internal static (float Low, float High)? WheelSpan(IEnumerable<(string Group, float Low, float High)> pieces)
+    {
+        var wheels = pieces.Where(p => p.Group.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase)).ToList();
+        return wheels.Count == 0 ? null : (wheels.Min(w => w.Low), wheels.Max(w => w.High));
+    }
+
+    static IEnumerable<(string Group, float Low, float High)> OtherPieces(Gta6Resource resource, long childTable, long matrices, Piece[] info)
+    {
+        for (int i = 0; i < info.Length; i++)
+        {
+            long at = resource.PointerAt(childTable + i * 8L);
+            if (at < 0 || resource.U8(at + 0x10) is GeometryType or BoxType)
+                continue;
+            var (low, high) = Placed(Vec(resource.Slice(at + 0x30, 12)), Vec(resource.Slice(at + 0x20, 12)), Matrix(resource.Slice(matrices + i * 64L, 64)));
+            yield return (info[i].Group, low.Y, high.Y);
+        }
+    }
 
     // The part of the model's collision a hull or panel piece goes onto: a panel onto the model's bounds of its own bone
     // (the bonnet onto the model's bonnet: of all of it, the S500's bonnet took the windscreen and roof for its own); the
@@ -789,12 +917,14 @@ public static class Gta6VehicleCollision
     // the V-Class, whose tailgate is 25 cm further forward: the model's boot lay 16 cm in it (the donor's 1 cm), its rear
     // window 7, and the box reached 9 cm out past the boot's collision. A knock that loosened the tailgate was an impact
     // between them (the rear window broke, 2026-12-16). Following the boot, the box ends where the model's load space
-    // does; an engine block under a lowered bonnet likewise.
+    // does; an engine block under a lowered bonnet likewise. A door put somewhere else (<elsewhere>) dents nothing where it
+    // was: the C2 bus's front leaves, 2.7 m further back, twisted its cargo_volume, which then left its bonnet and boot
+    // without a piece (2026-12-22).
     static void FollowPanels(List<Child> children, Dictionary<Child, Vector3[]> donor, Dictionary<Child, (Vector3[] Moved, Vector3[] Local, Vector3[] Inside)> port,
-        Dictionary<Child, List<(int A, int B, int C)>> polygonsOf, Piece[] info, HashSet<Child> kept, List<string> notes)
+        Dictionary<Child, List<(int A, int B, int C)>> polygonsOf, Piece[] info, HashSet<Child> kept, HashSet<Child> elsewhere, List<string> notes)
     {
         const float Full = 0.05f, Fade = 0.25f, Worse = 0.02f;
-        var panels = children.Where(c => c.Type == GeometryType && port.ContainsKey(c) && !kept.Contains(c) && !info[c.Index].Slab
+        var panels = children.Where(c => c.Type == GeometryType && port.ContainsKey(c) && !kept.Contains(c) && !elsewhere.Contains(c) && !info[c.Index].Slab
             && RoleOf(info[c.Index]) == Role.Panel).ToList();
         var lines = new List<string>();
         foreach (var piece in children.Where(c => c.Type == GeometryType && kept.Contains(c) && !info[c.Index].Slab && RoleOf(info[c.Index]) == Role.Inside).ToList())
@@ -864,21 +994,21 @@ public static class Gta6VehicleCollision
     static Piece[] PieceInfo(Gta6Resource resource, int count)
     {
         var result = Enumerable.Range(0, count).Select(_ => new Piece("", false)).ToArray();
-        long records = resource.PointerAt(0x28), groups = resource.PointerAt(0x20), drawable = resource.PointerAt(0x18);
+        long groups = resource.PointerAt(0x20), drawable = resource.PointerAt(0x18);
+        var records = Gta6VehicleResize.RecordsByChild(resource);
         long skeletonAt = drawable < 0 ? -1 : resource.PointerAt(drawable + 0x18);
         var names = skeletonAt < 0 ? [] : Gta6Skeleton.Read(resource, skeletonAt).Bones.Where(b => b.Name.Length > 0).GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First().Name);
         long childTable = resource.PointerAt(CompositeAt(resource) + 0x70);
         for (int i = 0; i < count; i++)
         {
             string group = "";
-            if (records >= 0 && groups >= 0 && i < resource.U16(0x36))
-                group = names.GetValueOrDefault(resource.U32(groups + resource.U16(records + i * 0x50L + 0x48) * 0x70L + 8)) ?? "";
+            if (groups >= 0 && records.TryGetValue(i, out var record))
+                group = names.GetValueOrDefault(resource.U32(groups + record.Group * 0x70L + 8)) ?? "";
             long bound = resource.PointerAt(childTable + i * 8L);
             bool slab = false;
             if (bound >= 0 && resource.U8(bound + 0x10) == GeometryType && resource.PointerAt(bound + 0xF0) is var materials and >= 0 && resource.U32(bound + 0x120) is var materialCount and > 0 and < 64)
                 slab = Enumerable.Range(0, (int)materialCount).All(m => (resource.U32(materials + m * 8L) & 0xFFFF) == SlabMaterial);
-            bool root = records >= 0 && groups >= 0 && i < resource.U16(0x36)
-                && resource.U16(groups + resource.U16(records + i * 0x50L + 0x48) * 0x70L + 0x16) == 0xFFFF;
+            bool root = groups >= 0 && records.TryGetValue(i, out record) && resource.U16(groups + record.Group * 0x70L + 0x16) == 0xFFFF;
             result[i] = new Piece(group, slab, root);
         }
         return result;
@@ -932,9 +1062,9 @@ public static class Gta6VehicleCollision
         }
 
         // The hull: the root group's biggest geometry that isn't the slab.
-        long records = resource.PointerAt(0x28), groups = resource.PointerAt(0x20);
-        bool InRoot(Child c) => records >= 0 && groups >= 0 && c.Index < resource.U16(0x36)
-            && resource.U16(groups + resource.U16(records + c.Index * 0x50L + 0x48) * 0x70L + 0x16) == 0xFFFF;
+        long groups = resource.PointerAt(0x20);
+        var records = Gta6VehicleResize.RecordsByChild(resource);
+        bool InRoot(Child c) => groups >= 0 && records.TryGetValue(c.Index, out var record) && resource.U16(groups + record.Group * 0x70L + 0x16) == 0xFFFF;
         var hull = geometry.Where(c => InRoot(c) && !info[c.Index].Slab).MaxBy(c => c.Vertices.Length);
         var donorBones = info.Select(p => p.Group).Where(g => g.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         long drawable = resource.PointerAt(0x18), skeletonAt = drawable < 0 ? -1 : resource.PointerAt(drawable + 0x18);
@@ -1129,14 +1259,11 @@ public static class Gta6VehicleCollision
         return (float)(total / (4 * Math.PI));
     }
 
-    // A rest copy's two clusters (see the remarks): each box moved side by side as its points moved.
+    // A rest copy's clusters (see the remarks): each box moved side by side as its points moved.
     static void MoveClusters(Gta6Resource resource, byte[] patch, Rest rest, Vector3[] now)
     {
-        if (rest.Clusters < 0)
-            return;
-        for (int c = 0; c < 2; c++)
+        foreach (var (node, c) in Gta6VehicleResize.Clusters(resource, rest.Clusters))
         {
-            long node = rest.Clusters + 0x10 + c * 0x60L;
             long list = resource.PointerAt(node + 0x20);
             int count = (int)resource.U32(node + 0x28);
             if (resource.U32(node + 0xC) != c || list < 0 || count == 0)
@@ -1156,14 +1283,8 @@ public static class Gta6VehicleCollision
     }
 
     // The fragment's record of a composite child (fragType +28, 0x50 each; see the remarks), or null when it isn't there.
-    static long? FragmentChild(Gta6Resource resource, Child child)
-    {
-        long records = resource.PointerAt(0x28);
-        if (records < 0 || child.Index >= resource.U16(0x36))
-            return null;
-        long record = records + child.Index * 0x50L;
-        return resource.PointerAt(record + 0x30) == child.At ? record : null;
-    }
+    static long? FragmentChild(Gta6Resource resource, Child child) =>
+        Gta6VehicleResize.RecordsByChild(resource).TryGetValue(child.Index, out var record) && record.Shape == child.At ? record.At : null;
 
     // The masses' inertia, which the fragment keeps besides the bounds' inertia per unit mass (+60): each child record's
     // (+20, times its mass +2C) and the body archetype's (fragType +10: +40 and its inverse +50, the composite's times the
@@ -1425,17 +1546,17 @@ public static class Gta6VehicleCollision
         var skeleton = Gta6Skeleton.Read(resource, skeletonAt);
         var boneNames = skeleton.Bones.Where(b => b.Name.Length > 0).GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First().Name);
         Vector3 At(long offset) => Vec(resource.Slice(offset, 12));
-        long groups = resource.PointerAt(0x20), records = resource.PointerAt(0x28);
-        int groupCount = resource.U16(0x34), childCount = resource.U16(0x36);
-        if (groups < 0 || records < 0)
+        long groups = resource.PointerAt(0x20);
+        int groupCount = resource.U16(0x34);
+        var records = Gta6VehicleResize.RecordsByChild(resource);
+        if (groups < 0)
             return result;
         long childTable = resource.PointerAt(composite + 0x70), matrices = resource.PointerAt(composite + 0x78);
-        int count = Math.Min(resource.U16(composite + 0x98), childCount);
+        int count = resource.U16(composite + 0x98);
         for (int i = 0; i < count; i++)
         {
             long bound = resource.PointerAt(childTable + i * 8L);
-            int group = resource.U16(records + i * 0x50L + 0x48);
-            if (bound < 0 || group >= groupCount || boneNames.GetValueOrDefault(resource.U32(groups + group * 0x70L + 8)) is not { } name)
+            if (bound < 0 || !records.TryGetValue(i, out var record) || record.Group is var group && group >= groupCount || boneNames.GetValueOrDefault(resource.U32(groups + group * 0x70L + 8)) is not { } name)
                 continue;
             var (low, high) = Placed(At(bound + 0x30), At(bound + 0x20), Matrix(resource.Slice(matrices + i * 64L, 64)));
             result[name] = result.TryGetValue(name, out var box) ? (Vector3.Min(box.Low, low), Vector3.Max(box.High, high)) : (low, high);
@@ -1459,8 +1580,9 @@ public static class Gta6VehicleCollision
         long archetype = resource.PointerAt(0x10);
         yield return $"archetype +{archetype:X}: mass {F(resource.F32(archetype + 0x4C))} inertia {V(At(archetype + 0x40))}; composite +{composite:X}: inertia per kg {V(At(composite + 0x60))} volume {F(resource.F32(composite + 0x6C))} cg {V(At(composite + 0x50))}";
 
-        long groups = resource.PointerAt(0x20), records = resource.PointerAt(0x28);
-        int groupCount = resource.U16(0x34), childCount = resource.U16(0x36);
+        long groups = resource.PointerAt(0x20);
+        int groupCount = resource.U16(0x34);
+        var records = Gta6VehicleResize.RecordsByChild(resource);
         var groupOf = new Dictionary<int, string>();
         for (int g = 0; groups >= 0 && g < groupCount; g++)
         {
@@ -1483,10 +1605,9 @@ public static class Gta6VehicleCollision
             var matrix = Matrix(resource.Slice(matrices + i * 64L, 64));
             var (low, high) = Placed(At(bound + 0x30), At(bound + 0x20), matrix);
             string line = $"child {i,2} {(type == GeometryType ? "geometry" : type == BoxType ? "box" : type == 8 ? "disc" : $"type {type}"),-8}";
-            if (records >= 0 && i < childCount)
+            if (records.TryGetValue(i, out var recorded))
             {
-                long record = records + i * 0x50L;
-                int group = resource.U16(record + 0x48);
+                var (record, _, group, _) = recorded;
                 var inertia = At(record + 0x20);
                 float mass = resource.F32(record + 0x2C);
                 line += $" group {group,2} {groupOf.GetValueOrDefault(group, "?"),-22} mass {F(mass)} inertia {V(inertia)}" +

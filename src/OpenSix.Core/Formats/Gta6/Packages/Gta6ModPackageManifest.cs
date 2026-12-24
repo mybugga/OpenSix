@@ -17,6 +17,7 @@ public abstract record Gta6ModPackageItem
         ("ped", typeof(Gta6PackagePedItem)),
         ("vehicle", typeof(Gta6PackageVehicleItem)),
         ("animation", typeof(Gta6PackageAnimationItem)),
+        ("particles", typeof(Gta6PackageParticlesItem)),
         ("asset", typeof(Gta6PackageAssetItem)),
         ("sounds", typeof(Gta6PackageSoundsItem)),
         ("replace", typeof(Gta6PackageReplaceItem)),
@@ -96,6 +97,27 @@ public sealed record Gta6PackageAnimationItem(string Dictionary, string File, ul
     }
 
     public override string Describe() => $"animation dictionary {Dictionary} ({Clips?.Count ?? 0} clips)";
+}
+
+/// <summary>
+/// An addon particle dictionary (<c>.zpt</c>, as <c>particle-make --out</c> writes it) with its page flags, added to
+/// <c>data.rpf</c> with its effects listed in the in-game menu as <paramref name="Label"/> (null: the dictionary's name).
+/// </summary>
+public sealed record Gta6PackageParticlesItem(string Dictionary, string File, ulong Flags, string? Label = null) : Gta6ModPackageItem
+{
+    public override IEnumerable<string> PackageFiles() => [File];
+
+    public override IEnumerable<string> Problems()
+    {
+        foreach (string problem in Required("dictionary", Dictionary).Concat(FileProblems("file", File, ".zpt")))
+            yield return problem;
+        if (!string.IsNullOrEmpty(Dictionary) && !Gta6ParticleAddon.IsName(Dictionary))
+            yield return $"dictionary \"{Dictionary}\" must be up to 64 lower case letters, digits and underscores";
+        if (Flags == 0)
+            yield return "flags (the dictionary's page flags) are missing";
+    }
+
+    public override string Describe() => $"particle effects {Dictionary}";
 }
 
 /// <summary>
@@ -237,6 +259,8 @@ public sealed class Gta6ModPackageManifest
             problems.Add($"Two ASI files are named {name.Key}.");
         foreach (var dictionary in Items.OfType<Gta6PackageAnimationItem>().GroupBy(item => item.Dictionary).Where(group => group.Count() > 1))
             problems.Add($"Two animation items add {dictionary.Key}.");
+        foreach (var dictionary in Items.OfType<Gta6PackageParticlesItem>().GroupBy(item => item.Dictionary).Where(group => group.Count() > 1))
+            problems.Add($"Two particles items add {dictionary.Key}.");
         return problems;
     }
 }

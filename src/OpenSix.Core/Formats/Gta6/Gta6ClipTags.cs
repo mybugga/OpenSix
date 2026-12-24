@@ -29,18 +29,19 @@ public sealed record Gta6ClipTagList(IReadOnlyList<Gta6ClipTag> Items)
     }
 
     /// <summary>
-    /// A relative array (16 bytes): <c>u32 count, u32 capacity, u32 offset of the first element from +8, u32 0</c>; an empty
-    /// array stores offset 1. Returns the first element's offset, -1 when empty.
+    /// A relative array (16 bytes): <c>u32 count, u32 capacity, i64 offset of the first element from +8</c>; an empty array
+    /// stores offset 1. The offset is negative when items share an earlier item's attributes (bit 31 of the capacity then
+    /// says the array is not the item's own). Returns the first element's offset, -1 when empty.
     /// </summary>
     internal static long RelativeArray(Gta6Resource resource, long offset, out int count)
     {
-        uint items = resource.U32(offset), capacity = resource.U32(offset + 4), relative = resource.U32(offset + 8);
+        uint items = resource.U32(offset), capacity = resource.U32(offset + 4) & 0x7FFFFFFF;
         if (items > capacity || items > 0x10000)
             throw new InvalidDataException("A GTA VI relative array's count exceeds its capacity.");
         count = (int)items;
         if (items == 0)
             return -1;
-        long target = offset + 8 + relative;
+        long target = offset + 8 + (int)resource.U32(offset + 8);
         resource.Slice(target, 4);
         return target;
     }
@@ -66,12 +67,12 @@ public sealed record Gta6ClipTagList(IReadOnlyList<Gta6ClipTag> Items)
 public sealed record Gta6ClipTag(ushort Kind, uint Signature, uint Name, float Start, float End, IReadOnlyList<Gta6ClipAttribute> Attributes)
 {
     // Item: +00 16 bytes of 0, +10 relative array of simple attributes (12 bytes each), +20 relative array of large
-    // attributes, +30 container*, +38 u16 kind, u16 0xFFFF, +3C u32 signature, +40 u32 name, +44 u32 0; tags: +48 f32 start,
+    // attributes, +30 container*, +38 u16 kind, +3A u16 the tag's index (0xFFFF for properties), +3C u32 signature, +40 u32 name, +44 u32 0; tags: +48 f32 start,
     // +4C f32 end.
     internal static Gta6ClipTag Read(Gta6Resource resource, long offset)
     {
         ushort kind = resource.U16(offset + 0x38);
-        if (kind is not (Gta6ClipTagList.PropertyKind or Gta6ClipTagList.TagKind) || resource.U16(offset + 0x3A) != 0xFFFF)
+        if (kind is not (Gta6ClipTagList.PropertyKind or Gta6ClipTagList.TagKind))
             throw new InvalidDataException($"GTA VI tag kind {kind} is not known.");
         var attributes = Gta6ClipAttribute.ReadArrays(resource, offset + 0x10, 0);
         bool tag = kind == Gta6ClipTagList.TagKind;

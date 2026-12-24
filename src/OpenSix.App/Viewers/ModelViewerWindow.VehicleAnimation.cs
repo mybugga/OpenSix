@@ -149,7 +149,8 @@ public partial class ModelViewerWindow
         public void Apply(float elapsed)
         {
             long start = ViewerTiming.Start();
-            Reader?.Invoke(elapsed, pose.BeginPose());
+            var local = pose.BeginPose();
+            Reader?.Invoke(elapsed, local);
             pose.Update();
             long sampled = ViewerTiming.Start();
             var deltas = pose.Deltas;

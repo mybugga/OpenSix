@@ -404,7 +404,7 @@ public static class Gta6AnimationReaders
                     poses[f] = pose;
                 }
                 string name = group.Count == 1 && segments.Count > 1 ? $"{clip.Name}_{group[0].PartIndex}" : clip.Name;
-                sources.Add(new Gta6AnimationSource(name, names, parents, rest, poses, rate, YUp: false));
+                sources.Add(new Gta6AnimationSource(name, names, parents, rest, poses, rate, YUp: false) { FacesForward = true });
             }
         }
         return sources.Count > 0 ? sources : throw new InvalidDataException(

@@ -47,6 +47,21 @@ public sealed record Gta6VehiclePart(string Bone, string Object, string Material
     /// <summary>Whether the part is a livery over the paint (see <see cref="Livery"/>).</summary>
     public bool IsLivery => Livery != null && Category == Decal;
 
+    /// <summary>Which of the model's maps gives the part plain colours, one a triangle, where the body can't draw the map (see <see cref="Gta6VehicleColours"/>).</summary>
+    public Gta6PlainColours Plain { get; init; }
+
+    /// <summary>
+    /// What the part was before it took plain colours or trim for want of a shader with colour maps: it keeps that kind's
+    /// model of the body (see <see cref="Gta6VehicleBody.HomePart"/>), as the close body has it there.
+    /// </summary>
+    public string? PlainOf { get; init; }
+
+    /// <summary>The material ID of the part's plain colour; -1 for none.</summary>
+    public int ColourId { get; init; } = -1;
+
+    /// <summary>The colour of the glass of a lens the port made for a lamp (see <see cref="Gta6VehicleLampLenses"/>); clear for the model's own, which take the donor's.</summary>
+    internal Gta6VehicleLampLenses.Look Tint { get; init; }
+
     /// <summary>Whether a part of an emissive shader is a lamp that never lights here (see <see cref="Gta6VehicleBody.UnlitMirrorLamps"/>).</summary>
     public bool Unlit { get; init; }
 
@@ -192,7 +207,7 @@ public sealed record Gta6VehicleTextures(string Name, byte[] Bgra, int Width, in
     }
 
     // A texture without its `skip` largest levels.
-    static Texture Skipped(Texture full, int skip)
+    internal static Texture Skipped(Texture full, int skip)
     {
         skip = Math.Clamp(skip, 0, full.Levels - 1);
         if (skip == 0)
@@ -511,7 +526,8 @@ internal sealed class Gta6VehicleGlow
 /// <see cref="Gta6VehicleRegistry.MoveLights"/>).
 /// </summary>
 public sealed record Gta6VehicleBodyResult(byte[] Data, ulong Flags, int Vertices, int Triangles, IReadOnlyList<string> Notes,
-    IReadOnlyDictionary<string, Vector3>? LampTargets = null, IReadOnlyDictionary<string, Vector3>? LampMoves = null);
+    IReadOnlyDictionary<string, Vector3>? LampTargets = null, IReadOnlyDictionary<string, Vector3>? LampMoves = null,
+    IReadOnlyDictionary<string, int>? BreakableParts = null, IReadOnlyDictionary<string, int>? RoleParts = null, IReadOnlySet<uint>? LampPrograms = null);
 
 /// <summary>
 /// Puts a GTA V vehicle's body into a GTA VI vehicle body resource (a donor's <c>&lt;name&gt;.zft</c>, <c>_hi</c> or
@@ -524,7 +540,7 @@ public sealed record Gta6VehicleBodyResult(byte[] Data, ulong Flags, int Vertice
 /// are bone indices, and a bit mask of the bones it uses at +28. Geometries are given another shader only when they share
 /// that shader's vertex layout (the stream header lists the streams in the shader's input order).
 /// </remarks>
-public static class Gta6VehicleBody
+public static partial class Gta6VehicleBody
 {
     const int MaxVertices = 60000;
     // A meshlet keeps its first triangle in 16 bits: a geometry of more triangles drew wrong ones past it.
@@ -657,6 +673,39 @@ public static class Gta6VehicleBody
         if (!roles.ContainsKey(Gta6VehiclePart.Lens) && roles.TryGetValue(Gta6VehiclePart.Glass, out int windows)) roles[Gta6VehiclePart.Lens] = windows;
         notes?.Add("Donor shaders: " + string.Join(", ", roles.Select(r => $"{r.Key} {r.Value} ({template.Shaders[r.Value].NameHash:X8})")));
         return roles;
+    }
+
+    /// <summary>A shader of the donor's that can draw the textured parts (see <see cref="BestTextured"/>).</summary>
+    internal readonly record struct TexturedCandidate(int Shader, uint Program, bool Opaque, bool Dials, int Inside, int Body);
+
+    /// <summary>
+    /// The shader for the textured parts, -1 without one: of the opaque pass, not the live dials', of the game's own textured
+    /// program (any of them on a far body), then the one that draws most of the cab's inside, then of the body.
+    /// </summary>
+    internal static int BestTextured(IEnumerable<TexturedCandidate> candidates, bool isFarBody) =>
+        candidates.OrderByDescending(c => c.Opaque).ThenBy(c => c.Dials).ThenByDescending(c => isFarBody || c.Program == TexturedProgram).ThenByDescending(c => c.Inside)
+            .ThenByDescending(c => c.Body).Select(c => c.Shader).DefaultIfEmpty(-1).First();
+
+    internal readonly record struct LampCandidate(int Shader, uint Program, int Vertices);
+
+    /// <summary>
+    /// The shader for a lamp's parts among those the donor draws its bone with, -1 without one: the one that draws most of it.
+    /// A middle body takes one of <see cref="LampTexturedProgram"/> only when the close body's lamps have it too
+    /// (<paramref name="closeLamps"/>, null for the other bodies): every vehicle seen in game with it in the middle body alone
+    /// lost its parts drawn with one of the two textured programs (the Ferrari from 9 m on, by two indicators; the old
+    /// flatbed's chassis), every one with it in both bodies or in neither was whole (2026-12-24).
+    /// </summary>
+    internal static int BestLamp(IEnumerable<LampCandidate> candidates, IReadOnlySet<uint>? closeLamps) =>
+        candidates.Where(c => c.Program != LampTexturedProgram || closeLamps?.Contains(c.Program) != false)
+            .OrderByDescending(c => c.Vertices).Select(c => c.Shader).DefaultIfEmpty(-1).First();
+
+    // Whether a record of the lens program tints its glass by the vertices' material ID: 1 at +140 of its values in every
+    // record of the red and amber lenses compared, 0 in the clear covers over some of them.
+    static bool IsTintedLens(Gta6Resource resource, long record)
+    {
+        const int Tint = 0x140;
+        long values = resource.PointerAt(record + 0x08), pointers = resource.PointerAt(record + 0x10);
+        return values >= 0 && pointers - values >= Tint + 4 && BitConverter.UInt32BitsToSingle(resource.U32(values + Tint)) == 1;
     }
 
     static string BoneRole(string name)
@@ -1218,6 +1267,13 @@ public static class Gta6VehicleBody
     const uint DecalProgram = 0x412DA645;
     const byte ClearAlpha = 4;
 
+    // GTA VI's own textured vehicle program. 29648098 also takes a colour, a normal and a specular map, but what it draws on
+    // a middle body's first level isn't there in game (biff_mid, 15 to 30 m: the flatbed lost its chassis, tanks, stacks and
+    // door frames, 2026-12-24). On a far body it is (jet's, the 747).
+    internal const uint TexturedProgram = 0x5A693BBE;
+    // The program some donors draw their tail lights with (the italirsx, the zorrusso) or their daytime lights (the buffalo6).
+    internal const uint LampTexturedProgram = 0x29648098;
+
     // A decal part without the triangles under which the decal map is clear all over: every map pixel whose middle lies
     // within 1.5 pixels of the triangle (in the map's coordinates) is looked at.
     internal static Gta6VehiclePart WithoutClearTriangles(Gta6VehiclePart part, (byte[] Bgra, int Width, int Height) map)
@@ -1288,7 +1344,7 @@ public static class Gta6VehicleBody
     }
 
     // The heaviest bone of each vertex (skeleton index), -1 when the geometry has no blend data.
-    static int[] VertexBones(DrawableGeometry geometry)
+    internal static int[] VertexBones(DrawableGeometry geometry)
     {
         var result = new int[geometry.VertexCount];
         int weights = geometry.OffsetOf(1), slots = geometry.OffsetOf(2);
@@ -1447,6 +1503,11 @@ public static class Gta6VehicleBody
             : name == l || name.StartsWith(l, StringComparison.Ordinal) && name.Length > l.Length && (char.IsDigit(name[l.Length]) || name[l.Length] == '_'));
     }
 
+    // A bone the vehicle's light table has glow points for: a lamp's, or an aircraft's lights (mammatus's strobelight_2 and
+    // navlight_ls on its wing tips, whose points stayed there while their bones went to the model's, 2026-12-21).
+    internal static bool HasGlowPoints(string name) => IsLampName(name)
+        || new[] { "strobe", "navlight", "siren", "beacon", "taxilight" }.Any(light => name.StartsWith(light, StringComparison.Ordinal));
+
     // Where each donor bone's own geometry is (its vertices' middle, most detailed level), else the bone itself.
     static Dictionary<int, Vector3> BonePlaces(Gta6Drawable template, Gta6Skeleton skeleton)
     {
@@ -1474,7 +1535,8 @@ public static class Gta6VehicleBody
     // Returns the bones moved (with what hangs under them) and by how much.
     static List<(List<Gta6Bone> Roots, Vector3 Delta)> MoveHinges(Gta6Resource resource, byte[] patch, long drawable, Gta6Skeleton skeleton,
         IReadOnlyDictionary<string, Vector3>? modelBones, Gta6VehicleFit? fit, List<string> notes, IReadOnlyDictionary<string, Vector3>? modelHinges = null,
-        (IReadOnlyList<Gta6VehiclePart> Parts, IReadOnlyDictionary<string, Vector3[]>? Axes, bool Plane)? aircraft = null, bool boat = false)
+        (IReadOnlyList<Gta6VehiclePart> Parts, IReadOnlyDictionary<string, Vector3[]>? Axes, bool Plane)? aircraft = null, bool boat = false, float reach = 1,
+        IReadOnlyDictionary<string, Vector3[]>? doorAxes = null, Vector3? seatAt = null)
     {
         var plane = aircraft is { Plane: true } ? aircraft : null;
         var result = new List<(List<Gta6Bone> Roots, Vector3 Delta)>();
@@ -1486,6 +1548,7 @@ public static class Gta6VehicleBody
             return result;
         var global = skeleton.ToSkeleton();
         var moved = new List<string>();
+        var donorDoors = plane == null && aircraft == null && !boat ? DonorDoors(resource, drawable, skeleton, global) : [];
         foreach (string panel in new[] { "door_dside_f", "door_dside_r", "door_pside_f", "door_pside_r", "bonnet", "boot" })
         {
             var bone = skeleton.Bones.FirstOrDefault(b => string.Equals(b.Name, panel, StringComparison.OrdinalIgnoreCase));
@@ -1504,13 +1567,22 @@ public static class Gta6VehicleBody
                 if (delta.Length() > TurnedHingeReach)
                     notes.Add(FormattableString.Invariant($"Doors: {panel} opens as a {Gta6DoorAxes.Name(modelAxis)} door on the model, but its hinge is {delta.Length() * 100:0} cm from {hinge.Name}'s: left as the donor's (it opens as the donor's does)."));
                 else
-                    moved.Add(TurnDoor(resource, patch, bones, inverse, locals, skeleton, global, bone, hinge, delta, donorAxis, axis));
+                    moved.Add(TurnDoor(resource, patch, bones, inverse, locals, skeleton, global, bone, hinge, delta, donorAxis, axis,
+                        AboutUpright(modelAxis, doorAxes != null && doorAxes.TryGetValue(panel, out var own) ? own : null)));
                 continue;
             }
             // (A plane's doors as far as its cockpit: the Cessna 182's are 1.35 m behind mammatus's, as its seats are, and
             // swung about mammatus's hinges they would fly off the cabin, 2026-12-16.)
-            if (delta.Length() < 0.01f || delta.Length() > (plane != null ? CabinReach : 0.5f))
+            if (delta.Length() < 0.01f)
                 continue;
+            if (!HingeMoves(panel, global.Bones[bone.Index].Global.Translation, delta, plane != null ? CabinReach * reach : null,
+                modelHinges != null && modelHinges.TryGetValue(panel, out var opens) && donorDoors.TryGetValue(panel, out var donorDoor) && donorDoor.Turn != 0
+                    && donorDoor.Turn == MathF.Sign(opens.Z)))
+            {
+                if (panel.StartsWith("door_", StringComparison.Ordinal))
+                    notes.Add(FormattableString.Invariant($"WARNING: Doors: {panel}'s hinge is {delta.Length() * 100:0} cm from the model's: left as the donor's (the door opens away from its opening)."));
+                continue;
+            }
             // With it its lock on the body (bonnet_lock, a child of the chassis): the bonnet's latch closes on it, and left
             // behind it let the bonnet spring open at the first knock.
             var roots = skeleton.Bones.Where(b => b.Index == hinge.Index || b.Parent == hinge.Parent && b.Name.StartsWith(panel + "_", StringComparison.OrdinalIgnoreCase)
@@ -1536,7 +1608,7 @@ public static class Gta6VehicleBody
                 if (wanted is not { } to)
                     continue;
                 var delta = to - global.Bones[bone.Index].Global.Translation;
-                if (delta.Length() < 0.01f || delta.Length() > ExhaustReach || bone.Parent >= 0 && global.Bones[bone.Parent].Global.GetRotationIdentityError() > 1e-4f)
+                if (delta.Length() < 0.01f || delta.Length() > ExhaustReach * reach || bone.Parent >= 0 && global.Bones[bone.Parent].Global.GetRotationIdentityError() > 1e-4f)
                     continue;
                 var roots = new List<Gta6Bone> { bone };
                 int copies = MoveBones(resource, patch, bones, inverse, locals, skeleton, global, roots, delta);
@@ -1551,7 +1623,7 @@ public static class Gta6VehicleBody
             var delta = (fit?.Apply(wanted) ?? wanted) - global.Bones[bone.Index].Global.Translation;
             if (delta.Length() < 0.01f)
                 continue;
-            if (delta.Length() > RotorReach || bone.Parent >= 0 && global.Bones[bone.Parent].Global.GetRotationIdentityError() > 1e-4f)
+            if (delta.Length() > RotorReach * reach || bone.Parent >= 0 && global.Bones[bone.Parent].Global.GetRotationIdentityError() > 1e-4f)
             {
                 notes.Add(FormattableString.Invariant($"Rotors: {rotor}'s hub is {delta.Length() * 100:0} cm from the model's: left as the donor's."));
                 continue;
@@ -1571,7 +1643,7 @@ public static class Gta6VehicleBody
         // about its own hinge there.
         var (planeParts, modelAxes, _) = plane ?? ([], null, false);
         // (Further on a big plane: the 747's ailerons' hinge lines are 1.7 m from jet2's at its fit, 2026-12-17.)
-        float surfaceReach = Math.Max(SurfaceReach, SurfaceReachShare * (planeParts.Count > 0 ? planeParts.SelectMany(p => p.Positions).Select(p => MathF.Abs(p.X)).DefaultIfEmpty(0).Max() : 0));
+        float surfaceReach = Math.Max(SurfaceReach * reach, SurfaceReachShare * (planeParts.Count > 0 ? planeParts.SelectMany(p => p.Positions).Select(p => MathF.Abs(p.X)).DefaultIfEmpty(0).Max() : 0));
         foreach (var bone in plane != null ? skeleton.Bones.Where(b => PlaneAxis(b.Name) >= 0) : [])
         {
             if (!modelBones.TryGetValue(bone.Name, out var wanted))
@@ -1693,7 +1765,7 @@ public static class Gta6VehicleBody
             var roots = skeleton.Bones.Where(b => b.Parent >= 0 && (string.Equals(skeleton.Bones[b.Parent].Name, "interior", StringComparison.OrdinalIgnoreCase)
                 && CockpitBone(b.Name) || b.Name.Equals("interiorlight", StringComparison.OrdinalIgnoreCase))
                 && global.Bones[b.Parent].Global.GetRotationIdentityError() <= 1e-4f).ToList();
-            if (delta.Length() > CabinReach)
+            if (delta.Length() > CabinReach * reach)
                 notes.Add(FormattableString.Invariant($"Plane: the pilot's seat is {delta.Length() * 100:0} cm from the model's: the cockpit is left as the donor's."));
             else if (delta.Length() >= 0.05f && roots.Count > 0 && roots.Any(r => IsUnder(skeleton, seat.Index, r.Index)))
             {
@@ -1706,6 +1778,7 @@ public static class Gta6VehicleBody
         // C2 school bus, a hooded bus on coach, a flat-fronted one with its driver over the front axle, sat its driver on the
         // hood in front of the windscreen. Each moves from its highest bone that carries no other seat.
         if (plane == null && aircraft == null && !boat)
+        {
             foreach (string place in new[] { "seat_dside_f", "steeringwheel" })
             {
                 var bone = skeleton.Bones.FirstOrDefault(b => string.Equals(b.Name, place, StringComparison.OrdinalIgnoreCase));
@@ -1716,21 +1789,88 @@ public static class Gta6VehicleBody
                     continue;
                 var root = bone;
                 while (root.Parent > 0 && skeleton.Bones[root.Parent] is var up
-                    && !skeleton.Bones.Any(b => b.Index != bone.Index && b.Name.StartsWith("seat_", StringComparison.OrdinalIgnoreCase) && IsUnder(skeleton, b.Index, up.Index) && !IsUnder(skeleton, b.Index, bone.Index)))
+                    && !skeleton.Bones.Any(b => b.Index != bone.Index && IsOccupantSeat(b.Name) && IsUnder(skeleton, b.Index, up.Index) && !IsUnder(skeleton, b.Index, bone.Index)))
                     root = up;
                 if (root.Parent >= 0 && global.Bones[root.Parent].Global.GetRotationIdentityError() > 1e-4f)
                     continue;
+                // (A driver with a seat record of their own is moved by that, the bone staying: see Gta6VehicleSeats.Reach.)
+                if (place == "seat_dside_f" && seatAt != null)
+                {
+                    MoveCab(root, delta);
+                    continue;
+                }
                 int copies = MoveBones(resource, patch, bones, inverse, locals, skeleton, global, [root], delta);
                 result.Add(([root], delta));
                 moved.Add(FormattableString.Invariant($"{place} {delta.Length() * 100:0} cm (x {delta.X * 100:+0.0;-0.0} y {delta.Y * 100:+0.0;-0.0} z {delta.Z * 100:+0.0;-0.0}; from {root.Name}, {copies} copies)"));
+                if (place == "seat_dside_f")
+                    MoveCab(root, delta);
             }
+        }
         if (boat)
-            MoveBoatBones(resource, patch, bones, inverse, locals, skeleton, global, modelBones, fit, notes, result, moved);
+            MoveBoatBones(resource, patch, bones, inverse, locals, skeleton, global, modelBones, fit, notes, result, moved, BoatReach * reach, seatAt);
         if (aircraft is var (airParts, _, _))
             MoveAircraftLights(resource, patch, bones, inverse, locals, skeleton, global, airParts, modelBones, fit, result, notes);
         if (moved.Count > 0)
             notes.Add($"Hinges moved to the model's: {string.Join(", ", moved)}.");
         return result;
+
+        // The rest of the cab with the driver's seat: the pedals, visor, mirror and lamp as far as the seat, each other
+        // occupant's seat to the model's of its name (as far as the driver's when it has none). Left behind, the C2 bus's
+        // pedals were 3.03 m ahead of its driver's seat, other vehicles' 0.7 to 0.95 m (2026-12-22).
+        void MoveCab(Gta6Bone seatRoot, Vector3 delta)
+        {
+            var around = skeleton.Bones.Where(b => b.Index != seatRoot.Index && b.Parent >= 0 && !IsUnder(skeleton, b.Index, seatRoot.Index)
+                && global.Bones[b.Parent].Global.GetRotationIdentityError() <= 1e-4f).ToList();
+            var cab = around.Where(b => CabBone(b.Name) && !around.Any(up => up.Index != b.Index && CabBone(up.Name) && IsUnder(skeleton, b.Index, up.Index))).ToList();
+            if (cab.Count > 0)
+            {
+                MoveBones(resource, patch, bones, inverse, locals, skeleton, global, cab, delta);
+                result.Add((cab, delta));
+                moved.Add(FormattableString.Invariant($"cab {delta.Length() * 100:0} cm ({string.Join("+", cab.Select(b => b.Name))})"));
+            }
+            foreach (var other in around.Where(b => IsOccupantSeat(b.Name)))
+            {
+                var by = modelBones.TryGetValue(other.Name, out var own) ? (fit?.Apply(own) ?? own) - global.Bones[other.Index].Global.Translation : delta;
+                if (by.Length() > CabinReach)
+                    by = delta;
+                MoveBones(resource, patch, bones, inverse, locals, skeleton, global, [other], by);
+                result.Add(([other], by));
+                moved.Add(FormattableString.Invariant($"{other.Name} {by.Length() * 100:0} cm (x {by.X * 100:+0.0;-0.0} y {by.Y * 100:+0.0;-0.0} z {by.Z * 100:+0.0;-0.0})"));
+            }
+        }
+    }
+
+    // A ground vehicle's cab bone that goes with its driver's seat (see MoveHinges): pedals, visor, mirror, lamps, a second
+    // seat frame (bus2's seatbase_lf); not the steering, which goes to the model's own.
+    internal static bool CabBone(string bone) => new[] { "gas_mover", "brake_mover", "clutch_mover", "sunvisor_", "mirror_mover", "interiorlight", "dashglow", "seatbase_lf" }
+        .Any(prefix => bone.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    static Dictionary<string, Gta6DonorDoor> DonorDoors(Gta6Resource resource, long drawable, Gta6Skeleton skeleton, Skeleton global)
+    {
+        var limits = JointLimits(resource, drawable);
+        var doors = skeleton.Bones.Where(b => Gta6DoorAxes.IsDoor(b.Name)).ToList();
+        return Gta6VehicleDoors.Turns(doors.ToDictionary(b => b.Name, b => global.Bones[b.Index].Global.Translation, StringComparer.OrdinalIgnoreCase),
+            doors.Where(b => limits.TryGetValue(b.Id, out var limit) && Vector3.Distance(limit.Min, limit.Max) >= 1e-3f)
+                .ToDictionary(b => b.Name, b => DoorAxis(resource, drawable, global, b, limits) is var axis && MathF.Abs(axis.Z) > 0.7f ? MathF.Sign(axis.Z) : 0, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>A body's doors: their hinges and the way they turn (see <see cref="Gta6VehicleDoors"/>).</summary>
+    public static IReadOnlyDictionary<string, Gta6DonorDoor> DonorDoors(byte[] data, ulong flags, uint kind)
+    {
+        var resource = new Gta6Resource(data, flags);
+        long drawable = kind == Gta6DrawableFile.FragmentKind ? resource.PointerAt(0x18) : 0;
+        long header = drawable < 0 ? -1 : resource.PointerAt(drawable + 0x18);
+        return header < 0 ? new Dictionary<string, Gta6DonorDoor>() : Gta6Skeleton.Read(resource, header) is var skeleton
+            ? DonorDoors(resource, drawable, skeleton, skeleton.ToSkeleton()) : [];
+    }
+
+    /// <summary>The bones of a body or part (the joaat of their names), none of its geometry read.</summary>
+    public static HashSet<uint> BoneIds(byte[] data, ulong flags, uint kind)
+    {
+        var resource = new Gta6Resource(data, flags);
+        long drawable = kind == Gta6DrawableFile.FragmentKind ? resource.PointerAt(0x18) : 0;
+        long header = drawable < 0 ? -1 : resource.PointerAt(drawable + 0x18);
+        return header < 0 ? [] : [.. Gta6Skeleton.Read(resource, header).Bones.Select(b => b.Id)];
     }
 
     /// <summary>
@@ -1979,8 +2119,25 @@ public static class Gta6VehicleBody
     // How far a plane's cockpit may be moved to the model's pilot's seat.
     const float CabinReach = 2.5f;
 
+    // An occupant's seat bone (seat_dside_f, seat_pside_r1...), not a seat's own parts (seat_base_lf, seat_back_lf): the C2
+    // bus's driver's seat climbed no further than itself, its mover (bus2's seat_base_lf_mover) holding seat_base_lf too, and
+    // its driver stayed on the hood (2026-12-17).
+    static bool IsOccupantSeat(string name) => name.StartsWith("seat_dside", StringComparison.OrdinalIgnoreCase) || name.StartsWith("seat_pside", StringComparison.OrdinalIgnoreCase);
+
+    // Whether a panel's hinge (at, off the model's by delta) is moved to the model's: a plane's within its cabin's reach,
+    // another vehicle's bonnet and boot within half a metre, its doors within DoorReach on their own side. The C2 bus's
+    // front doors, 2.5 m behind bus2's, opened in the air ahead of its bumper (2026-12-22); its stop sign, which its model
+    // has as a door on the left where bus2 has one on the right, is no door of bus2's. A door known to turn the model's way
+    // (turnsAlike) moves however far: its rear door, 5.6 m.
+    internal static bool HingeMoves(string panel, Vector3 at, Vector3 delta, float? planeReach, bool turnsAlike = false) =>
+        planeReach is { } plane ? delta.Length() <= plane
+        : panel.StartsWith("door_", StringComparison.Ordinal) ? delta.Length() <= 0.5f || (turnsAlike || delta.Length() <= DoorReach) && at.X * (at.X + delta.X) > 0
+        : delta.Length() <= 0.5f;
+
+    const float DoorReach = 3f;
+
     // How far a ground vehicle's driver's seat or steering wheel must be from the model's to be moved there.
-    const float DriverReach = 0.4f;
+    internal const float DriverReach = 0.4f;
 
     // A plane's cockpit bone: a seat, yoke, throttle or pedal (or its mover), not the dials, lights or glass.
     static bool CockpitBone(string bone) => new[] { "seat_", "yoke_", "throttle", "brake_", "stick", "pedal" }
@@ -1998,13 +2155,13 @@ public static class Gta6VehicleBody
     // sits at the parent's place: calder's static_prop under static_prop_parent, steeringwheel under steer_parent), and the
     // throttle and drive levers beside the wheel (the hands' targets: throttle_boat_mover, drive_selector_mover) with it.
     static void MoveBoatBones(Gta6Resource resource, byte[] patch, long bones, long inverse, long locals, Gta6Skeleton skeleton, Skeleton global,
-        IReadOnlyDictionary<string, Vector3> modelBones, Gta6VehicleFit? fit, List<string> notes, List<(List<Gta6Bone> Roots, Vector3 Delta)> result, List<string> moved)
+        IReadOnlyDictionary<string, Vector3> modelBones, Gta6VehicleFit? fit, List<string> notes, List<(List<Gta6Bone> Roots, Vector3 Delta)> result, List<string> moved, float boatReach, Vector3? seatAt)
     {
         var done = new List<Gta6Bone>();
         Vector3? steered = null;
         bool Move(Gta6Bone root, Vector3 delta, string what)
         {
-            if (delta.Length() > BoatReach || root.Parent >= 0 && global.Bones[root.Parent].Global.GetRotationIdentityError() > 1e-4f)
+            if (delta.Length() > boatReach || root.Parent >= 0 && global.Bones[root.Parent].Global.GetRotationIdentityError() > 1e-4f)
             {
                 notes.Add(FormattableString.Invariant($"Boat: {what} is {delta.Length() * 100:0} cm from the model's: left as the donor's."));
                 return false;
@@ -2024,7 +2181,9 @@ public static class Gta6VehicleBody
             var root = bone.Translation == Vector3.Zero && bone.Parent > 0 ? skeleton.Bones[bone.Parent] : bone;
             if (done.Any(d => IsUnder(skeleton, root.Index, d.Index)))
                 continue;
-            var delta = (fit?.Apply(wanted) ?? wanted) - global.Bones[bone.Index].Global.Translation;
+            // (The driver's seat bone where the donor's clips have it, for a driver moved by a seat record: see Gta6VehicleSeats.Reach.)
+            var delta = (seatAt is { } clipSeat && bone.Name.Equals("seat_dside_f", StringComparison.OrdinalIgnoreCase) ? clipSeat : fit?.Apply(wanted) ?? wanted)
+                - global.Bones[bone.Index].Global.Translation;
             bool steering = bone.Name.Equals("steeringwheel", StringComparison.OrdinalIgnoreCase) || bone.Name.Equals("handlebars", StringComparison.OrdinalIgnoreCase);
             if (delta.Length() >= 0.01f && Move(root, delta, bone.Name.ToLowerInvariant()) && steering)
                 steered = delta;
@@ -2065,7 +2224,7 @@ public static class Gta6VehicleBody
     // u16 at +22 the bone index} records (vitello +0x156C0). The collision pieces keep their matrices: a piece's frame
     // needn't be its bone's (comet7's door piece isn't at its hinge).
     static string TurnDoor(Gta6Resource resource, byte[] patch, long bones, long inverse, long locals, Gta6Skeleton skeleton, Skeleton global,
-        Gta6Bone door, Gta6Bone hinge, Vector3 delta, Vector3 donorAxis, Vector3 modelAxis)
+        Gta6Bone door, Gta6Bone hinge, Vector3 delta, Vector3 donorAxis, Vector3 modelAxis, bool aboutUpright)
     {
         void Write(long at, float value) => BinaryPrimitives.WriteSingleLittleEndian(patch.AsSpan((int)at), value);
         var oldPose = global.Bones[door.Index].Global;
@@ -2076,14 +2235,19 @@ public static class Gta6VehicleBody
         // Onto the model's axis as it was, the 300 SL's gullwings opened downward under the sill (2026-12-16). (Written
         // conjugated instead, which for that quarter turn about x is the same, the AMG One's slanted butterfly doors took
         // axes 55 degrees off, the vertical part reversed, and the right one stood open at spawn.)
-        var turn = LeastTurn(donorAxis, -modelAxis, Vector3.Normalize(new Vector3(oldPose.M11, oldPose.M12, oldPose.M13)));
+        // That holds for a door turning about its bone's z. A jet's canopy turns about its bone's x, which both games open the
+        // same way (lazer's 0 to 55 degrees about +x at its rear: up; the F-22's the same): reversed, lazer's bone went half
+        // round and the F-22's canopy opened down into the jet and was lost (2026-12-21).
+        var turn = DoorTurn(oldPose, donorAxis, modelAxis, aboutUpright, out bool donorUpright);
         var doorPose = oldPose;
         doorPose.Translation = Vector3.Zero;
         doorPose *= Matrix4x4.CreateFromQuaternion(turn);
         // Twisted about the new axis so the door's forward (y) still points as far forward as it can, as vitello's turned
         // doors keep theirs (y (0, 1, 0), z tilted across): by the least turn the AMG One's slanted butterfly doors took y
         // pointing down and sideways, and its right door stood open at spawn (only it turned: open; neither: both shut,
-        // 2026-12-17). A door whose axis lies along the car (the 300 SL's gullwings) keeps the least turn.
+        // 2026-12-17). A door whose axis lies along the car (the 300 SL's gullwings) keeps the least turn, and so does one
+        // that doesn't turn about its z.
+        if (donorUpright)
         {
             var z = Vector3.Normalize(new Vector3(doorPose.M31, doorPose.M32, doorPose.M33));
             var forward = Vector3.Normalize(new Vector3(oldPose.M21, oldPose.M22, oldPose.M23));
@@ -2180,28 +2344,21 @@ public static class Gta6VehicleBody
             + $"{places} copies of its place, {turned} of its turn)";
     }
 
-    // The window bones under a door TurnDoor turned (2026-12-20): kept where they were in the vehicle, their local transforms
-    // rewritten against the turned door, but the donor's rig still drives its window movers from the donor's own (see
-    // Gta6VehicleInfo.RigSetType): the 300 SL's gullwing door windows, on window_lf and window_rf, hung in the air tens of
+    // The doors TurnDoor turned, and the window bones under such a panel (2026-12-20): kept where they were in the vehicle,
+    // their local transforms rewritten against the turned door, but the donor's rig still drives its window movers from the donor's
+    // own: the 300 SL's gullwing door windows, on window_lf and window_rf, hung in the air tens of
     // metres from the car, translucent panels with the glass's tint bands. A door counts as turned when its bone record's
     // rotation is no longer the donor's.
-    static HashSet<int> WindowsOfTurnedDoors(Gta6Resource resource, byte[] patch, long drawable, Gta6Skeleton skeleton)
+    static List<Gta6Bone> TurnedDoors(Gta6Resource resource, byte[] patch, long drawable, Gta6Skeleton skeleton)
     {
-        var result = new HashSet<int>();
         long header = resource.PointerAt(drawable + 0x18);
         long bones = header < 0 ? -1 : resource.PointerAt(header + 0x28);
-        if (bones < 0)
-            return result;
-        foreach (var door in skeleton.Bones.Where(b => b.Name.StartsWith("door_", StringComparison.OrdinalIgnoreCase)))
-        {
-            long record = bones + door.Index * 0x50L;
-            if (resource.Slice(record, 16).SequenceEqual(patch.AsSpan((int)record, 16)))
-                continue;
-            foreach (var bone in skeleton.Bones.Where(b => b.Name.StartsWith("window_", StringComparison.OrdinalIgnoreCase) && IsUnder(skeleton, b.Index, door.Index)))
-                result.Add(bone.Index);
-        }
-        return result;
+        return bones < 0 ? [] : [.. skeleton.Bones.Where(b => b.Name.StartsWith("door_", StringComparison.OrdinalIgnoreCase)
+            && !resource.Slice(bones + b.Index * 0x50L, 16).SequenceEqual(patch.AsSpan((int)(bones + b.Index * 0x50L), 16)))];
     }
+
+    static HashSet<int> WindowsUnder(Gta6Skeleton skeleton, IReadOnlyList<Gta6Bone> panels) =>
+        [.. skeleton.Bones.Where(b => b.Name.StartsWith("window_", StringComparison.OrdinalIgnoreCase) && panels.Any(p => IsUnder(skeleton, b.Index, p.Index))).Select(b => b.Index)];
 
     // The model's parts on those window bones go on their door: the glass moves with the door, as it opens, and keeps its
     // window's values (TransferGlass leaves it off the window bone).
@@ -2224,6 +2381,65 @@ public static class Gta6VehicleBody
         if (moved.Count > 0)
             notes.Add($"Windows of doors turned to open the model's way, on their doors (the donor's rig drives the window bones from its own doors): {string.Join(", ", moved)}.");
         return result;
+    }
+
+    // How far a panel may be off its place in the far body unseen: a line of a 1440-line picture 50 degrees high at 125 m,
+    // where the game changes to that body.
+    const float FarOff = 0.08f;
+
+    // The panels (doors, bonnet, boot) of the far body that can't stay on their own bone (2026-12-23). From there on the
+    // donor's far rig (VehicleController_<donor>_LOD3, in pipelined@source.zrd) puts them at places of its own, the donor's
+    // hinges, whatever the body's skeleton says: the school bus's front door, its hinge moved 2.33 m to the model's, hung
+    // that far ahead of the bus at 150 m, and stood right at 100. So one whose hinge was moved further than shows there, or
+    // that was turned to open its own way, is drawn as part of the hull: it doesn't open that far away.
+    // The whole solution would be a far rig of the addon's own, with its hinges; the donors' are all in one shared file.
+    internal static List<Gta6Bone> FarFixedPanels(Gta6Skeleton skeleton, IReadOnlyList<(List<Gta6Bone> Roots, Vector3 Delta)> hingeMoves, IReadOnlyList<Gta6Bone> turnedDoors) =>
+        [.. skeleton.Bones.Where(b => FarPanels.Contains(b.Name.ToLowerInvariant())
+            && (hingeMoves.Any(m => m.Delta.Length() > FarOff && m.Roots.Any(r => IsUnder(skeleton, b.Index, r.Index))) || turnedDoors.Any(d => d.Index == b.Index)))];
+
+    static readonly string[] FarPanels = ["door_dside_f", "door_dside_r", "door_pside_f", "door_pside_r", "bonnet", "boot"];
+
+    // The model's parts on those panels go on the bone the panel hangs from (past its hinge's own bones). Its lamps stay on
+    // theirs, which light them.
+    internal static List<Gta6VehiclePart> PanelsOnHull(List<Gta6VehiclePart> parts, Gta6Skeleton skeleton, IReadOnlyList<Gta6Bone> panels, List<string> notes)
+    {
+        if (panels.Count == 0)
+            return parts;
+        var moved = new SortedSet<string>();
+        var lamps = new SortedSet<string>();
+        var result = parts.Select(part =>
+        {
+            int bone = BoneIndex(skeleton, part.Bone);
+            if (bone < 0 || panels.FirstOrDefault(p => IsUnder(skeleton, bone, p.Index)) is not { } panel)
+                return part;
+            if (part.Category is Gta6VehiclePart.Light or Gta6VehiclePart.Lens)
+            {
+                lamps.Add(part.Bone);
+                return part;
+            }
+            var hull = panel;
+            while (hull.Parent >= 0 && new[] { "door_", "bonnet", "boot" }.Any(p => hull.Name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                hull = skeleton.Bones[hull.Parent];
+            moved.Add($"{panel.Name} -> {hull.Name}");
+            return part with { Bone = hull.Name };
+        }).ToList();
+        if (moved.Count > 0)
+            notes.Add($"Far body: panels away from the donor's are part of the hull and don't open that far away (the donor's far rig would put them at its own hinges): {string.Join(", ", moved)}."
+                + (lamps.Count > 0 ? $" Lamps left on them: {string.Join(", ", lamps)}." : ""));
+        return result;
+    }
+
+    // Whether a model's door turns about its bone's z (`own`: the bone's axes), as every car's does; so taken when unknown.
+    internal static bool AboutUpright(Vector3 axis, Vector3[]? own) =>
+        own is not { Length: 3 } || MathF.Abs(Vector3.Dot(Vector3.Normalize(axis), own[2])) > 0.7f;
+
+    // The turn of a donor's door (standing as `pose`) that opens it as the model's: see TurnDoor.
+    internal static Quaternion DoorTurn(Matrix4x4 pose, Vector3 donorAxis, Vector3 modelAxis, bool aboutUpright, out bool donorUpright)
+    {
+        var x = Vector3.Normalize(new Vector3(pose.M11, pose.M12, pose.M13));
+        var z = Vector3.Normalize(new Vector3(pose.M31, pose.M32, pose.M33));
+        donorUpright = MathF.Abs(Vector3.Dot(donorAxis, z)) > 0.7f;
+        return LeastTurn(donorAxis, aboutUpright ? -modelAxis : modelAxis, donorUpright ? x : z);
     }
 
     // The least rotation taking unit vector from onto unit vector to; half a turn about across when they are opposite.
@@ -2337,6 +2553,42 @@ public static class Gta6VehicleBody
             && limits.TryGetValue(b.Id, out var limit) && Vector3.Distance(limit.Min, limit.Max) > 1e-3f);
     }
 
+    /// <summary>
+    /// A finished body with the movers of its front seats at rest where the donor's rig holds them, for those
+    /// <see cref="DriverReach"/> or more from there; everything under them stays. The rig gives each mover its place from its
+    /// parent as the donor ships it (<paramref name="donorPlaces"/>), whatever the body's says: the 747's pilot's seat, on a
+    /// jet2 made 1.52 times as big, came 15.6 m behind its cockpit (2026-12-23: at 12.982 m, the mover's 29.758 from an
+    /// interior the size had moved to -16.779), and the first-person camera with it.
+    /// </summary>
+    internal static byte[] HoldSeats(byte[] data, ulong flags, uint kind, IReadOnlyDictionary<string, Vector3> donorPlaces, List<string>? notes = null)
+    {
+        var resource = new Gta6Resource(data, flags);
+        long drawable = kind == Gta6DrawableFile.FragmentKind ? resource.PointerAt(0x18) : 0;
+        long header = drawable < 0 ? -1 : resource.PointerAt(drawable + 0x18);
+        if (header < 0)
+            return data;
+        long bones = resource.PointerAt(header + 0x28), inverse = resource.PointerAt(header + 0x30), locals = resource.PointerAt(header + 0x38);
+        if (bones < 0 || inverse < 0 || locals < 0)
+            return data;
+        var skeleton = Gta6Skeleton.Read(resource, header);
+        var global = skeleton.ToSkeleton();
+        byte[]? result = null;
+        foreach (var mover in skeleton.Bones.Where(b => IsSeatMover(b.Name) && b.Parent >= 0))
+        {
+            if (!donorPlaces.TryGetValue(mover.Name, out var place) || Vector3.Distance(place, mover.Translation) < DriverReach)
+                continue;
+            var by = Vector3.TransformNormal(place - mover.Translation, global.Bones[mover.Parent].Global);
+            result ??= (byte[])data.Clone();
+            MoveBones(resource, result, bones, inverse, locals, skeleton, global, [mover], by);
+            foreach (var under in skeleton.Bones.Where(b => b.Parent == mover.Index))
+                MoveBones(resource, result, bones, inverse, locals, skeleton, global, [under], -by, by);
+            notes?.Add(FormattableString.Invariant($"Seats: {mover.Name} rests where the donor's rig holds it, {by.Length():F2} m from its seat, which stays."));
+        }
+        return result ?? data;
+    }
+
+    internal static bool IsSeatMover(string bone) => bone.StartsWith("seat_", StringComparison.OrdinalIgnoreCase) && bone.EndsWith("_mover", StringComparison.OrdinalIgnoreCase);
+
     // Moves bones (and everything under them) by delta in the vehicle's space: their translation (+10 of the bone record and
     // the local matrix, in their parent's space), every moved bone's inverse bind, and the fragment's other copies of their
     // global positions. Returns how many such copies moved.
@@ -2403,9 +2655,10 @@ public static class Gta6VehicleBody
     // port baked into the colour map as a still picture: no plate text, and the game's plate hangs at the donor's place,
     // inside or off the model's bodywork (the AMG One's rear plate is 23 cm from the zorrusso's plate_r, mostly higher).
     // Only moved, not turned: the zorrusso's plate_r faces 14 degrees down, the AMG One's plate 14 up. So each plate bone
-    // the model has plate faces nearest to moves to their middle, and those faces are left out (the game's plate takes
-    // their place; drawn as well, two plates would fight for one depth). A model with no plate faces at an end, or one
-    // more than a metre from the donor's, leaves that bone as it is.
+    // the model has plate faces nearest to at its end moves to their middle, and those faces are left out (the game's plate
+    // takes their place; drawn as well, two plates would fight for one depth). A bone without any moves only when the plate
+    // would hang in the air (PlateOnSurface): c2bus's front plate hung 1.3 m ahead of its nose, and its rear one below the
+    // bumper, the model's own faces being a little over a metre from bus2's bone (2026-12-24).
     //
     // What the game hangs there (common_vehicle's part recipes, attached at plate_r or a fitted part's mod_plate_r; their
     // drawables in vehicles_no_category, 2026-12-16): a bike draws veh_bike_plate_01 (19.2 x 10.6 cm, two layers 1 and 6 mm
@@ -2432,7 +2685,7 @@ public static class Gta6VehicleBody
         var plateBones = skeleton.Bones.Where(b => b.Name.Equals("plate_f", StringComparison.OrdinalIgnoreCase) || b.Name.Equals("plate_r", StringComparison.OrdinalIgnoreCase)).ToList();
         static bool IsPlate(Gta6VehiclePart part) => part.Shader.StartsWith("vehicle_licenseplate", StringComparison.OrdinalIgnoreCase) && part.Positions.Length > 0;
         var plates = parts.Where(IsPlate).ToList();
-        if (plateBones.Count == 0 || plates.Count == 0)
+        if (plateBones.Count == 0)
             return parts;
         // The game's plate and frame in their bone's space (x across, y out of the plate, z up it): a bike's when the donor
         // has no right wheels.
@@ -2445,14 +2698,32 @@ public static class Gta6VehicleBody
         Vector3 At(Gta6Bone bone) => global.Bones[bone.Index].Global.Translation;
         Vector3 Middle(IEnumerable<Vector3> points) => (points.Aggregate(Vector3.Min) + points.Aggregate(Vector3.Max)) / 2;
         var dropped = new HashSet<Gta6VehiclePart>(ReferenceEqualityComparer.Instance);
-        foreach (var group in plates.GroupBy(part => plateBones.MinBy(bone => Vector3.Distance(At(bone), Middle(part.Positions)))!))
+        static bool Front(Gta6Bone bone) => bone.Name.Equals("plate_f", StringComparison.OrdinalIgnoreCase);
+        var ends = parts.Where(p => p.Positions.Length > 0).Select(p => (Low: p.Positions.Min(v => v.Y), High: p.Positions.Max(v => v.Y))).ToList();
+        float centre = ends.Count == 0 ? 0 : (ends.Min(e => e.Low) + ends.Max(e => e.High)) / 2;
+        // The plate's lamps beside it (platelight, platelight1: the plate bone's siblings, not its children) move with
+        // it: left behind, the V-Class's lit its tailgate 30 cm from the plate, a pink glow beside it (2026-12-16).
+        void Move(Gta6Bone plate, Vector3 delta)
+        {
+            moves.Add((plate, delta));
+            foreach (var lamp in skeleton.Bones.Where(b => b.Name.StartsWith("platelight", StringComparison.OrdinalIgnoreCase)
+                && !b.Name.Contains("glass", StringComparison.OrdinalIgnoreCase) && b.Parent == plate.Parent
+                && Vector3.Distance(At(b), At(plate)) < 0.7f))
+                moves.Add((lamp, delta));
+        }
+        var atEnd = plates.Select(part => (Part: part, Bone: plateBones.Where(bone => Front(bone) == Middle(part.Positions).Y > centre).MinBy(bone => Vector3.Distance(At(bone), Middle(part.Positions)))))
+            .Where(p => p.Bone != null).ToList();
+        foreach (var bone in plateBones.Where(bone => atEnd.All(p => p.Bone != bone)))
+        {
+            if (PlateOnSurface(parts, At(bone), Front(bone) ? 1 : -1, (plateHigh - plateLow) / 2) is not { } place)
+                continue;
+            var delta = place - At(bone);
+            Move(bone, delta);
+            notes.Add(FormattableString.Invariant($"Plate: {bone.Name} moved {delta.Length() * 100:0} cm onto the model's surface (x {delta.X * 100:+0.0;-0.0} y {delta.Y * 100:+0.0;-0.0} z {delta.Z * 100:+0.0;-0.0}): the model has no plate there, the game's hung in the air."));
+        }
+        foreach (var group in atEnd.GroupBy(p => p.Bone!, p => p.Part))
         {
             var middle = Middle(group.SelectMany(part => part.Positions));
-            if ((middle - At(group.Key)).Length() > 1)
-            {
-                notes.Add(FormattableString.Invariant($"Plate: {group.Key.Name} left at the donor's place (the model's plate faces are {(middle - At(group.Key)).Length() * 100:0} cm from it)."));
-                continue;
-            }
             foreach (var part in group)
                 dropped.Add(part);
             var m = global.Bones[group.Key.Index].Global;
@@ -2520,13 +2791,7 @@ public static class Gta6VehicleBody
                 if (InSlab(at) == 0)
                     (push, left) = (at, 0);
             var delta = middle + facing * push - At(group.Key);
-            moves.Add((group.Key, delta));
-            // The plate's lamps beside it (platelight, platelight1: the plate bone's siblings, not its children) move with
-            // it: left behind, the V-Class's lit its tailgate 30 cm from the plate, a pink glow beside it (2026-12-16).
-            foreach (var lamp in skeleton.Bones.Where(b => b.Name.StartsWith("platelight", StringComparison.OrdinalIgnoreCase)
-                && !b.Name.Contains("glass", StringComparison.OrdinalIgnoreCase) && b.Parent == group.Key.Parent
-                && Vector3.Distance(At(b), At(group.Key)) < 0.7f))
-                moves.Add((lamp, delta));
+            Move(group.Key, delta);
             notes.Add(FormattableString.Invariant($"Plate: {group.Key.Name} moved {delta.Length() * 100:0} cm to the model's plate (x {delta.X * 100:+0.0;-0.0} y {delta.Y * 100:+0.0;-0.0} z {delta.Z * 100:+0.0;-0.0}")
                 + FormattableString.Invariant($"{(push > 0 ? $", {push * 1000:0.0} mm out of its faces, clear of the model's surfaces" : "")}); ")
                 + $"its baked plate faces left out ({string.Join(", ", group.Select(p => $"{p.Bone}/{p.Material} {p.Indices.Length / 3}"))})"
@@ -2535,6 +2800,75 @@ public static class Gta6VehicleBody
                 + ".");
         }
         return dropped.Count == 0 ? parts : [.. parts.Where(part => !dropped.Contains(part))];
+    }
+
+    /// <summary>
+    /// Where a plate hanging in the air belongs: on the nearest spot of the model's end (<paramref name="side"/>: 1 the front,
+    /// -1 the rear) as large as the plate (<paramref name="half"/> its size across and up) with most of it as flat, just clear of
+    /// it: c2bus's nose has openings for its grille and a bent bumper.
+    /// Null when the plate isn't in the air (its place is on the model, or inside it, where nothing shows) or no spot will do.
+    /// </summary>
+    internal static Vector3? PlateOnSurface(IReadOnlyList<Gta6VehiclePart> parts, Vector3 plate, int side, Vector2 half)
+    {
+        // The model's outermost surface seen from that end, on a grid round the plate.
+        const float Cell = 0.02f, Reach = 1.5f, Farthest = 2.5f, InAir = 0.03f, Flat = 0.03f, Touching = 0.8f, Clear = 0.003f;
+        const int Cells = (int)(2 * Reach / Cell) + 1;
+        var surface = new float[Cells, Cells];
+        for (int i = 0; i < Cells; i++)
+            for (int k = 0; k < Cells; k++)
+                surface[i, k] = float.NegativeInfinity;
+        foreach (var part in parts.Where(p => p.Category != Gta6VehiclePart.Glass))
+            for (int t = 0; t + 2 < part.Indices.Length; t += 3)
+            {
+                Vector3 On(int index) => part.Positions[part.Indices[index]] - plate;
+                var (a, b, c) = (On(t), On(t + 1), On(t + 2));
+                float area = (b.X - a.X) * (c.Z - a.Z) - (b.Z - a.Z) * (c.X - a.X);
+                if (MathF.Abs(area) < 1e-9f)
+                    continue;
+                int First(float low) => Math.Max(0, (int)MathF.Ceiling((low + Reach) / Cell));
+                int Last(float high) => Math.Min(Cells - 1, (int)MathF.Floor((high + Reach) / Cell));
+                for (int i = First(MathF.Min(a.X, MathF.Min(b.X, c.X))); i <= Last(MathF.Max(a.X, MathF.Max(b.X, c.X))); i++)
+                    for (int k = First(MathF.Min(a.Z, MathF.Min(b.Z, c.Z))); k <= Last(MathF.Max(a.Z, MathF.Max(b.Z, c.Z))); k++)
+                    {
+                        var (x, z) = (i * Cell - Reach, k * Cell - Reach);
+                        float u = ((x - a.X) * (c.Z - a.Z) - (z - a.Z) * (c.X - a.X)) / area, v = ((b.X - a.X) * (z - a.Z) - (b.Z - a.Z) * (x - a.X)) / area;
+                        if (u >= 0 && v >= 0 && u + v <= 1)
+                            surface[i, k] = MathF.Max(surface[i, k], side * (a.Y + u * (b.Y - a.Y) + v * (c.Y - a.Y)));
+                    }
+            }
+        int wide = (int)MathF.Ceiling(half.X / Cell), high = (int)MathF.Ceiling(half.Y / Cell), middle = Cells / 2;
+        float Under(int i, int k)
+        {
+            float top = float.NegativeInfinity;
+            for (int x = i - wide; x <= i + wide; x++)
+                for (int z = k - high; z <= k + high; z++)
+                    top = MathF.Max(top, surface[x, z]);
+            return top;
+        }
+        bool Carries(int i, int k, float top)
+        {
+            int touching = 0;
+            for (int x = i - wide; x <= i + wide; x++)
+                for (int z = k - high; z <= k + high; z++)
+                    if (float.IsNegativeInfinity(surface[x, z]))
+                        return false;
+                    else if (surface[x, z] >= top - Flat)
+                        touching++;
+            return touching >= Touching * (2 * wide + 1) * (2 * high + 1);
+        }
+        if (Under(middle, middle) >= -InAir)
+            return null;
+        Vector3? best = null;
+        for (int i = wide; i < Cells - wide; i++)
+            for (int k = high; k < Cells - high; k++)
+            {
+                if (float.IsNegativeInfinity(surface[i, k]) || Under(i, k) is var top && !Carries(i, k, top))
+                    continue;
+                var delta = new Vector3((i - middle) * Cell, side * (top + Clear), (k - middle) * Cell);
+                if (delta.Length() <= Farthest && (best == null || delta.LengthSquared() < best.Value.LengthSquared()))
+                    best = delta;
+            }
+        return plate + best;
     }
 
     // The plate bones PlatesOnBones chose, moved (see MoveBones), less what a hinge they hang under already moved them: a
@@ -2852,6 +3186,37 @@ public static class Gta6VehicleBody
     // 2026-12-15).
     const float Lift = 0.002f, VertexReach = 0.002f, Reach = 0.003f, Margin = 0.0005f, Back = 0.001f, BackReach = 0.001f;
     const int MaxLayers = 6;
+    // Two corners at one place whose normals' cosine is below this belong to two sheets back to back.
+    const float FacingAway = -0.5f;
+
+    /// <summary>
+    /// A simplified level's parts (<paramref name="level"/>, as <paramref name="whole"/> before) with the paint under each
+    /// livery made of the livery's own simplified faces, a Lift below them. Simplified each on its own, the 747's flat-sided
+    /// fuselage came through its livery in patches metres long at jet2's far level (2026-12-21); of one mesh they can't cross.
+    /// </summary>
+    internal static List<Gta6VehiclePart> PaintUnderLiveries(IReadOnlyList<Gta6VehiclePart> whole, IReadOnlyList<Gta6VehiclePart> level, out int shared)
+    {
+        var result = level.ToList();
+        shared = 0;
+        for (int i = 0; i < whole.Count; i++)
+        {
+            var livery = whole[i];
+            if (!livery.IsLivery || level[i].Indices.Length == livery.Indices.Length)
+                continue;
+            // (Its paint: the part of the same mesh and material with as many faces.)
+            var under = Enumerable.Range(0, whole.Count).Where(p => whole[p].Category == Gta6VehiclePart.Paint && whole[p].Bone == livery.Bone
+                && whole[p].Object == livery.Object && whole[p].Material == livery.Material && whole[p].Indices.Length == livery.Indices.Length).ToList();
+            if (under.Count != 1)
+                continue;
+            result[under[0]] = level[under[0]] with
+            {
+                Positions = [.. level[i].Positions.Select((p, v) => level[i].Normals[v].LengthSquared() > 0 ? p - Vector3.Normalize(level[i].Normals[v]) * Lift : p)],
+                Normals = level[i].Normals, TexCoords = level[i].TexCoords, Indices = level[i].Indices,
+            };
+            shared++;
+        }
+        return result;
+    }
 
     internal static List<Gta6VehiclePart> LiftOverlays(List<Gta6VehiclePart> parts, List<string> notes)
     {
@@ -2922,24 +3287,38 @@ public static class Gta6VehicleBody
                 faces.Add((surface, a, b, c, n / length, (a + b + c) / 3));
             }
         }
-        const float Cell = 0.03f;
-        static (int, int, int) Key(Vector3 v) => ((int)MathF.Floor(v.X / Cell), (int)MathF.Floor(v.Y / Cell), (int)MathF.Floor(v.Z / Cell));
-        var grid = new Dictionary<(int, int, int), List<int>>();
+        // The faces by the cells they reach into, each in the finest grid it takes at most 64 cells of: 3 cm cells, then ever
+        // four times as wide. A single 3 cm grid left larger faces out, so nothing was found to lie on them: the 747's
+        // rudder, faces of metres, kept its livery on the paint's own depth, and the two flickered (2026-12-22).
+        const float Cell = 0.03f, Wider = 4;
+        const long MostCells = 64;
+        static (int, int, int) Key(Vector3 v, float cell) => ((int)MathF.Floor(v.X / cell), (int)MathF.Floor(v.Y / cell), (int)MathF.Floor(v.Z / cell));
+        var grids = new SortedDictionary<float, Dictionary<(int, int, int), List<int>>>();
         for (int f = 0; f < faces.Count; f++)
         {
             var (_, a, b, c, _, _) = faces[f];
-            var (x0, y0, z0) = Key(Vector3.Min(a, Vector3.Min(b, c)));
-            var (x1, y1, z1) = Key(Vector3.Max(a, Vector3.Max(b, c)));
-            if ((long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 64)
-                continue;
-            for (int x = x0; x <= x1; x++)
-                for (int y = y0; y <= y1; y++)
-                    for (int z = z0; z <= z1; z++)
+            Vector3 low = Vector3.Min(a, Vector3.Min(b, c)), high = Vector3.Max(a, Vector3.Max(b, c));
+            float cell = Cell;
+            var (from, to) = (Key(low, cell), Key(high, cell));
+            while ((long)(to.Item1 - from.Item1 + 1) * (to.Item2 - from.Item2 + 1) * (to.Item3 - from.Item3 + 1) > MostCells)
+                (from, to) = (Key(low, cell *= Wider), Key(high, cell));
+            if (!grids.TryGetValue(cell, out var grid))
+                grids[cell] = grid = [];
+            for (int x = from.Item1; x <= to.Item1; x++)
+                for (int y = from.Item2; y <= to.Item2; y++)
+                    for (int z = from.Item3; z <= to.Item3; z++)
                     {
                         if (!grid.TryGetValue((x, y, z), out var list))
                             grid[(x, y, z)] = list = [];
                         list.Add(f);
                     }
+        }
+        IEnumerable<int> Near(Vector3 at)
+        {
+            foreach (var (cell, grid) in grids)
+                if (grid.TryGetValue(Key(at, cell), out var list))
+                    foreach (int f in list)
+                        yield return f;
         }
         static bool Inside(Vector3 p, Vector3 a, Vector3 b, Vector3 c, Vector3 n) =>
             Vector3.Dot(Vector3.Cross(b - a, p - a), n) >= -1e-7f && Vector3.Dot(Vector3.Cross(c - b, p - b), n) >= -1e-7f
@@ -2982,9 +3361,7 @@ public static class Gta6VehicleBody
         // Face centres on another surface's face.
         foreach (var (s, _, _, _, n, centre) in faces)
         {
-            if (!grid.TryGetValue(Key(centre), out var near))
-                continue;
-            foreach (int g in near)
+            foreach (int g in Near(centre))
             {
                 var (o, a2, b2, c2, n2, _) = faces[g];
                 if (o == s || Known(s, o) || !Above(s, o) || Vector3.Dot(n, n2) < 0.97f)
@@ -3003,9 +3380,7 @@ public static class Gta6VehicleBody
             {
                 int s = surfaceOf[p][v];
                 var position = part.Positions[v];
-                if (!grid.TryGetValue(Key(position), out var near))
-                    continue;
-                foreach (int g in near)
+                foreach (int g in Near(position))
                 {
                     var (o, a2, b2, c2, n2, _) = faces[g];
                     if (o == s || Known(s, o) || !Above(s, o) || Vector3.Dot(part.Normals[v], n2) < 0.9f)
@@ -3032,9 +3407,7 @@ public static class Gta6VehicleBody
                 if (Vector3.Cross(b - a, c - a).Length() < 1e-9f)
                     continue;
                 var (_, _, _, _, n, centre) = faces[f++];
-                if (!grid.TryGetValue(Key(centre), out var near))
-                    continue;
-                foreach (int g in near)
+                foreach (int g in Near(centre))
                 {
                     var (_, a2, b2, c2, n2, _) = faces[g];
                     if (Vector3.Dot(n, n2) > -0.97f)
@@ -3070,6 +3443,10 @@ public static class Gta6VehicleBody
         // faces away from that middle: the two sheets of a back-to-back pair), so the edge stays closed. Moved apart along
         // their own normals, a panel's fold opened into a slit as wide as the move: kim4's engine bay, boot lid and splitter
         // edges showed thin white lines of sky through them (10,714 places pulled apart, up to 10 mm, 2026-12-20).
+        // A corner facing the other way doesn't pull along unless corners between them do (a fold): the police Mustang's bonnet
+        // has its underside on the same places, some layers up, and its paint and the livery over it both took that move, so
+        // on 40% of the bonnet the two lay on one depth and the paint showed through in splinters (2026-12-23). And whatever
+        // the corners at a place take, a layer stays its Lift above each surface it lies on.
         Vector3 Unit(Vector3 n) => n.LengthSquared() > 0 ? Vector3.Normalize(n) : Vector3.Zero;
         var offsets = parts.Select(part => new Vector3[part.Positions.Length]).ToArray();
         var places = new Dictionary<(float, float, float), List<(int Part, int Vertex, float Amount)>>();
@@ -3087,15 +3464,27 @@ public static class Gta6VehicleBody
         {
             if (place.All(c => c.Amount == 0))
                 continue;
-            foreach (var (p, v, _) in place)
+            var normals = place.Select(c => Unit(parts[c.Part].Normals[c.Vertex])).ToArray();
+            var surfaces = place.Select(c => surfaceOf[c.Part][c.Vertex]).ToArray();
+            var most = new float[place.Count];
+            var middle = new Vector3[place.Count];
+            for (int i = 0; i < place.Count; i++)
             {
-                int surface = surfaceOf[p][v];
-                var joined = place.Where(c => !Layered(surface, surfaceOf[c.Part][c.Vertex])).ToList();
-                float most = joined.Max(c => c.Amount);
-                var middle = Unit(joined.Aggregate(Vector3.Zero, (sum, c) => sum + Unit(parts[c.Part].Normals[c.Vertex])));
-                var own = Unit(parts[p].Normals[v]);
-                offsets[p][v] = (Vector3.Dot(own, middle) > 0.3f ? middle : own) * most;
+                var joined = new List<int> { i };
+                for (int next = 0; next < joined.Count; next++)
+                    for (int c = 0; c < place.Count; c++)
+                        if (!joined.Contains(c) && !Layered(surfaces[i], surfaces[c]) && Vector3.Dot(normals[joined[next]], normals[c]) > FacingAway)
+                            joined.Add(c);
+                most[i] = joined.Max(c => place[c].Amount);
+                middle[i] = Unit(joined.Aggregate(Vector3.Zero, (sum, c) => sum + normals[c]));
             }
+            foreach (int i in Enumerable.Range(0, place.Count).OrderBy(i => LayerOf(surfaces[i])).ToList())
+                if (below.TryGetValue(surfaces[i], out var under))
+                    for (int c = 0; c < place.Count; c++)
+                        if (under.Contains(surfaces[c]))
+                            most[i] = MathF.Max(most[i], most[c] + Lift * (LayerOf(surfaces[i]) - LayerOf(surfaces[c])));
+            for (int i = 0; i < place.Count; i++)
+                offsets[place[i].Part][place[i].Vertex] = (Vector3.Dot(normals[i], middle[i]) > 0.3f ? middle[i] : normals[i]) * most[i];
         }
         var moved = new List<string>();
         var result = new List<Gta6VehiclePart>(parts.Count);
@@ -3542,7 +3931,7 @@ public static class Gta6VehicleBody
     // door_dside_f); a window there on the donor's window under that bone the model leaves empty (lazer's windscreen, under
     // its canopy), for the glass to be drawn as a window.
     static (List<Gta6VehiclePart> Parts, IReadOnlyDictionary<string, Vector3>? ModelBones) PlanePartsOnDonor(List<Gta6VehiclePart> parts,
-        IReadOnlyDictionary<string, Vector3>? modelBones, IReadOnlyDictionary<string, string>? modelParents, Gta6Skeleton skeleton, Gta6VehicleFit? fit, List<string> notes)
+        IReadOnlyDictionary<string, Vector3>? modelBones, IReadOnlyDictionary<string, string>? modelParents, Gta6Skeleton skeleton, Gta6VehicleFit? fit, List<string> notes, float reach)
     {
         var global = skeleton.ToSkeleton();
         var donorBones = skeleton.Bones.GroupBy(b => b.Name.ToLowerInvariant()).ToDictionary(g => g.Key, g => global.Bones[g.First().Index].Global.Translation);
@@ -3563,7 +3952,7 @@ public static class Gta6VehicleBody
         // A gear door far from the donor's of its name (more than GearDoorReach) would swing about the donor's hinge, out
         // of the plane (the 747's gear_door_rr1, 17.6 m from jet2's at its nose): it goes as a part the donor lacks would.
         foreach (var (door, at) in modelBones?.Where(b => b.Key.StartsWith("gear_door", StringComparison.OrdinalIgnoreCase) && byName.ContainsKey(b.Key.ToLowerInvariant())) ?? [])
-            if (Vector3.Distance(fit?.Apply(at) ?? at, donorBones[door.ToLowerInvariant()]) > GearDoorReach)
+            if (Vector3.Distance(fit?.Apply(at) ?? at, donorBones[door.ToLowerInvariant()]) > GearDoorReach * reach)
                 byName.Remove(door.ToLowerInvariant());
         var filled = parts.Select(p => p.Bone.Split('.')[0].ToLowerInvariant()).Where(byName.ContainsKey).ToHashSet();
         // (Not a lamp: it goes on the donor's lamp of its function, where it lights (see LampOf); the 747's extralight_1..4,
@@ -3809,8 +4198,11 @@ public static class Gta6VehicleBody
     // every vertex value of the donor's exactly, wherever it is put.
     // Uniform: every vertex takes the values found at the piece's middle (the port's own wheel wells).
     // Livery: a livery over the paint (Gta6VehiclePart.IsLivery), drawn before the other decals (see Pack).
+    // ColourId: the material ID of a plain colour (Gta6VehiclePart.ColourId), drawn as the main paint is.
+    // PlainOf: the kind whose model of the body the piece goes to, where that isn't its role's (Gta6VehiclePart.PlainOf).
     sealed record Piece(int[] Indices, Vector3[] Positions, Vector3[] Normals, Vector2[] TexCoords, int Bone, string Role = "",
-        Slot? Source = null, int[]? SourceVertices = null, bool Uniform = false, bool Secondary = false, bool CabinTrim = false, bool Livery = false);
+        Slot? Source = null, int[]? SourceVertices = null, bool Uniform = false, bool Secondary = false, bool CabinTrim = false, bool Livery = false, int ColourId = -1, string? PlainOf = null,
+        Gta6VehicleLampLenses.Look Tint = Gta6VehicleLampLenses.Look.Clear);
 
     const string Kept = "kept";
     // A geometry the port put nothing in: it keeps one empty triangle at the origin.
@@ -3983,7 +4375,7 @@ public static class Gta6VehicleBody
         return part with { Positions = [.. positions], Normals = [.. normals], TexCoords = [.. uvs], Indices = [.. indices] };
     }
 
-    static bool IsInsidePart(Gta6VehiclePart part)
+    internal static bool IsInsidePart(Gta6VehiclePart part)
     {
         static bool Named(string name) => InsideNames.Any(n => name.StartsWith(n, StringComparison.Ordinal) && (name.Length == n.Length || !char.IsLetter(name[n.Length])));
         return part.Category is not (Gta6VehiclePart.Paint or Gta6VehiclePart.Glass or Gta6VehiclePart.Light or Gta6VehiclePart.Lens)
@@ -4152,9 +4544,9 @@ public static class Gta6VehicleBody
         return new(1 - v - w, v, w);
     }
 
-    // A lamp's texture coordinates (2026-12-20): GTA VI's lamp and lens programs colour a lamp from its maps through them
-    // (the material ID only picks lens, reflector or bulb: 2015polstang's tail lamps, ID 0B as buffalo6's, came out white),
-    // and the model's lamp faces kept their coordinates in the model's own colour map. Each vertex takes those of the
+    // A lamp's texture coordinates (2026-12-20): GTA VI's lamp program reads a reflector's relief through them (its colour
+    // is the lens's over it, see Gta6VehicleLampLenses: the lamp's own maps have none), and the model's lamp faces kept
+    // their coordinates in the model's own colour map. Each vertex takes those of the
     // donor's nearest vertex of its lamp bone, at its place within the donor's lamp (lookups, see InDonorLamp), as its
     // other values are; a lamp the donor draws nothing on keeps its own.
     static void LampTexCoords(Vector3[] lookups, ushort[] bones, List<(int From, int To)> ranges, IEnumerable<Slot> donors, Vector2[] uvs)
@@ -4430,7 +4822,7 @@ public static class Gta6VehicleBody
             yield return new Piece([.. indices], [.. used.Select(v => part.Positions[v])], [.. used.Select(v => part.Normals[v])],
                 [.. used.Select(v => part.TexCoords[v])], bone, part.Category, Uniform: part.Object.StartsWith("wheelwell_", StringComparison.Ordinal),
                 Secondary: part.Layer == "SECONDARY", CabinTrim: part.Layer == "SECONDARY" && !part.Shader.StartsWith("vehicle_paint", StringComparison.OrdinalIgnoreCase),
-                Livery: part.IsLivery);
+                Livery: part.IsLivery, ColourId: part.ColourId, PlainOf: part.PlainOf, Tint: part.Tint);
             first = t;
         }
     }
@@ -4472,6 +4864,157 @@ public static class Gta6VehicleBody
         _ => true,
     };
 
+    /// <summary>
+    /// The geometries (by index) of each of a level's models, all that draw something in the model given for them
+    /// (<paramref name="home"/>, see HomePart), in place of its empty ones where it has them; none is left without a geometry.
+    /// The game switches a body's models from the close body to the middle one one by one, the last first: what sat in
+    /// different models in the two was drawn twice or not at all for some metres (the flatbed's tanks and stack, the
+    /// Mustang's and the 747's liveries; the game's own bodies have 90 to 99 % of their surface in the same model in both,
+    /// 2026-12-23).
+    /// </summary>
+    internal static List<int>[] SortIntoParts(IReadOnlyList<int> model, IReadOnlyList<bool> drawn, IReadOnlyList<int> home, int models)
+    {
+        var result = new List<int>[models];
+        for (int m = 0; m < models; m++)
+            result[m] = [.. Enumerable.Range(0, model.Count).Where(g => model[g] == m)];
+        for (int m = 0; m < models; m++)
+            foreach (int geometry in result[m].Where(g => drawn[g] && home[g] != m).ToList())
+            {
+                var into = result[home[geometry]];
+                int at = result[m].IndexOf(geometry), empty = into.FindIndex(g => !drawn[g]);
+                if (empty >= 0)
+                    (into[empty], result[m][at]) = (geometry, into[empty]);
+                else if (result[m].Count > 1)
+                {
+                    result[m].RemoveAt(at);
+                    into.Add(geometry);
+                }
+            }
+        return result;
+    }
+
+    /// <summary>
+    /// The model a role's geometries go to in every body and level: textured surfaces to the last, trim to the second, the
+    /// rest to the first (the game draws glass, lamps and decals from no other in 34 of its bodies).
+    /// </summary>
+    internal static int HomePart(string role, int models) => role switch
+    {
+        Gta6VehiclePart.Textured => models - 1,
+        Gta6VehiclePart.Trim => Math.Min(1, models - 1),
+        _ => 0,
+    };
+
+    /// <summary>
+    /// The model of each role that a close body draws (<paramref name="triangles"/>: how many each has): HomePart's, or for an
+    /// aircraft (<paramref name="breakable"/>: its models of breakable parts) the first, textured surfaces in
+    /// <paramref name="donorTextured"/>. A model left with nothing gets the largest of the opaque roles that share theirs
+    /// (a model without trim: the F-350, 2026-12-23).
+    /// </summary>
+    internal static Dictionary<string, int> RoleHomes(IReadOnlyDictionary<string, int> triangles, int models, IReadOnlySet<int> breakable, int donorTextured)
+    {
+        var homes = triangles.Keys.ToDictionary(role => role, role => breakable.Count == 0 ? HomePart(role, models) : role == Gta6VehiclePart.Textured ? donorTextured : 0);
+        for (int model = 0; model < models; model++)
+        {
+            if (breakable.Contains(model) || homes.ContainsValue(model))
+                continue;
+            string? moved = OpaqueRoles.Where(role => homes.TryGetValue(role, out int home) && homes.Values.Count(h => h == home) > 1).MaxBy(role => triangles[role]);
+            if (moved != null)
+                homes[moved] = model;
+        }
+        return homes;
+    }
+
+    // The roles that may move to another model: opaque ones, and the donor's own geometry kept in the body.
+    static readonly string[] OpaqueRoles = [Kept, Gta6VehiclePart.Paint, Gta6VehiclePart.Tiled, Gta6VehiclePart.Trim, Gta6VehiclePart.Textured];
+
+    /// <summary>
+    /// The homes with no model above the game's fullest, where that can be had: one with more <paramref name="geometries"/>
+    /// (how many each role has) gives the opaque role with the fewest that is enough to the model with the most room (the Sierra's 18, of
+    /// shaders that can't be joined, 2026-12-23).
+    /// </summary>
+    internal static Dictionary<string, int> Relieved(IReadOnlyDictionary<string, int> roleHomes, IReadOnlyDictionary<string, int> geometries, int models, IReadOnlySet<int> breakable)
+    {
+        var homes = roleHomes.ToDictionary();
+        int Count(int model) => homes.Where(h => h.Value == model).Sum(h => geometries.GetValueOrDefault(h.Key));
+        for (int model = 0; model < models; model++)
+        {
+            int over = Count(model) - StockGeometries;
+            var others = Enumerable.Range(0, models).Where(m => m != model && !breakable.Contains(m)).ToList();
+            if (over <= 0 || others.Count == 0)
+                continue;
+            int into = others.MinBy(Count);
+            string? moved = OpaqueRoles.Where(role => homes.TryGetValue(role, out int home) && home == model && geometries.GetValueOrDefault(role) >= over
+                && geometries[role] + Count(into) <= StockGeometries).MinBy(role => geometries[role]);
+            if (moved != null)
+                homes[moved] = into;
+        }
+        return homes;
+    }
+
+    /// <summary>The model each geometry of a body's level is in, in the order the drawable lists them.</summary>
+    internal static int[] PartsOf(byte[] data, ulong flags, uint kind, int lod)
+    {
+        var resource = new Gta6Resource(data, flags);
+        long drawable = kind == Gta6DrawableFile.FragmentKind ? resource.PointerAt(0x18) : 0;
+        long models = drawable < 0 ? -1 : resource.PointerAt(drawable + 0x50 + lod * 8);
+        return models < 0 ? [] : [.. resource.PointerArray(models).SelectMany((model, part) => Enumerable.Repeat(part, resource.U16(model + 0x10)))];
+    }
+
+    // The most geometries one of the game's vehicle models was seen with (italirsx_hi's first), of 36 bodies; a port stays below.
+    internal const int StockGeometries = 17;
+
+    /// <summary>The two geometries of one kind that are smallest together and fit one geometry (null kinds take no part); null when none do.</summary>
+    internal static (int Into, int From)? Smallest(IReadOnlyList<(string? Kind, int Vertices, int Triangles)> geometries)
+    {
+        (int, int)? best = null;
+        int least = int.MaxValue;
+        for (int a = 0; a < geometries.Count; a++)
+            for (int b = a + 1; b < geometries.Count; b++)
+                if (geometries[a].Kind != null && geometries[a].Kind == geometries[b].Kind && geometries[a].Triangles + geometries[b].Triangles <= MaxTriangles
+                    && geometries[a].Vertices + geometries[b].Vertices is var sum && sum <= MaxVertices && sum < least)
+                    (best, least) = ((a, b), sum);
+        return best;
+    }
+
+    // A model's geometries (their offsets, in order): +08 their pointers, +10 and +12 how many, +18 bounds (the union first when
+    // there are several; w repeats x), +20 their shaders, +28 their bone records (see BoneRecord), +36 how many again. In place
+    // where they fit, else in new arrays.
+    internal static void WriteModel(Gta6Resource resource, byte[] patch, List<(byte[] Bytes, Action<long> Placed)> appended, long model,
+        IReadOnlyList<long> geometries, IReadOnlyDictionary<long, ushort> shaders, IReadOnlyDictionary<long, (Vector3, Vector3)> boxes, IReadOnlyList<byte[]> boneRecords)
+    {
+        int count = geometries.Count, before = resource.U16(model + 0x10);
+        var pointers = new byte[count * 8];
+        var shaderIndices = new byte[count * 2];
+        for (int g = 0; g < count; g++)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(pointers.AsSpan(g * 8), System(geometries[g]));
+            BinaryPrimitives.WriteUInt16LittleEndian(shaderIndices.AsSpan(g * 2), shaders[geometries[g]]);
+        }
+        var list = geometries.Select(g => boxes[g]).ToList();
+        var union = (list.Select(b => b.Item1).Aggregate(Vector3.Min), list.Select(b => b.Item2).Aggregate(Vector3.Max));
+        List<(Vector3, Vector3)> all = count > 1 ? [union, .. list] : list;
+        var bounds = new byte[all.Count * 0x20];
+        for (int i = 0; i < all.Count; i++)
+        {
+            Gta6PedPartConverter.WriteBox(bounds.AsSpan(i * 0x20), all[i].Item1);
+            Gta6PedPartConverter.WriteBox(bounds.AsSpan(i * 0x20 + 0x10), all[i].Item2);
+        }
+        foreach (var (field, bytes) in new[] { (0x08, pointers), (0x18, bounds), (0x20, shaderIndices), (0x28, [.. boneRecords.SelectMany(r => r)]) })
+        {
+            long at = resource.PointerAt(model + field);
+            if (at < 0)
+                continue;
+            if (count <= before)
+                bytes.CopyTo(patch.AsSpan((int)at));
+            else
+                appended.Add((bytes, placed => BinaryPrimitives.WriteUInt64LittleEndian(patch.AsSpan((int)model + field), System(placed))));
+        }
+        if (count == before)
+            return;
+        foreach (int field in new[] { 0x10, 0x12, 0x36 })
+            BinaryPrimitives.WriteUInt16LittleEndian(patch.AsSpan((int)model + field), (ushort)count);
+    }
+
     sealed record Slot(int Lod, long Model, int InModel, long Offset, DrawableGeometry Template, Gta6GeometryWriter.Layout Layout, string Signature);
 
     // Vertex slot 33 places each vertex on the vehicle's damage patches: u16 patch (each patch belongs to one bone:
@@ -4482,7 +5025,8 @@ public static class Gta6VehicleBody
     const int DamageSlot = 33;
     // Vertex slot 24: the material ID the body and lamp shaders colour a vertex by (paint, leather, lens, reflector...).
     const int MaterialSlot = 24;
-    // Vertex slot 25 on the window glass: which face of its pane a vertex is on (see TransferGlass).
+    // Vertex slot 25 on the window glass: which face of its pane a vertex is on (see TransferGlass); on a lamp's lens the
+    // colour of its glass (see Gta6VehicleLampLenses.TintAll).
     const int FaceSlot = 25;
 
     // Copies into raw every element the source geometry has in the same format, for the vertices from first on (vertex
@@ -4941,7 +5485,8 @@ public static class Gta6VehicleBody
         IReadOnlyList<Gta6CollisionMesh>? collision = null, byte[]? primaryMaterial = null, Gta6VehicleMaterialTable? materialTable = null,
         IReadOnlyList<(string Bone, Vector3 To)>? anchors = null, Gta6BorrowedShader? decalDonor = null, IReadOnlyDictionary<string, Vector3>? modelHinges = null,
         IReadOnlyDictionary<string, Vector3[]>? modelAxes = null, IReadOnlyDictionary<string, string>? modelParents = null,
-        IReadOnlyDictionary<string, Vector3>? lampTargets = null)
+        IReadOnlyDictionary<string, Vector3>? lampTargets = null, float size = 1, Vector3? seatAt = null, Gta6VehicleColours? colours = null, bool isFarBody = false,
+        IReadOnlyDictionary<string, int>? breakableParts = null, IReadOnlyDictionary<string, int>? roleParts = null, IReadOnlySet<uint>? closeLamps = null)
     {
         parts = UnlitMirrorLamps(parts, modelBones);
         var glow = textures?.Glow(parts);
@@ -4974,7 +5519,7 @@ public static class Gta6VehicleBody
         bool boat = modelBones != null && Gta6VehicleDonors.IsBoat(modelBones);
         (parts, modelBones) = PanelsByEnd([.. parts], modelBones, skeleton, fit, notes);
         if (plane)
-            (parts, modelBones) = PlanePartsOnDonor([.. parts], modelBones, modelParents, skeleton, fit, notes);
+            (parts, modelBones) = PlanePartsOnDonor([.. parts], modelBones, modelParents, skeleton, fit, notes, Math.Max(1, size));
         parts = OnMeshBones([.. parts], skeleton, notes);
         parts = OnDrawnBones([.. parts], template, skeleton, notes, plane);
         // GTA V draws a helicopter's blades on two bones of its rotor, rotor_main_slow (the blades) and rotor_main_fast (a
@@ -5055,7 +5600,7 @@ public static class Gta6VehicleBody
                 return part;
             }
             // A lamp's glass is its lens, on the lamp's glass bone when the donor has one (it breaks with the lamp).
-            if (part.Category == Gta6VehiclePart.Glass)
+            if (part.Category == Gta6VehiclePart.Glass || Gta6VehicleLampLenses.IsPaintedGlass(part))
             {
                 string glass = skeleton.Bones.FirstOrDefault(b => b.Name.Contains("_glass", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(b.Name.Replace("_glass", "", StringComparison.OrdinalIgnoreCase), lamp, StringComparison.OrdinalIgnoreCase))?.Name ?? lamp;
@@ -5081,6 +5626,8 @@ public static class Gta6VehicleBody
         Lap("LiftOverlays");
         parts = AssignByPosition([.. parts], template, skeleton, notes);
         Lap("AssignByPosition");
+        parts = Gta6VehicleLampLenses.Add([.. parts], [.. template.Model.Lods.First(l => l.Count > 0).SelectMany(VertexBones).Where(b => b >= 0 && b < skeleton.Bones.Count).Distinct()
+            .Select(b => skeleton.Bones[b].Name).Where(n => n.Contains("_glass", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal)], textures, notes);
         if (Gta6PedPartConverter.HasEmbeddedTextures(resource, drawable))
             notes.Add("The donor body embeds textures; they stay.");
         var records = ShaderRecords(resource, drawable);
@@ -5118,7 +5665,7 @@ public static class Gta6VehicleBody
             notes.Add($"Moving with the body (no donor bone of that name): {string.Join(", ", unmatched)}.");
 
         var patch = templateData.AsSpan(0, (int)resource.SystemSize).ToArray();
-        var hingeMoves = MoveHinges(resource, patch, drawable, skeleton, modelBones, fit, notes, modelHinges, plane || helicopter ? (parts, modelAxes, plane) : null, boat);
+        var hingeMoves = MoveHinges(resource, patch, drawable, skeleton, modelBones, fit, notes, modelHinges, plane || helicopter ? (parts, modelAxes, plane) : null, boat, Math.Max(1, size), modelAxes, seatAt);
         // (An aircraft's lamps moved with its hinges, by their own rules: see MoveAircraftLights.) The places given are the
         // most detailed body's: a farther body's coarser donor lamps take fewer of the model's lamp faces (see
         // AssignByPosition), and on fr36's far body kim4's tail lights would have lit 25 cm from its close body's.
@@ -5126,9 +5673,13 @@ public static class Gta6VehicleBody
         if (!plane && !helicopter)
             MoveLamps(resource, patch, drawable, skeleton, lampTargets, hingeMoves, notes);
         MovePlates(resource, patch, drawable, skeleton, plateMoves, hingeMoves, notes);
+        // How far a bone went with the hinges, cab and seats moved to the model's. (Not in the far body, whose bones the
+        // donor's far rig puts at the donor's own places.)
+        Vector3 BoneShift(int bone) => isFarBody ? Vector3.Zero
+            : hingeMoves.Where(h => h.Roots.Any(r => IsUnder(skeleton, bone, r.Index))).Aggregate(Vector3.Zero, (sum, h) => sum + h.Delta);
         // How far each lamp bone went: a plate lamp with its plate (that move holds its hinge's), any other with what moved it.
         var lampMoves = new Dictionary<string, Vector3>();
-        foreach (var bone in skeleton.Bones.Where(b => IsLampName(b.Name.ToLowerInvariant())))
+        foreach (var bone in skeleton.Bones.Where(b => HasGlowPoints(b.Name.ToLowerInvariant())))
         {
             var moved = plateMoves.Where(m => m.Bone.Index == bone.Index).Select(m => m.Delta).DefaultIfEmpty(
                 hingeMoves.Where(h => h.Roots.Any(r => IsUnder(skeleton, bone.Index, r.Index))).Aggregate(Vector3.Zero, (sum, h) => sum + h.Delta)).First();
@@ -5137,8 +5688,12 @@ public static class Gta6VehicleBody
         }
         MoveAnchors(resource, patch, drawable, skeleton, anchors, notes);
         var steadied = SteadyBones(resource, patch, drawable, skeleton, parts, notes);
-        var stillWindows = WindowsOfTurnedDoors(resource, patch, drawable, skeleton);
+        var turnedDoors = TurnedDoors(resource, patch, drawable, skeleton);
+        // (The far body's fixed panels take their windows with them.)
+        var fixedPanels = isFarBody ? FarFixedPanels(skeleton, hingeMoves, turnedDoors) : [];
+        var stillWindows = WindowsUnder(skeleton, [.. turnedDoors, .. fixedPanels]);
         parts = DoorGlassOnDoors([.. parts], skeleton, stillWindows, notes);
+        parts = PanelsOnHull([.. parts], skeleton, fixedPanels, notes);
         Lap("shaders, hinges, plates");
         // The collision, after the hinges (a door's piece hangs from its hinge, which MoveHinges moved): the model's own
         // (OPENSIX_COLLISION=shape leaves the donor's inertia, volumes and centres of gravity; =off keeps the donor's
@@ -5150,7 +5705,7 @@ public static class Gta6VehicleBody
         var appended = new List<(byte[] Bytes, Action<long> Placed)>();
         if (collision != null && templateKind == Gta6DrawableFile.FragmentKind && collisionMode is "on" or "shape")
             Gta6VehicleCollision.Rebuild(resource, patch, [.. collision.Select(mesh => mesh with { Positions = [.. mesh.Positions.Select(p => fit?.Apply(p) ?? p)] })], notes,
-                physics: collisionMode == "on", appended: appended);
+                physics: collisionMode == "on", appended: appended, bigger: Math.Max(1, size));
         else if (collision != null && templateKind == Gta6DrawableFile.FragmentKind)
             notes.Add("Collision: the donor's, as it is (OPENSIX_COLLISION=off).");
         var graphics = new List<(byte[] Bytes, Action<long> Placed)>();
@@ -5171,6 +5726,17 @@ public static class Gta6VehicleBody
                     replacedPointers.Add(resource.PointerAt(resource.PointerAt(geometry + 0x40)) + 0x18);
                 }
         }
+        // The parts it breaks into, written too (see WriteBrokenParts).
+        long broken = Gta6VehicleResize.Drawables(resource, drawable, templateKind).Skip(1).FirstOrDefault(-1);
+        for (int lod = 0; broken >= 0 && lod < 4; lod++)
+            foreach (long geometry in BrokenModels(resource, broken, lod).SelectMany(m => m.Geometries))
+            {
+                long vertexBuffer = resource.PointerAt(geometry + 0x08);
+                long declaration = resource.PointerAt(vertexBuffer + 0x40);
+                declarationUses[declaration] = declarationUses.GetValueOrDefault(declaration) + 1;
+                replacedPointers.Add(vertexBuffer + 0x18);
+                replacedPointers.Add(resource.PointerAt(resource.PointerAt(geometry + 0x40)) + 0x18);
+            }
 
         // Each shader's layouts (from every level that has it).
         var partBones = parts.Select(part => BoneIndex(skeleton, part.Bone)).ToArray();
@@ -5316,7 +5882,10 @@ public static class Gta6VehicleBody
         // last, as the model's colour map would replace its dials' picture (the contender's 10 is its dials, 11 its centre
         // screen; the zorrusso has only its dials' 8, which then goes to the textured parts and its cluster keeps only the
         // live gauges, 2026-12-15).
+        // (Never a shader of glass or lenses for a solid part: calder_mid has no other with a colour map, and the Tecnomar's
+        // hull was drawn with its lenses' 389206D1, 2026-12-22.)
         int texturedShader = -1;
+        bool plainColours = colours != null && textures != null && roles.ContainsKey(Gta6VehiclePart.Paint);
         if (textures != null && parts.Any(part => part.Category == Gta6VehiclePart.Textured))
         {
             var detailed = slotsByLod.First(slots => slots.Count > 0);
@@ -5338,22 +5907,26 @@ public static class Gta6VehicleBody
                         Inside: bones.Count(IsInteriorBone),
                         Body: bones.Count(name => name.Length > 0 && BoneRole(name) is "body" or "interior" or "panel" && !name.Contains("light", StringComparison.Ordinal)));
                 })
-                .Where(c => c.Maps && (c.Skinned || skinnedLayouts?.ContainsKey(template.Shaders[c.Shader].NameHash) == true)
+                .Where(c => c.Maps && (c.Opaque || !SeeThroughPrograms.Contains(template.Shaders[c.Shader].NameHash)) && (c.Skinned || skinnedLayouts?.ContainsKey(template.Shaders[c.Shader].NameHash) == true)
                     && (c.Body > c.Lens || !c.Skinned && c.Opaque && c.Lens == 0))
-                .OrderByDescending(c => c.Opaque).ThenBy(c => liveDials && dashShaders.Contains(c.Shader)).ThenByDescending(c => c.Inside).ThenByDescending(c => c.Body).ToList();
-            texturedShader = candidates.Select(c => c.Shader).DefaultIfEmpty(-1).First();
+                .Select(c => new TexturedCandidate(c.Shader, template.Shaders[c.Shader].NameHash, c.Opaque, liveDials && dashShaders.Contains(c.Shader), c.Inside, c.Body));
+            texturedShader = BestTextured(candidates, isFarBody);
             if (texturedShader >= 0)
             {
                 roles[Gta6VehiclePart.Textured] = texturedShader;
                 int bucket = Bucket(resource, records[texturedShader]);
                 notes.Add($"Textured parts: the donor's shader {texturedShader} ({template.Shaders[texturedShader].NameHash:X8}) with the model's own textures" +
                     (bucket > 0 ? $", moved from render bucket {bucket} to the opaque pass." : "."));
+                if (!isFarBody && template.Shaders[texturedShader].NameHash != TexturedProgram)
+                    notes.Add($"WARNING: the donor has no free shader of the game's own textured program ({TexturedProgram:X8}): textured parts can be missing at some distances. Another donor may do better.");
             }
             else
-                notes.Add("The donor has no shader drawing a colour map as it is (colour, normal and specular maps) on bone-indexed geometry: textured parts are drawn as trim.");
+                notes.Add(("The donor has no shader drawing a colour map as it is (colour, normal and specular maps) on bone-indexed geometry: textured parts are drawn " +
+                    (plainColours ? "in plain colours, one a triangle. " : "as trim. ") + LostLook(parts, IsTextured, plainColours)).TrimEnd());
         }
         if (texturedShader < 0)
-            parts = [.. parts.Select(part => part.Category is Gta6VehiclePart.Textured or Gta6VehiclePart.Tiled ? part with { Kind = Gta6VehiclePart.Trim } : part)];
+            parts = [.. parts.Select(part => !IsTextured(part) ? part : !plainColours ? part with { Kind = Gta6VehiclePart.Trim, PlainOf = part.Category }
+                : Gta6VehicleColours.InPlain(part, textures!) with { PlainOf = part.Category })];
         // Glowing textured parts (GTA V's emissive shaders off the lamps: badges, dials, screens, light strips) glow through
         // the textured shader's emissive map (see Gta6VehicleGlow); drawn from the colour map alone they lost their glow.
         var glowingParts = texturedShader < 0 || glow?.Bgra == null ? [] : parts.Where(p => p.Category == Gta6VehiclePart.Textured && Gta6VehicleGlow.Glows(p)).ToList();
@@ -5443,8 +6016,11 @@ public static class Gta6VehicleBody
         }
         void DropDecals(string why)
         {
+            string lost = LostLook(parts, part => part.IsLivery, plainColours);
+            if (plainColours)
+                parts = Gta6VehicleColours.PaintInLiveries(parts);
             parts = [.. parts.Where(part => part.Category != Gta6VehiclePart.Decal)];
-            notes.Add($"Decals (see-through): {decalParts.Count} parts ({DecalParts(decalParts)}) left out: {why}.");
+            notes.Add($"Decals (see-through): {decalParts.Count} parts ({DecalParts(decalParts)}) left out: {why}. {lost}".TrimEnd());
             if (audit != null)
                 foreach (var part in decalParts)
                     audit.Add($"DECAL	{part.Bone}	{part.Object}	{part.Material}{(part.IsLivery ? $" livery {part.Livery}" : "")}	{part.Shader}	{part.Indices.Length / 3}	0	-	-	-");
@@ -5554,10 +6130,14 @@ public static class Gta6VehicleBody
             if (role is Gta6VehiclePart.Light or Gta6VehiclePart.Lens && bone >= 0 && bone < skeleton.Bones.Count
                 && IsLampName(skeleton.Bones[bone].Name.ToLowerInvariant()) && boneShaders.TryGetValue(bone, out var counts))
             {
-                var own = counts.Where(c => role == Gta6VehiclePart.Light
+                // (A red or amber lamp's lens: a record that tints, when the lamp has one. The Ferrari's took italirsx's clear
+                // cover's, 22, over the tinted lens's, 21, for its vertices: bare mirrors, 2026-12-24.)
+                bool Tinted(int s) => template.Shaders[s].NameHash == LensProgram && IsTintedLens(resource, records[s]);
+                bool tinted = role == Gta6VehiclePart.Lens && Gta6VehicleLampLenses.IsColoured(skeleton.Bones[bone].Name) && counts.Keys.Any(Tinted);
+                var own = BestLamp(counts.Where(c => tinted ? Tinted(c.Key) : role == Gta6VehiclePart.Light
                         ? Opaque(c.Key) && c.Key != texturedShader && c.Key != roles.GetValueOrDefault(Gta6VehiclePart.Paint, -1) && c.Key != roles.GetValueOrDefault(Gta6VehiclePart.Trim, -1)
                         : !Opaque(c.Key) && c.Key != roles.GetValueOrDefault(Gta6VehiclePart.Glass, -1))
-                    .OrderByDescending(c => c.Value).Select(c => c.Key).DefaultIfEmpty(-1).First();
+                    .Select(c => new LampCandidate(c.Key, template.Shaders[c.Key].NameHash, c.Value)), closeLamps);
                 if (own >= 0)
                     return own;
             }
@@ -5744,16 +6324,35 @@ public static class Gta6VehicleBody
                 }
             var baseParts = parts;
             // A level far simpler than the model (the far body, the mid body's second level) leaves out the vehicle's inside:
-            // it can't be seen from far, and kept it took most of the triangles the level has room for.
+            // it can't be seen from far, and kept it took most of the triangles the level has room for. What of it does show
+            // from outside (an open boat's deck) stays, see Gta6VehicleFarBody.
             if (modelTriangles > 4 * budget)
             {
                 var inside = parts.Where(IsInsidePart).ToList();
                 if (inside.Count > 0)
                 {
-                    baseParts = [.. parts.Where(part => !IsInsidePart(part))];
+                    var shown = Gta6VehicleFarBody.SeenInside(parts, inside.ToHashSet());
+                    baseParts = [.. parts.Where(part => !IsInsidePart(part)), .. shown];
+                    if (shown.Count > 0)
+                        notes.Add($"LOD {lod}: the vehicle is open: {shown.Sum(p => p.Indices.Length / 3):N0} triangles of its inside show from outside and stay.");
                     notes.Add($"LOD {lod}: the inside left out ({inside.Count} parts, {inside.Sum(p => p.Indices.Length / 3):N0} triangles: " +
                         $"{string.Join(", ", inside.Select(p => p.Object).Distinct())}).");
                 }
+            }
+            // A level of a small share of the model's triangles draws only what shows from outside (see Gta6VehicleFarBody).
+            if (modelTriangles > 10 * budget)
+            {
+                int whole = baseParts.Sum(part => part.Indices.Length / 3);
+                baseParts = Gta6VehicleFarBody.OnlySeen([.. baseParts]);
+                notes.Add($"LOD {lod}: {whole - baseParts.Sum(part => part.Indices.Length / 3):N0} of {whole:N0} triangles never show from outside and are left out.");
+            }
+            // Nor glass and lamps right behind its panels, on any level well below the model's triangles.
+            if (modelTriangles > 2 * budget)
+            {
+                int whole = baseParts.Sum(part => part.Indices.Length / 3);
+                baseParts = Gta6VehicleFarBody.WithoutCovered([.. baseParts]);
+                if (whole - baseParts.Sum(part => part.Indices.Length / 3) is > 0 and var hidden)
+                    notes.Add($"LOD {lod}: {hidden:N0} triangles of glass and lamps behind panels never show from outside and are left out.");
             }
             // The donor's instrument cluster where the level has one (not on the textured parts' shader, whose maps are the
             // model's now), and then not the model's live dial faces it replaces. Not where the level leaves the model's
@@ -5771,10 +6370,17 @@ public static class Gta6VehicleBody
             if (baseTriangles > budget)
             {
                 double share = (double)budget / baseTriangles;
-                levelParts = [.. baseParts.AsParallel().AsOrdered().Select(part => Gta6MeshDecimator.Decimate(part, (int)(part.Indices.Length / 3 * share), keepSeams: part.Category is Gta6VehiclePart.Textured or Gta6VehiclePart.Tiled or Gta6VehiclePart.Decal))];
+                levelParts = Gta6VehicleFarBody.SimplifyLevel(baseParts, budget, part => part.Category is Gta6VehiclePart.Textured or Gta6VehiclePart.Tiled or Gta6VehiclePart.Decal, out string? limit);
+                if (limit != null)
+                    notes.Add($"LOD {lod}: {limit}");
                 notes.Add($"LOD {lod}: simplified from {baseTriangles:N0} to {levelParts.Sum(part => part.Indices.Length / 3):N0} triangles (the donor's has {budget / 2:N0}).");
-                // A livery is simplified apart from the paint under it, its corners on other places of the surface, and the
-                // paint came through it by up to 9 mm at buffalo6_mid's coarser level (5% of the paint's vertices; 0.3% at
+                float glassBefore = Gta6VehicleFarBody.ShareSeen(baseParts, Gta6VehicleFarBody.IsGlassOrLamp), glassAfter = Gta6VehicleFarBody.ShareSeen(levelParts, Gta6VehicleFarBody.IsGlassOrLamp);
+                notes.Add(FormattableString.Invariant($"{(glassAfter > glassBefore + GlassThrough ? $"{Gta6VehicleSelfCheck.Warning}: " : "")}LOD {lod}: glass and lamps are {glassAfter:P1} of what shows from outside, {glassBefore:P1} before it was simplified."));
+                levelParts = PaintUnderLiveries(baseParts, levelParts, out int shared);
+                if (shared > 0)
+                    notes.Add($"LOD {lod}: {shared} painted parts simplified as the livery over them is.");
+                // Any other livery is simplified apart from the paint under it, its corners on other places of the surface, and
+                // the paint came through it by up to 9 mm at buffalo6_mid's coarser level (5% of the paint's vertices; 0.3% at
                 // its finer one, 2026-12-16): it is lifted further the more the level is simplified (two Lifts for each
                 // halving, at most six: 1 mm more at that finer level, 8 mm at the coarser, where 2% still came through
                 // with half that). The coarser levels are only seen from afar.
@@ -5794,6 +6400,12 @@ public static class Gta6VehicleBody
                 levelParts = [.. levelParts.Select(part => part.Category == Gta6VehiclePart.Tiled ? Gta6VehicleTile.Wrap(part, ref over) : part)];
                 if (over > 0)
                     notes.Add($"LOD {lod}: {over:N0} triangles of repeating materials reach past 4 repeats of their texture (clamped there).");
+            }
+            if (plainColours && levelParts.Any(part => part.Plain != Gta6PlainColours.None))
+            {
+                levelParts = colours!.Split(levelParts, baseParts, textures!, budget / 2);
+                notes.Add($"LOD {lod}: {levelParts.Where(part => part.ColourId >= 0).Sum(part => part.Indices.Length / 3):N0} triangles in " +
+                    $"{levelParts.Where(part => part.ColourId >= 0).Select(part => part.ColourId).Distinct().Count()} plain colours.");
             }
             // Research (OPENSIX_TWOSIDED=on, 2026-12-15): single-skinned pieces drawn from both sides, after the level is
             // simplified (back-to-back faces would hide every open edge from the decimator). Far levels only within budget.
@@ -5869,7 +6481,15 @@ public static class Gta6VehicleBody
             var breakable = new Dictionary<int, long>();
             // (A plane's too: lazer_hi draws its wings (wing_l_mesh, wing_r_mesh) in its model 1 alone; the F-22's, in model
             // 2's textured geometry, were not drawn, its right wing missing in flight, 2026-12-16.)
-            if ((helicopter || plane) && lodModels[lod].Length > 1)
+            // (Decided once, on the close body: lazer_mid names the wings in two models, and they would sit in another part than
+            // the close body's, see SortIntoParts.)
+            if (breakableParts != null)
+            {
+                for (int b = 0; b < skeleton.Bones.Count; b++)
+                    if (breakableParts.TryGetValue(skeleton.Bones[b].Name, out int part) && part < lodModels[lod].Length)
+                        breakable[b] = lodModels[lod][part];
+            }
+            else if ((helicopter || plane) && lodModels[lod].Length > 1)
             {
                 var named = new Dictionary<int, List<long>>();
                 // (Not the body's own model, the one holding the donor's textured geometry: polmav_hi's model 2, whose mask
@@ -5896,13 +6516,16 @@ public static class Gta6VehicleBody
                             break;
                         }
             }
+            if (lodModels[lod].Length > 1)
+                breakableParts ??= breakable.GroupBy(b => skeleton.Bones[b.Key].Name).ToDictionary(g => g.Key, g => Array.IndexOf(lodModels[lod], g.First().Value));
             long BreakableModel(int bone) => breakable.TryGetValue(bone, out long m) ? m : -1;
             var fixedTrim = new SortedSet<string>();
             var byRole = levelParts.Where(part => part.Indices.Length > 0).Select(part => (part, bone: BoneIndex(skeleton, part.Bone)))
                 .Select(x => BreakableModel(x.bone) >= 0 && x.part.Category is Gta6VehiclePart.Textured or Gta6VehiclePart.Tiled or Gta6VehiclePart.Trim or Gta6VehiclePart.Paint
                     ? (part: x.part with { Kind = x.part.Category == Gta6VehiclePart.Paint ? Gta6VehiclePart.Paint : Gta6VehiclePart.Trim }, x.bone) : x)
                 .GroupBy(x => (x.part.Category, Shader: LevelShader(x.part.Category, PartShader(x.part, x.bone))))
-                .ToDictionary(g => g.Key, g => (List<List<Piece>>)[.. g.SelectMany(x => Pieces(x.part, x.bone)).GroupBy(piece => BreakableModel(piece.Bone)).SelectMany(Pack)]);
+                .ToDictionary(g => g.Key, g => (List<List<Piece>>)[.. g.SelectMany(x => Pieces(x.part, x.bone))
+                    .GroupBy(piece => (BreakableModel(piece.Bone), lodModels[lod].Length > 1 ? piece.PlainOf : null)).SelectMany(Pack)]);
             if (movedRoles.Count > 0)
                 notes.Add($"LOD {lod}: the level draws with shaders of its own; parts take its shader for their kind ({string.Join(", ", movedRoles)}).");
             // The donor's own wheels where the level draws them (the far body), and its running gear where the model has none.
@@ -5921,6 +6544,11 @@ public static class Gta6VehicleBody
             // the cockpit's pedals; lazer's strut meshes stood beside the F-22's legs, 2026-12-16.)
             var keptPieces = DonorPieces(slots, skeleton, bone => IsWheelBone(skeleton.Bones[bone].Name.ToLowerInvariant())
                 || !plane && IsKeptGear(skeleton, bone) && !covered.ContainsKey(bone));
+            // They go with their bones: bus2's brake pedal, left at the donor's place when its bone went 2.33 m back with the C2
+            // bus's driver, swung about that bone and floated beside the front bumper (2026-12-24).
+            foreach (var shader in keptPieces.Keys.ToList())
+                keptPieces[shader] = [.. keptPieces[shader].Select(piece => BoneShift(piece.Bone) is var shift && shift == Vector3.Zero ? piece
+                    : piece with { Positions = [.. piece.Positions.Select(p => p + shift)] })];
             if (lod == 0)
                 foreach (var piece in keptPieces.Values.SelectMany(p => p))
                     keptNames.Add(skeleton.Bones[piece.Bone].Name);
@@ -6052,7 +6680,11 @@ public static class Gta6VehicleBody
                         // donor draws the program only without them, which is why one is borrowed, and kept as it was, part of
                         // the Sierra's rear bumper face and anything else in it lost its bones, 2026-12-15.)
                         // (Always the borrowed decal shader's layout: its record's own geometry was another program's.)
-                        if (own.Template.ShaderIndex != shader || IndexWidth(own.Layout) < IndexWidth(roleBase.Layout) || role == Gta6VehiclePart.Decal && decalBorrowed)
+                        // (And always the textured layout for a repeating material: its shader is a copy in a spare record, whose own
+                        // geometries were another program's. The Ferrari's seat belts went into italirsx_mid's BD71BDBF geometry without
+                        // the inputs the textured program reads, 2026-12-24.)
+                        if (own.Template.ShaderIndex != shader || IndexWidth(own.Layout) < IndexWidth(roleBase.Layout) || role == Gta6VehiclePart.Decal && decalBorrowed
+                            || role == Gta6VehiclePart.Tiled)
                             own = own with { Layout = roleBase.Layout, Signature = roleBase.Signature };
                         filled.Add((own, bin, shader));
                         continue;
@@ -6114,18 +6746,66 @@ public static class Gta6VehicleBody
                         notes.Add($"LOD {lod}: {Size(bin):N0} vertices of {role} parts left out (the level has too few geometries).");
                 }
             }
+            // The model a geometry goes to: that of its role (see HomePart); an aircraft's breakable parts to theirs, also those
+            // that found no room in its own geometries, where it draws their shader (the 747's wings are more than one geometry
+            // holds, and what overflowed differed between the levels, 2026-12-23). The close body decides for all (see RoleHomes).
+            long HomeOf(List<Piece> pieces) => pieces.Select(piece => BreakableModel(piece.Bone)).Distinct().ToList() is [var one] ? one : -1;
+            int BreakableHome(Slot slot, List<Piece> pieces, int shader) => breakable.ContainsValue(slot.Model) ? Array.IndexOf(lodModels[lod], slot.Model)
+                : HomeOf(pieces) is >= 0 and var home && filled.Any(f => f.Slot.Model == home && f.Shader == shader && f.Pieces.Any(piece => piece.Role != Empty))
+                    ? Array.IndexOf(lodModels[lod], home) : -1;
+            // (Surfaces in plain colours for want of a shader go where the close body has them textured: together in the first
+            // model, the yacht's middle body left the others empty, 2026-12-23.)
+            static string RoleOf(List<Piece> pieces) => pieces.GroupBy(piece => piece.PlainOf ?? piece.Role).MaxBy(g => g.Sum(piece => piece.Indices.Length))!.Key;
+            bool decides = roleParts == null && lodModels[lod].Length > 1;
+            if (decides)
+                roleParts = RoleHomes(filled.Where(f => BreakableHome(f.Slot, f.Pieces, f.Shader) < 0).GroupBy(f => RoleOf(f.Pieces))
+                        .ToDictionary(g => g.Key, g => g.Sum(f => f.Pieces.Sum(p => p.Indices.Length / 3))),
+                    lodModels[lod].Length, breakable.Values.Select(m => Array.IndexOf(lodModels[lod], m)).ToHashSet(),
+                    Math.Max(0, Array.IndexOf(lodModels[lod], slots.FirstOrDefault(s => s.Template.ShaderIndex == texturedShader)?.Model ?? -1)));
+            int HomeModel(Slot slot, List<Piece> pieces, int shader) => BreakableHome(slot, pieces, shader) is >= 0 and var part ? part
+                : roleParts?.GetValueOrDefault(RoleOf(pieces)) is { } home && home < lodModels[lod].Length ? home : 0;
+            // The smallest geometries of one shader record together, while a model has as many as the game's fullest.
+            bool Joins(Slot slot) => !breakable.ContainsValue(slot.Model) && !dashKept.Any(d => d.Key.Offset == slot.Offset);
+            for (int part = 0; lodModels[lod].Length > 1 && part < lodModels[lod].Length; part++)
+                while (filled.Count(f => HomeModel(f.Slot, f.Pieces, f.Shader) == part) >= StockGeometries)
+                {
+                    var pair = Smallest([.. filled.Select(f => (Joins(f.Slot) && HomeModel(f.Slot, f.Pieces, f.Shader) == part ? $"{f.Shader} {f.Slot.Signature} {HomeOf(f.Pieces)}" : null,
+                        f.Pieces.Sum(p => p.Positions.Length), f.Pieces.Sum(p => p.Indices.Length / 3)))]);
+                    if (pair is not var (into, from))
+                        break;
+                    filled[into] = (filled[into].Slot, [.. filled[into].Pieces, .. filled[from].Pieces], filled[into].Shader);
+                    free.Add(slots.First(s => s.Offset == filled[from].Slot.Offset));
+                    filled.RemoveAt(from);
+                }
+            if (decides)
+                roleParts = Relieved(roleParts!, filled.Where(f => BreakableHome(f.Slot, f.Pieces, f.Shader) < 0).GroupBy(f => RoleOf(f.Pieces)).ToDictionary(g => g.Key, g => g.Count()),
+                    lodModels[lod].Length, breakable.Values.Select(m => Array.IndexOf(lodModels[lod], m)).ToHashSet());
             // Geometries left over keep one empty triangle.
             free.AddRange(reserved);
             foreach (var slot in free)
                 filled.Add((slot, [new Piece([0, 1, 2], [Vector3.Zero, Vector3.Zero, Vector3.Zero], [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
                     [Vector2.Zero, Vector2.Zero, Vector2.Zero], shell, Empty)], slot.Template.ShaderIndex));
 
+            // The geometries of each model as they are written.
+            int HomeOfSlot(Slot slot)
+            {
+                var (_, pieces, shader) = filled.First(f => f.Slot.Offset == slot.Offset);
+                return HomeModel(slot, pieces, shader);
+            }
+            var inModels = SortIntoParts([.. slots.Select(s => Array.IndexOf(lodModels[lod], s.Model))],
+                [.. slots.Select(s => filled.First(f => f.Slot.Offset == s.Offset).Pieces.Any(piece => piece.Role != Empty))],
+                [.. slots.Select(HomeOfSlot)], lodModels[lod].Length);
+            var spots = new Dictionary<long, (int Part, int At)>();
+            for (int part = 0; part < inModels.Length; part++)
+                for (int at = 0; at < inModels[part].Count; at++)
+                    spots[slots[inModels[part][at]].Offset] = (part, at);
+
             if (audit != null)
                 foreach (var (slot, pieces, shader) in filled)
                 {
                     string role = roles.FirstOrDefault(r => r.Value == shader).Key ?? "?";
                     var boneNames = pieces.Select(piece => piece.Bone).Distinct().Select(b => b >= 0 && b < skeleton.Bones.Count ? skeleton.Bones[b].Name : $"#{b}");
-                    audit.Add($"SLOT	{lod}	{Array.IndexOf(lodModels[lod], slot.Model)}.{slot.InModel}	{slot.Template.ShaderIndex}	{shader}	{template.Shaders[shader].NameHash:X8}	{Bucket(resource, records[shader])}	{role}	" +
+                    audit.Add($"SLOT	{lod}	{spots[slot.Offset].Part}.{spots[slot.Offset].At}	{slot.Template.ShaderIndex}	{shader}	{template.Shaders[shader].NameHash:X8}	{Bucket(resource, records[shader])}	{role}	" +
                         $"{pieces.Sum(piece => piece.Positions.Length)}	{pieces.Sum(piece => piece.Indices.Length / 3)}	{string.Join(",", boneNames)}");
                 }
             var flatOffsets = slots.Select(s => s.Offset).ToArray();
@@ -6212,9 +6892,12 @@ public static class Gta6VehicleBody
                 return fixedLooks[trimShader] = look;
             }
             var boxes = new Dictionary<long, (Vector3, Vector3)>();
+            var written = new List<Written>();
             var unaddressable = new SortedSet<string>();
             var glassWindows = new List<string>();
-            var usedBones = new Dictionary<long, HashSet<int>>();
+            // Each written geometry's bone record; the others keep the donor's.
+            var boneRecords = new Dictionary<long, byte[]>();
+            var drawsWith = new Dictionary<long, ushort>();
             int boneless = 0;
             foreach (var (slot, pieces, shader) in filled)
             {
@@ -6237,6 +6920,10 @@ public static class Gta6VehicleBody
                     if (piece.Role == Gta6VehiclePart.Light)
                         for (int v = 0; v < piece.Positions.Length; v++)
                             lookups[at + v] = InDonorLamp(piece.Positions[v], piece.Bone);
+                    // (A kept piece's: its place in the donor.)
+                    if (piece.Role == Kept && BoneShift(piece.Bone) is var shift && shift != Vector3.Zero)
+                        for (int v = 0; v < piece.Positions.Length; v++)
+                            lookups[at + v] = piece.Positions[v] - shift;
                     // (The port's own wheel wells, all one material: by each vertex's nearest donor vertex, their outer edge
                     // took the body paint's IDs and their inner edge the trim's, and alternate triangles of the S500's front
                     // left well showed light and dark, a sawtooth round the arch, 2026-12-15.)
@@ -6263,8 +6950,6 @@ public static class Gta6VehicleBody
                         bones[(at + v) * 8] = (ushort)pieceBone;
                         weights[(at + v) * 8] = 255;
                     }
-                    usedBones.TryAdd(slot.Model, []);
-                    usedBones[slot.Model].Add(pieceBone);
                     at += piece.Positions.Length;
                 }
                 // Guard: a model part written where the geometry has no bone indices doesn't move with its bone (the donor's own
@@ -6342,9 +7027,6 @@ public static class Gta6VehicleBody
                         notes.Add($"WARNING, LOD {lod}: no donor window glass shares the glass geometry's layout; its panes keep the level's common values (they may not show).");
                     foreach (var (pieceBone, window, id) in windows)
                     {
-                        // (A pane moved onto its window's bone: the model's bone mask names that bone too.)
-                        if (window >= 0 && window != pieceBone)
-                            usedBones[slot.Model].Add(window);
                         string onto = window >= 0 ? skeleton.Bones[window].Name + (window != pieceBone ? " (moved onto its bone)" : "")
                             : skeleton.Bones[-1 - window].Name + " (kept on its own bone, away from it)";
                         glassWindows.Add($"{skeleton.Bones[pieceBone].Name} -> {onto} ({id:X2})");
@@ -6383,12 +7065,26 @@ public static class Gta6VehicleBody
                 // cabin (kim4, s500w222, 2015polstang, mb300sl, 2026-12-20).
                 if (pieces.All(piece => piece.Role == Empty) && raw.TryGetValue(MaterialSlot, out var emptyIds))
                     Array.Clear(emptyIds);
+                // A red or amber lamp's lens is coloured all over (comet7's middle tail lens is clear in places, and the 300 SL's
+                // took a quarter of its vertices from those, 2026-12-24).
+                if (raw.TryGetValue(MaterialSlot, out var lensIds) && slot.Layout.Find(MaterialSlot)?.Stride == 4)
+                    for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
+                        if (pieces[p] is { Role: Gta6VehiclePart.Lens, Source: null } lens && lens.Bone >= 0 && lens.Bone < skeleton.Bones.Count
+                            && Gta6VehicleLampLenses.IsColoured(skeleton.Bones[lens.Bone].Name))
+                            Gta6VehicleLampLenses.ColourAll(lensIds.AsSpan(first * 4, lens.Positions.Length * 4));
+                if (raw.TryGetValue(FaceSlot, out var tints) && slot.Layout.Find(FaceSlot)?.Stride == 4)
+                    for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
+                        Gta6VehicleLampLenses.TintAll(tints.AsSpan(first * 4, pieces[p].Positions.Length * 4), pieces[p].Tint);
                 // PRIMARY paint: the donor's shell's material ID (see primaryMaterial).
                 if (primaryMaterial != null && raw.TryGetValue(MaterialSlot, out var ids) && slot.Layout.Find(MaterialSlot)?.Stride == primaryMaterial.Length)
                     for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
                         if (pieces[p] is { Role: Gta6VehiclePart.Paint, Secondary: false, Source: null })
                             for (int v = first; v < first + pieces[p].Positions.Length; v++)
                                 primaryMaterial.CopyTo(ids, v * primaryMaterial.Length);
+                if (raw.TryGetValue(MaterialSlot, out var plainIds) && slot.Layout.Find(MaterialSlot) is { Stride: > 0 } plainElement)
+                    for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
+                        for (int v = first; pieces[p].ColourId >= 0 && v < first + pieces[p].Positions.Length; v++)
+                            plainIds[(v + 1) * plainElement.Stride - 1] = (byte)pieces[p].ColourId;
                 // SECONDARY parts (see secondaryMaterial): cabin trim on the donor's nearest cabin material, at any distance
                 // (the V 250's steering wheel, half a metre from the shuttle's, took the second paint once and would have
                 // shown a body colour), the rest the second paint.
@@ -6432,7 +7128,7 @@ public static class Gta6VehicleBody
                             .Select(g => $"{g.Key}x{g.Count()}")));
                 var gLow = positions.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
                 var gHigh = positions.Aggregate(new Vector3(float.MinValue), Vector3.Max);
-                var encoded = Gta6GeometryWriter.Encode(slot.Layout, new Gta6GeometryWriter.Mesh
+                var mesh = new Gta6GeometryWriter.Mesh
                 {
                     Positions = positions,
                     Normals = normals,
@@ -6442,12 +7138,16 @@ public static class Gta6VehicleBody
                     Weights = weights,
                     Raw = raw,
                     Indices = [.. indices],
-                }, gLow, gHigh);
+                };
+                var encoded = Gta6GeometryWriter.Encode(slot.Layout, mesh, gLow, gHigh);
+                if (slot.Layout.Find(Gta6GeometryWriter.IndexSlot) != null)
+                    boneRecords[slot.Offset] = BoneRecord(Enumerable.Range(0, bones.Length).Where(i => weights[i] > 0).Select(i => (int)bones[i]).Distinct());
+                if (broken >= 0)
+                    written.Add(new Written(shader, slot.Layout, mesh, [.. pieces.SelectMany(piece => Enumerable.Repeat(piece.Role is Gta6VehiclePart.Glass
+                        or Gta6VehiclePart.Lens or Gta6VehiclePart.Light or Gta6VehiclePart.Decal or Empty ? -1 : piece.Bone, piece.Positions.Length))]));
                 int boneCount = resource.U16(slot.Offset + 0x2C);
                 Gta6PedPartConverter.PatchGeometry(resource, patch, appended, graphics, declarationUses, slot.Offset, encoded, boneCount);
-                long shaders = resource.PointerAt(slot.Model + 0x20);
-                if (shaders >= 0)
-                    BinaryPrimitives.WriteUInt16LittleEndian(patch.AsSpan((int)(shaders + slot.InModel * 2)), (ushort)shader);
+                drawsWith[slot.Offset] = (ushort)shader;
                 boxes[slot.Offset] = (encoded.Minimum, encoded.Maximum);
                 if (pieces.Count > 1 || pieces[0].Indices.Length > 3 || pieces[0].Positions[0] != Vector3.Zero)
                 {
@@ -6466,28 +7166,16 @@ public static class Gta6VehicleBody
                 notes.Add($"LOD {lod}: window glass on the donor's windows (pane bone -> donor window, its ID): {string.Join(", ", glassWindows.Distinct())}.");
             if (boneless > 0)
                 notes.Add($"WARNING, LOD {lod}: {boneless:N0} vertices of the model's parts went into geometry without bone indices (they won't move with their bones).");
-            // Models: +18 bounds (the union first when there are several geometries; w repeats x), +28 the bit mask of the
-            // bones used (when the model's bone count is the skeleton's).
-            foreach (long model in lodModels[lod])
+            for (int part = 0; part < inModels.Length; part++)
             {
-                var mine = slots.Where(s => s.Model == model).OrderBy(s => s.InModel).ToList();
-                var list = mine.Select(s => boxes[s.Offset]).ToList();
-                var union = (list.Select(b => b.Item1).Aggregate(Vector3.Min), list.Select(b => b.Item2).Aggregate(Vector3.Max));
-                long boundsAt = resource.PointerAt(model + 0x18);
-                var all = mine.Count > 1 ? [union, .. list] : list;
-                if (boundsAt >= 0)
-                {
-                    for (int i = 0; i < all.Count; i++)
-                    {
-                        Gta6PedPartConverter.WriteBox(patch.AsSpan((int)boundsAt + i * 0x20), all[i].Item1);
-                        Gta6PedPartConverter.WriteBox(patch.AsSpan((int)boundsAt + i * 0x20 + 0x10), all[i].Item2);
-                    }
-                }
-                long mask = resource.PointerAt(model + 0x28);
-                if (mask >= 0 && resource.U16(model + 0x14) == skeleton.Bones.Count && usedBones.TryGetValue(model, out var used))
-                    foreach (int bone in used)
-                        patch[mask + bone / 8] |= (byte)(1 << (bone % 8));
+                long model = lodModels[lod][part];
+                byte[] Record(Slot slot) => boneRecords.TryGetValue(slot.Offset, out var own) ? own : BoneRecordOf(resource, slot.Model, slot.InModel);
+                if (!lodModels[lod].All(m => KeepsBoneRecords(resource, m, skeleton.Bones.Count)))
+                    throw new InvalidDataException($"LOD {lod}: the donor's models keep their geometries' bones in a form not seen before.");
+                WriteModel(resource, patch, appended, model, [.. inModels[part].Select(g => slots[g].Offset)], drawsWith, boxes, [.. inModels[part].Select(g => Record(slots[g]))]);
             }
+            if (broken >= 0)
+                WriteBrokenParts(resource, patch, broken, lod, skeleton, written, appended, graphics, declarationUses, notes);
         }
         if (low.X == float.MaxValue)
             throw new InvalidDataException("No geometry was written.");
@@ -6607,6 +7295,10 @@ public static class Gta6VehicleBody
         if (graphicsData.Count > ChunkSize)
             Gta6PedPartConverter.Pad(graphicsData, (int)ChunkSize);
 
+        // The bones moved (resized donors, seats, hinges, lamps): every port kept its donor's signature (2026-12-22).
+        if (resource.PointerAt(drawable + 0x18) is var skeletonAt and >= 0)
+            Gta6Skeleton.Sign(resource, patch, skeletonAt);
+
         // New system data (declaration copies) after the old, none of it across the boundary between the section's two
         // memory chunks (a multiple of 64 KB, then the rest).
         var systemData = new List<byte>(patch);
@@ -6632,9 +7324,56 @@ public static class Gta6VehicleBody
         var data = new byte[systemBytes.Length + graphicsData.Count];
         systemBytes.CopyTo(data, 0);
         graphicsData.CopyTo(data, systemBytes.Length);
+        if (BoneRecordFaults(data, flags, templateKind) is var (past, lacking) && past.Count + lacking.Count > 0)
+            throw new InvalidDataException($"The body's bone records are wrong, the game would crash on it or miss parts of it: {string.Join("; ", past.Concat(lacking).Take(6))}.");
         notes.Insert(0, $"{totalVertices:N0} vertices and {totalTriangles:N0} triangles over {lodModels.Count(m => m.Length > 0)} levels of detail; " +
             $"system {systemBytes.Length:N0} bytes (was {resource.SystemSize:N0}), graphics {graphicsData.Count:N0}.");
-        return new Gta6VehicleBodyResult(data, flags, totalVertices, totalTriangles, notes, lampTargets, lampMoves);
+        return new Gta6VehicleBodyResult(data, flags, totalVertices, totalTriangles, notes, lampTargets, lampMoves, breakableParts, roleParts,
+            parts.Where(part => part.Category == Gta6VehiclePart.Light).Select(part => template.Shaders[PartShader(part, BoneIndex(skeleton, part.Bone))].NameHash).ToHashSet());
+    }
+
+    // GTA VI's programs of see-through surfaces (glass, lenses).
+    internal const uint LensProgram = 0x389206D1;
+    internal static readonly uint[] SeeThroughPrograms = [0xFA9CC069, LensProgram];
+
+    static bool IsTextured(Gta6VehiclePart part) => part.Category is Gta6VehiclePart.Textured or Gta6VehiclePart.Tiled;
+
+    // How much more of what shows may be glass and lamps once a level is simplified: more comes through its panels (1.3 % on the 747 with
+    // black patches along its side).
+    const float GlassThrough = 0.005f;
+
+    // How much of the vehicle's outside the parts picked by `lost` are, where a body can't draw their own look.
+    static string LostLook(IReadOnlyList<Gta6VehiclePart> parts, Func<Gta6VehiclePart, bool> lost, bool plain) =>
+        Gta6VehicleFarBody.ShareSeen(parts, lost) is >= 0.005f and var share ? $"{(plain ? Gta6VehicleSelfCheck.PlainLook : Gta6VehicleSelfCheck.LostLook)} {share:P0} of its outside." : "";
+
+    /// <summary>
+    /// The material IDs (vertex slot 24's last byte) a body's vertices use, on every level: the others are free for plain
+    /// colours (see <see cref="Gta6VehicleColours"/>).
+    /// </summary>
+    public static HashSet<int> MaterialIds(byte[] data, ulong flags, uint kind)
+    {
+        var resource = new Gta6Resource(data, flags);
+        long drawable = kind == Gta6DrawableFile.FragmentKind ? resource.PointerAt(0x18) : 0;
+        var ids = new HashSet<int>();
+        for (int level = 0; level < 4; level++)
+        {
+            long models = resource.PointerAt(drawable + 0x50 + level * 8);
+            if (models < 0)
+                continue;
+            foreach (long geometry in resource.PointerArray(models).SelectMany(model => resource.PointerArray(model + 0x08)))
+            {
+                long vertexBuffer = resource.PointerAt(geometry + 0x08);
+                var (elements, _) = Gta6DrawableGeometry.ReadDeclaration(resource, vertexBuffer);
+                if (elements.FirstOrDefault(e => e.Slot == MaterialSlot) is not { Stride: > 0 } element)
+                    continue;
+                var buffer = resource.Slice(vertexBuffer, 0x48);
+                var stream = resource.Slice(resource.Pointer(buffer[0x18..]), Gta6Resource.U32(buffer[0x08..]) * 4L);
+                int end = elements.Where(e => e.Offset > element.Offset).Select(e => (int)e.Offset).DefaultIfEmpty(stream.Length).Min();
+                for (int at = element.Offset + element.Stride; at <= end; at += element.Stride)
+                    ids.Add(stream[at - 1]);
+            }
+        }
+        return ids;
     }
 
     /// <summary>A preview of a built body's most detailed level as a Wavefront OBJ: one object per geometry, named after its shader.</summary>
@@ -7249,7 +7988,7 @@ public static class Gta6VehicleBody
     }
 
     // Per-vertex tangents from the texture coordinates (handedness in w), perpendicular to the normals.
-    static Vector4[] Tangents(Vector3[] positions, Vector3[] normals, Vector2[] uvs, ushort[] indices)
+    internal static Vector4[] Tangents(Vector3[] positions, Vector3[] normals, Vector2[] uvs, ushort[] indices)
     {
         var tan = new Vector3[positions.Length];
         var bit = new Vector3[positions.Length];
@@ -7654,15 +8393,36 @@ public static class Gta6VehicleDonors
     public static IReadOnlyList<(string Bone, double Weight)> MatchedBonesFor(IReadOnlyDictionary<string, Vector3> model) =>
         IsHelicopter(model) ? HelicopterMatchedBones : IsPlane(model) ? PlaneMatchedBones
         : IsBoat(model) ? model.ContainsKey("handlebars") && !model.ContainsKey("steeringwheel") ? JetskiMatchedBones : BoatMatchedBones
-        : IsBike(model) ? BikeMatchedBones : MatchedBones;
+        : IsBike(model) ? BikeMatchedBones : IsQuad(model) ? QuadMatchedBones : MatchedBones;
 
-    /// <summary>The vehicle classes (<c>levels/americas/vehicles/vehicles_&lt;class&gt;</c>) in levels.rpf.</summary>
+    /// <summary>
+    /// A quad's: its wheels, its rider's seat and its handlebars (an ATV has no steering wheel, and matched as a car on
+    /// one the LSPD ATV took airtug, an airport tug, 2026-12-17; GTA VI's quads, blazer4..., have handlebars).
+    /// </summary>
+    public static readonly IReadOnlyList<(string Bone, double Weight)> QuadMatchedBones =
+        [("wheel_lf", 1), ("wheel_lr", 1), ("seat_dside_f", 0.5), ("handlebars", 0.5)];
+
+    /// <summary>Whether the model is a quad: four wheels and handlebars, no steering wheel.</summary>
+    public static bool IsQuad(IReadOnlyDictionary<string, Vector3> model) =>
+        model.ContainsKey("wheel_lf") && model.ContainsKey("wheel_rf") && model.ContainsKey("wheel_lr") && model.ContainsKey("wheel_rr")
+        && model.ContainsKey("handlebars") && !model.ContainsKey("steeringwheel");
+
+    /// <summary>
+    /// The vehicle classes (<c>levels/americas/vehicles/vehicles_&lt;class&gt;</c>) in levels.rpf. A donor is chosen by its
+    /// name, which the game's files hold only as a hash: without the app's name list this says so.
+    /// </summary>
     public static IReadOnlyList<string> Classes(Archives.Rpf9.Rpf9Archive levels)
     {
         const string prefix = "levels/americas/vehicles/vehicles_";
-        return [.. levels.Entries.Where(e => e.IsArchive && (e.Path ?? "").Replace('\\', '/').StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        List<string> classes = [.. levels.Entries.Where(e => e.IsArchive && (e.Path ?? "").Replace('\\', '/').StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             .Select(e => Path.GetFileNameWithoutExtension(e.Path!.Replace('\\', '/')[prefix.Length..])).Distinct()];
+        return classes.Count > 0 ? classes : throw new InvalidDataException("The names of the game's vehicles aren't known yet. " +
+            "Open the game once in the OpenSix app and let it finish reading the file names, then try again.");
     }
+
+    // A vehicle's broken or damaged body (bus2_frag, bus2_dmg), which has a _hi of its own but is no vehicle to build on.
+    internal static bool IsOtherState(string name, IEnumerable<string> names) => new[] { "_frag", "_dmg" }.Any(state =>
+        name.EndsWith(state, StringComparison.OrdinalIgnoreCase) && names.Contains(name[..^state.Length], StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Every GTA VI vehicle (a fragment with a <c>_hi</c> body beside it), best match for the model's bone positions first.
@@ -7689,7 +8449,7 @@ public static class Gta6VehicleDonors
                 .ToDictionary(e => Path.GetFileNameWithoutExtension(e.Path!), e => e, StringComparer.OrdinalIgnoreCase);
             foreach (var (name, entry) in names)
             {
-                if (!names.ContainsKey(name + "_hi"))
+                if (!names.ContainsKey(name + "_hi") || IsOtherState(name, names.Keys))
                     continue;
                 try
                 {
@@ -7880,6 +8640,17 @@ public static class Gta6VehicleDonors
             foreach (var bone in list.EnumerateObject())
                 parents[bone.Name] = bone.Value.GetString() ?? "";
         return parents;
+    }
+
+    /// <summary>
+    /// The textures the model's materials name and none of its files hold, and whether each is a colour map (from the export
+    /// next to the parts); none for exports from before they were noted.
+    /// </summary>
+    public static IReadOnlyDictionary<string, bool> MissingTextures(string stem)
+    {
+        using var json = JsonDocument.Parse(File.ReadAllText(stem + ".json"));
+        return json.RootElement.TryGetProperty("missing", out var list)
+            ? list.EnumerateObject().ToDictionary(t => t.Name, t => t.Value.GetBoolean(), StringComparer.OrdinalIgnoreCase) : new Dictionary<string, bool>();
     }
 
     /// <summary>The bone positions export_vehicle.py wrote to <paramref name="stem"/>.json.</summary>

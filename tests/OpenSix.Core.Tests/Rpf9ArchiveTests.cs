@@ -39,7 +39,7 @@ public class Rpf9ArchiveTests
     });
 
     /// <summary>Encrypts with a synthetic schedule by inverting its byte permutation, learned from unit blocks.</summary>
-    static void EncryptCbc(Span<byte> data, int schedule)
+    internal static void EncryptCbc(Span<byte> data, int schedule)
     {
         var cipher = Synthetic.Value.Cipher(schedule);
         var zero = new byte[16];
@@ -72,11 +72,12 @@ public class Rpf9ArchiveTests
 
     static ReadOnlySpan<byte> Rpf9CipherIv => Convert.FromHexString("C17AAD4C53D60EFAD601D6AEBA5FC60E");
 
-    internal sealed record Payload(byte[] Stored, long DeclaredSize, uint Flags = 0xFF00, string? Path = null);
+    internal sealed record Payload(byte[] Stored, long DeclaredSize, uint Flags = 0xFF00, string? Path = null, byte[]? Chunks = null);
 
     // The 8-byte column name hashes the game's tables use for the file records and the path hashes beside them.
     static ReadOnlySpan<byte> FileColumnHash => [0x89, 0x09, 0xC5, 0xF2, 0xFA, 0x0D, 0xF7, 0x33];
     static ReadOnlySpan<byte> NameColumnHash => [0x1F, 0xF1, 0x74, 0xCE, 0x2D, 0xB7, 0xBC, 0x73];
+    static ReadOnlySpan<byte> ChunkColumnHash => [0xC5, 0x84, 0x48, 0x5D, 0x7A, 0x2D, 0xC1, 0xE0];
 
     /// <summary>Builds an archive as the game lays them out: header, encrypted table, then 16-byte aligned payloads.</summary>
     static byte[] BuildArchive(int schedule, params Payload[] payloads) => BuildArchive(schedule, 0x1122334455667788, payloads);
@@ -86,7 +87,7 @@ public class Rpf9ArchiveTests
     {
         const int tablePrefix = 0x170;
         // Long tables push the payloads back, in 1 KB steps.
-        int payloadStart = Math.Max(0x400, (Rpf9Header.Size + tablePrefix + payloads.Length * 32 + 0x3FF) & ~0x3FF);
+        int payloadStart = Math.Max(0x400, (Rpf9Header.Size + tablePrefix + payloads.Sum(payload => 40 + (payload.Chunks?.Length ?? 0)) + 0x3FF) & ~0x3FF);
         var random = new Random(schedule);
         var offsets = new List<long>();
         long end = payloadStart;
@@ -134,11 +135,37 @@ public class Rpf9ArchiveTests
                 BinaryPrimitives.WriteUInt16LittleEndian(table[(at + 16)..], recordSize);
                 BinaryPrimitives.WriteUInt16LittleEndian(table[(at + 18)..], 0);
             }
-            Describe(table, 0x10, FileColumnHash, tablePrefix, 24, payloads.Length);
-            Describe(table, 0x28, NameColumnHash, nameColumn, 8, payloads.Length);
+            // With chunk lists the table has the game's index list too (each entry's row in the three columns, after their
+            // descriptions), and the columns' places count from its end.
+            bool chunked = payloads.Any(payload => payload.Chunks != null);
+            const int indexList = 0x58;
+            int columnData = chunked ? (indexList + payloads.Length * 3 + 7) & ~7 : 0;
+            if (chunked)
+                table[0x10..indexList].Clear();
+            for (int i = 0; chunked && i < payloads.Length * 3; i++)
+                table[indexList + i] = (byte)(i / 3);
+            Describe(table, 0x10, FileColumnHash, tablePrefix - columnData, 24, payloads.Length);
+            Describe(table, 0x28, NameColumnHash, nameColumn - columnData, 8, payloads.Length);
             for (int i = 0; i < payloads.Length; i++)
                 BinaryPrimitives.WriteUInt64LittleEndian(table[(nameColumn + i * 8)..],
                     payloads[i].Path is { } path ? Rpf9Names.Hash(path) : 0);
+            // The column of chunk lists: a row for each entry, and behind the rows what they point to.
+            int chunkColumn = nameColumn + payloads.Length * 8, items = chunkColumn + payloads.Length * 8;
+            if (chunked)
+            {
+                Describe(table, 0x40, ChunkColumnHash, chunkColumn - columnData, 8, payloads.Length);
+                for (int i = 0; i < payloads.Length; i++)
+                {
+                    var row = table.Slice(chunkColumn + i * 8, 8);
+                    byte[] chunks = payloads[i].Chunks ?? [];
+                    BinaryPrimitives.WriteUInt32LittleEndian(row, (uint)(items - (chunkColumn + i * 8)));
+                    BinaryPrimitives.WriteUInt16LittleEndian(row[4..], (ushort)(chunks.Length / 8));
+                    row[6] = 8;
+                    row[7] = 3;
+                    chunks.CopyTo(table[items..]);
+                    items += chunks.Length;
+                }
+            }
         }
         else
             random.NextBytes(table[nameColumn..][..(payloads.Length * 8)]);
@@ -261,6 +288,41 @@ public class Rpf9ArchiveTests
 
         using var inner = archive.OpenNested(archiveEntry);
         Assert.Single(inner.Entries);
+    }
+
+    [Fact]
+    public void FindsAnEntryByTheNameItIsShownWithWithoutANameList()
+    {
+        byte[] xml = Encoding.ASCII.GetBytes("<?xml version=\"1.0\"?><CWeather />");
+        byte[] nested = BuildArchive(2, new Payload(Encoding.ASCII.GetBytes("hi\r\n"), 4, 0));
+        string[] paths = ["data/weather.xml", "data/signs", "data/lang/american_final", "weather"];
+        byte[] bytes = BuildArchive(6,
+            new Payload(xml, xml.Length, Path: paths[0]),
+            new Payload(xml, xml.Length, Path: paths[1]), // shown with the extension its content has
+            new Payload(nested, nested.Length, 0, Path: paths[2]),
+            new Payload(nested, nested.Length, 0, Path: paths[3]));
+        var names = new Rpf9Names();
+        foreach (string path in paths)
+            names.Add(path);
+        using var named = Rpf9Archive.Open(new MemoryStream(bytes), "a.rpf", Synthetic.Value, names);
+        using var bare = Rpf9Archive.Open(new MemoryStream(bytes), "a.rpf", Synthetic.Value);
+
+        Assert.Equal(["data/weather.xml", "data/signs.xml", "data/lang/american_final.rpf", "weather.rpf"], named.Entries.Select(e => e.Path));
+        for (int i = 0; i < paths.Length; i++)
+        {
+            Assert.Same(named.Entries[i], named.Find(named.Entries[i].Path));
+            Assert.Same(bare.Entries[i], bare.Find(named.Entries[i].Path));
+            Assert.Same(bare.Entries[i], bare.Find(named.Entries[i].Path.ToUpperInvariant().Replace('/', '\\')));
+        }
+        // One without a known path is shown, and found, by where it is.
+        Assert.Same(bare.Entries[1], bare.Find($"{bare.Entries[1].Offset:x8}.xml"));
+        // Another kind of file of that name isn't it, and neither is one that isn't there.
+        Assert.Null(bare.Find("data/signs.psin"));
+        Assert.Null(bare.Find("weather.xml"));
+        Assert.Null(bare.Find("data/none.xml"));
+
+        foreach (var archive in new[] { named, bare })
+            Assert.Equal(("data/lang/american_final", archive.Entries[2]), Assert.Single(OpenSix.Core.Formats.Gta6.Gta6TextDatabase.LanguageArchives(archive)));
     }
 
     [Fact]

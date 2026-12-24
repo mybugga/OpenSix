@@ -39,6 +39,8 @@ bool NativesInit(std::wstring& problem);
 
 // The game image (null before NativesInit) and its size.
 uint8_t* GameBase();
+// The game's own data of the thread this runs on, or null.
+uint8_t* GameThreadData();
 size_t GameSize();
 
 // The first match of `pattern` ("48 8B 05 ? ? ? ? 48 85 C0", ? any byte) in the image's code, or null.
@@ -47,8 +49,15 @@ uint8_t* ScanImage(const char* pattern);
 // `instructionEnd` bytes past `at`).
 uint8_t* RipTarget(const uint8_t* at, int instructionEnd);
 
+// Whether `address` lies in the image's code.
+bool InGameCode(const void* address);
+// Whether the bytes at `at` match `pattern` (as ScanImage takes it); false where they can't be read.
+bool MatchesAt(const void* at, const char* pattern);
+
 // The function that runs a native (its entry stub), or null when the game has no native with that hash.
 void* NativeHandler(uint64_t hash);
+// How many natives were found.
+size_t NativeCount();
 
 // Whether this thread is inside one of the game's scripts now.
 bool InGameScript();

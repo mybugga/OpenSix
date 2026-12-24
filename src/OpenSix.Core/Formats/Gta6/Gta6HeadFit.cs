@@ -248,6 +248,24 @@ public sealed class Gta6HeadFit
         return (Refine(Place(targetLeft)), Refine(Place(targetRight)));
     }
 
+    /// <summary>
+    /// How far a head's face and its crown lie from another's: the tip of the nose, the most forward point of the middle 10 to
+    /// 19 cm below the crown (14 to 16 on GTA V's heads), and the height of the crown. Null when either has no such points.
+    /// </summary>
+    internal static (Vector3 Face, float Crown)? Apart(IReadOnlyList<Vector3> head, IReadOnlyList<Vector3> other)
+    {
+        return Marks(head) is var (nose, crown) && Marks(other) is var (otherNose, otherCrown)
+            ? ((otherNose - nose) with { X = 0 }, otherCrown - crown) : null;
+    }
+
+    /// <summary>The tip of the nose and the height of the crown, as <see cref="Apart"/> takes them.</summary>
+    internal static (Vector3 Nose, float Crown)? Marks(IReadOnlyList<Vector3> head)
+    {
+        float top = Crown(head, 0);
+        var face = head.Where(p => MathF.Abs(p.X) < 0.012f && p.Z > top - 0.19f && p.Z < top - 0.1f).ToList();
+        return face.Count == 0 ? null : (face.MinBy(p => p.Y), top);
+    }
+
     // The highest point near the head's middle.
     static float Crown(IEnumerable<Vector3> positions, float middle)
     {

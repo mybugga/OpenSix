@@ -13,6 +13,8 @@ static class CliOptions
         : float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value
         : throw new ArgumentException($"--{name} must be a number, not \"{text}\".");
 
+    public static float? FloatOrNull(Dictionary<string, string> options, string name) => options.ContainsKey(name) ? Float(options, name, 0) : null;
+
     public static T Choice<T>(string option, string text) where T : struct, Enum =>
         Enum.TryParse<T>(text, ignoreCase: true, out var value) && Enum.IsDefined(value) ? value
         : throw new ArgumentException($"--{option} does not know \"{text}\"; use {string.Join(", ", Enum.GetNames<T>().Select(n => n.ToLowerInvariant()))}.");

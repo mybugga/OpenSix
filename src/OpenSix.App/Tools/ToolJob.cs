@@ -18,6 +18,9 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
 
     public bool IsRunning => running != null;
 
+    /// <summary>Told when the job gets to where Cancel no longer stops it.</summary>
+    public Action? NoLongerCancellable { get; init; }
+
     /// <summary>Adds a line to the log, from any thread.</summary>
     public void Write(string line) => owner.Dispatcher.BeginInvoke(() =>
     {
@@ -48,6 +51,8 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
             status.Text = report.Message;
             progress.IsIndeterminate = false;
             progress.Value = Math.Clamp(report.Fraction, 0, 1);
+            if (!report.Cancellable)
+                NoLongerCancellable?.Invoke();
         });
         try
         {
@@ -78,7 +83,14 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
         }
     }
 
-    public void Cancel() => running?.Cancel();
+    /// <summary>Stops the job at the next place it can, which may take some seconds.</summary>
+    public void Cancel()
+    {
+        if (running == null)
+            return;
+        running.Cancel();
+        status.Text = "Cancelling...";
+    }
 
     /// <summary>Shows or hides the log as its toggle says.</summary>
     public void ShowLog() => log.Visibility = logToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;

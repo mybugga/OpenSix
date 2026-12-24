@@ -68,6 +68,12 @@ public sealed class Gta6Drawable
     /// </summary>
     public IReadOnlyDictionary<DrawableGeometry, Vector2[]> MaskTexCoords { get; private init; } =
         new Dictionary<DrawableGeometry, Vector2[]>(ReferenceEqualityComparer.Instance);
+    /// <summary>
+    /// The numbered piece of the mesh each vertex of a ped part's geometry is in, where it is split into pieces: a kit can
+    /// hide them on what is worn beneath its own garment (<see cref="Gta6ClothingKits.HiddenBy"/>).
+    /// </summary>
+    public IReadOnlyDictionary<DrawableGeometry, byte[]> Pieces { get; private init; } =
+        new Dictionary<DrawableGeometry, byte[]>(ReferenceEqualityComparer.Instance);
     /// <summary>Where the texture dictionary the drawable's shader group embeds is in the resource; -1 when it has none.</summary>
     public long EmbeddedTexturesAt { get; private init; } = -1;
     /// <summary>The collision bound a <c>.zdr</c> or <c>.zdd</c> drawable embeds (a composite, as in a <c>.zbn</c>); most have none.</summary>
@@ -127,6 +133,7 @@ public sealed class Gta6Drawable
         const int lodCount = 4;
         var skinBoneIds = new Dictionary<DrawableGeometry, uint[]>(ReferenceEqualityComparer.Instance);
         var maskTexCoords = new Dictionary<DrawableGeometry, Vector2[]>(ReferenceEqualityComparer.Instance);
+        var pieces = new Dictionary<DrawableGeometry, byte[]>(ReferenceEqualityComparer.Instance);
         var lods = new List<DrawableGeometry>[lodCount];
         var bounds = new List<(Vector3, Vector3)>[lodCount];
         var clusters = new List<Gta6StreamedCluster>();
@@ -140,7 +147,7 @@ public sealed class Gta6Drawable
                 continue;
             foreach (long modelOffset in resource.PointerArray(models))
             {
-                var read = ReadModel(resource, modelOffset, skeleton, lods[lod], bounds[lod], skinBoneIds, maskTexCoords, $"{name} LOD {lod}", issues);
+                var read = ReadModel(resource, modelOffset, skeleton, lods[lod], bounds[lod], skinBoneIds, maskTexCoords, pieces, $"{name} LOD {lod}", issues);
                 ReadStreamedClusters(resource, modelOffset, lod, read, clusters, standIns, $"{name} LOD {lod}", issues);
             }
         }
@@ -158,7 +165,7 @@ public sealed class Gta6Drawable
         for (int lod = 0; lod < lodCount; lod++)
             model.Lods[lod].AddRange(lods[lod]);
         return new Gta6Drawable(name, dictionaryHash, model, skeleton, shaders, bounds, skinBoneIds, clusters, standIns)
-            { Bound = embeddedBound ? ReadBound(resource, offset, name, issues) : null, MaskTexCoords = maskTexCoords,
+            { Bound = embeddedBound ? ReadBound(resource, offset, name, issues) : null, MaskTexCoords = maskTexCoords, Pieces = pieces,
               EmbeddedTexturesAt = textures is { Textures.Count: > 0 } ? embeddedAt : -1 };
     }
 
@@ -401,7 +408,7 @@ public sealed class Gta6Drawable
     // (ped parts, which carry no skeleton or only garment bones) it is the sorted ids of the bones blend indices address,
     // which belong to the ped's body skeleton.
     static DrawableGeometry?[] ReadModel(Gta6Resource resource, long offset, Gta6Skeleton? skeleton, List<DrawableGeometry> output,
-        List<(Vector3, Vector3)> bounds, Dictionary<DrawableGeometry, uint[]> skinBoneIds, Dictionary<DrawableGeometry, Vector2[]> maskTexCoords,
+        List<(Vector3, Vector3)> bounds, Dictionary<DrawableGeometry, uint[]> skinBoneIds, Dictionary<DrawableGeometry, Vector2[]> maskTexCoords, Dictionary<DrawableGeometry, byte[]> pieces,
         string label, List<string> issues)
     {
         var model = resource.Slice(offset, 0x38);
@@ -445,6 +452,8 @@ public sealed class Gta6Drawable
                     // Ped parts' third texture coordinates: body parts map garments' body masks with them.
                     if (Gta6DrawableGeometry.ReadTexCoordSet(resource, geometries[i], 2) is { } maskUvs)
                         maskTexCoords[geometry] = maskUvs;
+                    if (Gta6DrawableGeometry.ReadPieces(resource, geometries[i]) is { } numbers)
+                        pieces[geometry] = numbers;
                 }
                 output.Add(geometry);
                 read[i] = geometry;

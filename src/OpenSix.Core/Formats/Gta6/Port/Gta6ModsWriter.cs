@@ -42,10 +42,91 @@ public static class Gta6ModsWriter
         string twin = Path.Combine(mods.Root, relative);
         if (File.Exists(twin))
             return twin;
-        long size = new FileInfo(full).Length;
-        if (Path.GetPathRoot(mods.Root) is { } drive && new DriveInfo(drive).AvailableFreeSpace < size + (256L << 20))
-            throw new IOException($"{relative} is {size / (double)(1L << 30):N1} GB and the drive of the \"mods\" folder has no room for a copy of it.");
+        NeedRoom(mods.GameRoot, mods.Root, relative);
         return mods.CopyToMods(relative, progress);
+    }
+
+    /// <summary>Told of each copy of a game archive before it is made, which takes minutes. Without a listener the log names it afterwards.</summary>
+    public static event Action<string>? Copying;
+
+    /// <summary>Says that a game archive is about to be copied.</summary>
+    internal static void Announce(string gameFolder, string name, List<string>? log = null)
+    {
+        string line = $"Copying {name} ({Size(LengthOf(Path.Combine(gameFolder, name)))}) into the mods folder (once; the game's own stays as it is)...";
+        if (Copying is { } told)
+            told(line);
+        else
+            log?.Add(line);
+    }
+
+    /// <summary>Those of the game's archives that the mods folder has no copy of yet, with their sizes.</summary>
+    public static IReadOnlyList<(string Name, long Length)> Missing(string gameFolder, string modsFolder, params IEnumerable<string> names) =>
+        [.. names.Distinct(StringComparer.OrdinalIgnoreCase).Where(name => !File.Exists(Path.Combine(modsFolder, name))).Select(name => (name, LengthOf(Path.Combine(gameFolder, name))))];
+
+    /// <summary>
+    /// Refuses when the mods folder's drive has no room for the copies of those of <paramref name="names"/> that are still to
+    /// be made: to be called for all an install needs, before it writes anything.
+    /// </summary>
+    public static void NeedRoom(string gameFolder, string modsFolder, params IEnumerable<string> names) =>
+        NeedRoom(modsFolder, new Gta6SpaceNeed(Missing(gameFolder, modsFolder, names)));
+
+    /// <summary>Refuses when the mods folder's drive has no room for what an install needs, before it writes anything.</summary>
+    public static void NeedRoom(string modsFolder, Gta6SpaceNeed need)
+    {
+        if (NoRoom(modsFolder, need) is { } problem)
+            throw new IOException(problem + " Nothing was copied.");
+    }
+
+    /// <summary>What an install that needs copies of <paramref name="names"/> has to copy first, and whether there is room, in a sentence.</summary>
+    public static string Plan(string gameFolder, string modsFolder, params IEnumerable<string> names) =>
+        Plan(modsFolder, new Gta6SpaceNeed(Missing(gameFolder, modsFolder, names)));
+
+    /// <summary>
+    /// What an install has to copy first, and whether there is room for all it needs, in a sentence. The copies by name are on
+    /// a second line.
+    /// </summary>
+    public static string Plan(string modsFolder, Gta6SpaceNeed need) => NoRoom(modsFolder, need)
+        ?? (need.Copies.Count == 0 ? "Installing it copies none of the game's archives: the mods folder has them."
+            : $"Installing it first copies {Size(need.Copies.Sum(copy => copy.Length))} of the game's archives into the mods folder{Free(modsFolder)}.\nCopied: {Listed(need.Copies)}.");
+
+    static string Free(string modsFolder) => DriveOf(modsFolder) is { } drive ? $" ({Size(FreeSpace(modsFolder))} free on drive {drive})" : "";
+
+    // Null for a folder that is on no drive of its own letter.
+    static char? DriveOf(string modsFolder) => Path.GetPathRoot(Path.GetFullPath(modsFolder)) is [var drive, ':', ..] ? drive : null;
+
+    /// <summary>What to say when the mods folder's drive has no room for what an install needs; null when it has.</summary>
+    internal static string? NoRoom(string modsFolder, Gta6SpaceNeed need)
+    {
+        if (need is { Copies.Count: 0, Working: 0 } || DriveOf(modsFolder) is not { } drive)
+            return null;
+        // What a copy that was broken off left behind is written over.
+        return NoRoom(need, FreeSpace(modsFolder)
+            + need.Copies.Select(copy => new FileInfo(Path.Combine(modsFolder, copy.Name + CopySuffix))).Where(file => file.Exists).Sum(file => file.Length), drive);
+    }
+
+    /// <summary>The free space of the drive a mods folder is on; replaced by tests.</summary>
+    internal static Func<string, long> FreeSpace { get; set; } = modsFolder => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(modsFolder))!).AvailableFreeSpace;
+
+    static string Listed(IReadOnlyList<(string Name, long Length)> copies) => string.Join(", ", copies.Select(copy =>
+        $"{(copy.Name.EndsWith(Gta6AddonParts.BeforeAddonsSuffix, StringComparison.Ordinal) ? "a backup of " + Path.GetFileNameWithoutExtension(copy.Name) : copy.Name)} ({Size(copy.Length)})"));
+
+    internal const string CopySuffix = ".opensix-copy";
+
+    internal static string? NoRoom(Gta6SpaceNeed need, long free, char drive)
+    {
+        long needed = need.Copies.Sum(copy => copy.Length) + need.Working + (256L << 20);
+        return needed <= free ? null
+            : $"Not enough free space on drive {drive}: {Size(needed)} needed, {Size(free)} free." +
+              (need.Copies.Count == 0 ? "" : $" The mods folder needs copies of {Listed(need.Copies)}, and some room to work in.");
+    }
+
+    internal static string Size(long bytes) => bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):N1} GB" : $"{Math.Max(1, bytes >> 20):N0} MB";
+
+    // Also of a file that is a link, whose own length is 0.
+    internal static long LengthOf(string file)
+    {
+        using var handle = File.OpenHandle(file, share: FileShare.ReadWrite);
+        return RandomAccess.GetLength(handle);
     }
 
     /// <summary>
@@ -83,3 +164,8 @@ public static class Gta6ModsWriter
         return (flags & 0xFFFFFFFF0000000FUL) | (ulong)grown;
     }
 }
+
+/// <summary>The room an install needs on the mods folder's drive: for the copies it makes, which stay, and to work in.</summary>
+/// <param name="Copies">The copies still to be made, by their path in the mods folder.</param>
+/// <param name="Working">Bytes for files that are only there while it works, and for what it adds.</param>
+public sealed record Gta6SpaceNeed(IReadOnlyList<(string Name, long Length)> Copies, long Working = 0);

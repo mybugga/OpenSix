@@ -34,8 +34,10 @@ leaving it.
 A game update can change what addon peds and vehicles rely on. If they stop working after an update, wait for an
 OpenSix update, then update mods support from the ASI Manager.
 
-The copies in the mods folder are copies of the old game files. After an update, rebuild what you installed (CLI
-`opensix gta6 pack-rebuild` for ped packs), or delete the copies and install again.
+The copies in the mods folder are copies of the old game files, and OpenSix goes on using them: installing or rebuilding
+doesn't take in the game's new ones. So after an update, take out what you installed, delete the archive copies (`packs.rpf`,
+`levels.rpf`, ...; not the `opensix` folder) and install your mods again. This hasn't been tried with a real game update yet,
+so keep your mods' files.
 
 `opensix gta6 mods-check` tells whether any tool's data in the archive copies was cut off or written over.
 
@@ -45,8 +47,8 @@ For GTA V, OpenSix warns when `mods\update\update.rpf` is older than the game's 
 
 The vehicle porter bakes the model's textures in Blender on the best graphics card it finds (NVIDIA, AMD, Intel or
 Apple), and on the processor when there is none; the log's `DEVICE` line says which. A bake that fails on the graphics
-card is done again on the processor. To always use the processor, set `OPENSIX_BLENDER_DEVICE=CPU` before starting
-OpenSix. Porting the same vehicle again reuses the earlier bake, so only the first port of a model takes long.
+card is done again on the processor. To always use the processor, type
+`$env:OPENSIX_BLENDER_DEVICE="CPU"` in the PowerShell window before the port command. Porting the same vehicle again reuses the earlier bake, so only the first port of a model takes long.
 
 ## OpenSix shows an error window and closes
 

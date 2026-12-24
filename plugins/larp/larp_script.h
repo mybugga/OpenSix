@@ -10,16 +10,18 @@
 // hook only counts frames; every hook calls the game's code first and passes its result back untouched, so mods that
 // hook the same functions keep working.
 
-// Puts the hooks in. Call after NativesInit; false (with `problem`) when one could not go in.
-bool StartScriptHooks(std::wstring& problem);
+// Finds the game's natives (NativesInit) and puts the hooks in, once: later calls give the first call's answer. False
+// (with `problem`) when the natives were not found or a hook could not go in.
+bool StartGameScripts(std::wstring& problem);
 
 // Work done over several frames: `step` runs once per game frame until it returns true. When `timeoutMs` pass first,
 // it is dropped and `expired` runs instead. Both run on the script thread.
 void PostJob(std::function<bool()> step, unsigned timeoutMs = 10000, std::function<void()> expired = {});
 
-// Runs once per game frame on the script thread, before the jobs (work the game honours only for the frame it is
-// asked on, such as disabling controls).
-void SetFrameWork(void (*work)());
+// Adds work that runs once per game frame on the script thread, before the jobs (work the game honours only for the
+// frame it is asked on, such as disabling controls). Up to four.
+void AddFrameWork(void (*work)());
+void RemoveFrameWork(void (*work)());
 
 // Whether a game script ran our work within the last second.
 bool ScriptsRunning();

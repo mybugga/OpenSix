@@ -90,7 +90,7 @@ jobs:
           # The GTA VI mod loader (larp plugin), which OpenSix installs beside larp.exe from Edit mode.
           if (Test-Path artifacts/plugins/gta6-larp/xinput1_4.dll) {
             New-Item -ItemType Directory -Force artifacts/publish/OpenSix/plugins/gta6-larp | Out-Null
-            Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll artifacts/publish/OpenSix/plugins/gta6-larp/
+            Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll, artifacts/plugins/gta6-larp/ScriptHookVI.dll artifacts/publish/OpenSix/plugins/gta6-larp/
           }
 
       - uses: actions/upload-artifact@v7
@@ -122,7 +122,8 @@ jobs:
           $gta6 = "artifacts/loaders/OpenSix-GTA6-Mod-Loader"
           New-Item -ItemType Directory -Force $gtav, $gta6 | Out-Null
           Copy-Item artifacts/plugins/gtav/dinput8.dll, artifacts/plugins/gtav/version.dll, artifacts/plugins/gtav/OpenSix.asi $gtav
-          Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll $gta6
+          Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll, artifacts/plugins/gta6-larp/ScriptHookVI.dll $gta6
+          Copy-Item -Recurse artifacts/plugins/ScriptHookVI-SDK $gta6
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.md $gtav
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.md $gta6
           @(
@@ -137,11 +138,13 @@ jobs:
           @(
             "OpenSix mod loader for GTA VI (larp)",
             "",
-            "Copy xinput1_4.dll beside larp.exe (larp's bin folder).",
+            "Copy xinput1_4.dll and ScriptHookVI.dll beside larp.exe (larp's bin folder).",
             "In the GTA VI game folder (larp's game_dir):",
             "  mods\  files here are read in place of the game's own; log: larp's logs\opensix-mods.log",
             "         Addon peds and vehicles that OpenSix installs there are added to the game as it loads them.",
             "  asi\   every *.asi here loads once larp has loaded the game; log: larp's logs\opensix-asi.log",
+            "         Plugins written for ScriptHookVI go here too: ScriptHookVI.dll runs their scripts.",
+            "ScriptHookVI-SDK\ has the headers, ScriptHookVI.lib and an example script to start your own from.",
             "Each folder is optional: without it, that part does nothing."
           ) | Set-Content "$gta6/README.txt"
 

@@ -8,8 +8,13 @@ public enum Rpf9ManifestLayer
 {
     Peds = 10,
     Vehicles = 20,
+    Weapons = 25,
+    /// <summary>The item database, which weapons and vehicles share.</summary>
+    Items = 27,
     Animations = 30,
     AssetAddons = 40,
+    /// <summary>After the asset addons, whose edits of the shared audio modules the weapons' are made on.</summary>
+    WeaponSounds = 45,
     Packages = 50,
     Dev = 60,
     Edits = 80,
@@ -135,7 +140,8 @@ public static class Rpf9Manifest
             File.Delete(other.Path);
         if (kept.Count == 0)
         {
-            File.Delete(path);
+            if (File.Exists(path))
+                File.Delete(path);
             return;
         }
         Directory.CreateDirectory(FolderOf(modsFolder));
@@ -206,7 +212,7 @@ public static class Rpf9Manifest
             .Where(conflict => conflict.Item2.Count > 1)];
 
     // "redirect <archive id> <record at>": the entry a redirect line names.
-    static string EntryKey(string line) => string.Join(' ', line.Split(' ').Take(3));
+    internal static string EntryKey(string line) => string.Join(' ', line.Split(' ').Take(3));
 
     static uint Fnv1a(string text)
     {

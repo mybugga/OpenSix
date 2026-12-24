@@ -9,7 +9,8 @@
 // opensix-status.txt there, which OpenSix reads (larp_status.cpp).
 //
 // It is also the ASI loader for GTA VI: the *.asi plugins in <game>\asi load once larp has mapped the game image
-// (larp_asi.cpp), with or without a "mods" folder. Their log is opensix-asi.log beside the mods log.
+// (larp_asi.cpp), with or without a "mods" folder, and runs the ones written for ScriptHookVI (larp_shv.cpp, with
+// ScriptHookVI.dll beside this DLL). Their log is opensix-asi.log beside the mods log.
 #include <windows.h>
 
 #include "../loader/loader.h"
@@ -226,7 +227,7 @@ void ModsAttach()
         return;
     }
     if (IsFolder(game + L"\\asi"))
-        StartAsiLoader(game + L"\\asi", logs + L"\\opensix-asi.log");
+        StartAsiLoader(game + L"\\asi", logs + L"\\opensix-asi.log", bin + L"\\ScriptHookVI.dll");
     StartConsole(game, logs);
     if (!IsFolder(game + L"\\mods"))
     {

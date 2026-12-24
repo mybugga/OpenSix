@@ -79,6 +79,7 @@
                     </Grid>
                     <CheckBox x:Name="InPlaceBox" Style="{StaticResource Option}" Content="In place: remove the root's travel (walk and run cycles)"/>
                     <CheckBox x:Name="RestFramesBox" Style="{StaticResource Option}" Content="Keep rest frames at the start and end"/>
+                    <CheckBox x:Name="FootStepsBox" Style="{StaticResource Option}" Content="Footsteps where the feet come down"/>
 
                     <TextBlock Style="{StaticResource Section}" Text="Tools"/>
                     <Grid>

@@ -18,8 +18,30 @@ public sealed class Gta6PsoFields
     readonly Gta6Pso pso;
     readonly List<Gta6PsoField> fields = [];
     readonly HashSet<(int, int, uint)> seen = [];
+    // Where the walk read a pointer (block, offset), for PointerPlaces.
+    readonly List<(int Block, int At)> pointers = [];
 
     Gta6PsoFields(Gta6Pso pso) => this.pso = pso;
+
+    /// <summary>
+    /// The file offsets of every 64-bit pointer the walk of <see cref="Of"/> reads (structure pointers, the data pointers
+    /// of arrays, maps and sets, and string pointers), from the root and from <paramref name="more"/> (structures no field
+    /// reaches yet, such as copies about to be listed): what <see cref="Gta6Pso.SpliceBlock"/> takes to move a block's data.
+    /// </summary>
+    public static IReadOnlyList<int> PointerPlaces(Gta6Pso pso, IEnumerable<(int Block, int At, uint Type)>? more = null)
+    {
+        var walker = new Gta6PsoFields(pso);
+        var root = pso.Blocks[pso.RootIndex - 1];
+        var info = pso.Struct(root.TypeHash) ?? throw new InvalidDataException($"The root type 0x{root.TypeHash:X8} is not a structure.");
+        walker.Struct(info, pso.RootIndex, 0, 0);
+        foreach (var (block, at, type) in more ?? [])
+            walker.Struct(pso.Struct(type) ?? throw new InvalidDataException($"Unknown structure 0x{type:X8}."), block, at, 0);
+        foreach (var field in walker.fields)
+            if (field.Type == Gta6PsoType.StringPointer
+                || field.Type == Gta6PsoType.AtString && (walker.Bytes(field.Block, field.At, 16)[15] & 0x80) == 0)
+                walker.pointers.Add((field.Block, field.At));
+        return [.. walker.pointers.Distinct().Select(p => pso.Blocks[p.Block - 1].Offset + p.At)];
+    }
 
     public static IReadOnlyList<Gta6PsoField> Of(Gta6Pso pso)
     {
@@ -55,16 +77,19 @@ public sealed class Gta6PsoFields
                 return;
             case Gta6PsoType.Pointer:
             case Gta6PsoType.OwnedPointer:
+                pointers.Add((block, at));
                 Pointer(BinaryPrimitives.ReadUInt64LittleEndian(Bytes(block, at, 8)), depth);
                 return;
             case Gta6PsoType.AtArray:
             {
+                pointers.Add((block, at));
                 var d = Bytes(block, at, 16);
                 List(Gta6Pso.Element(member), BinaryPrimitives.ReadUInt64LittleEndian(d), BinaryPrimitives.ReadUInt16LittleEndian(d[8..]), depth);
                 return;
             }
             case Gta6PsoType.AtArrayLarge:
             {
+                pointers.Add((block, at));
                 var d = Bytes(block, at, 16);
                 List(Gta6Pso.Element(member), BinaryPrimitives.ReadUInt64LittleEndian(d), BinaryPrimitives.ReadUInt32LittleEndian(d[8..]), depth);
                 return;
@@ -72,12 +97,14 @@ public sealed class Gta6PsoFields
             case Gta6PsoType.AtArray32:
             case Gta6PsoType.AtArray32Owned:
             {
+                pointers.Add((block, at + 8));
                 var d = Bytes(block, at, 16);
                 List(Gta6Pso.Element(member), BinaryPrimitives.ReadUInt64LittleEndian(d[8..]), BinaryPrimitives.ReadUInt32LittleEndian(d), depth);
                 return;
             }
             case Gta6PsoType.SmallSet:
             {
+                pointers.Add((block, at + 8));
                 var d = Bytes(block, at, 16);
                 List(Gta6Pso.Element(member), BinaryPrimitives.ReadUInt64LittleEndian(d[8..]), BinaryPrimitives.ReadUInt32LittleEndian(d[4..]), depth);
                 return;
@@ -101,12 +128,14 @@ public sealed class Gta6PsoFields
             }
             case Gta6PsoType.BinaryMap:
             {
+                pointers.Add((block, at + 8));
                 var d = Bytes(block, at, 24);
                 Pairs(BinaryPrimitives.ReadUInt64LittleEndian(d[8..]), BinaryPrimitives.ReadUInt16LittleEndian(d[16..]), dense: true, depth);
                 return;
             }
             case Gta6PsoType.OpenHashMap:
             {
+                pointers.Add((block, at + 8));
                 var d = Bytes(block, at, 16);
                 Pairs(BinaryPrimitives.ReadUInt64LittleEndian(d[8..]), BinaryPrimitives.ReadUInt32LittleEndian(d), dense: false, depth);
                 return;
@@ -114,6 +143,7 @@ public sealed class Gta6PsoFields
             case Gta6PsoType.SwissMap:
             case Gta6PsoType.SwissSet:
             {
+                pointers.Add((block, at + 8));
                 var d = Bytes(block, at, 16);
                 uint groups = BinaryPrimitives.ReadUInt32LittleEndian(d), count = BinaryPrimitives.ReadUInt32LittleEndian(d[4..]);
                 if (count == 0)

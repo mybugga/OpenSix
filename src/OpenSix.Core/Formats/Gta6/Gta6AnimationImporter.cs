@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Hashing;
@@ -66,12 +65,26 @@ public static class Gta6AnimationImporter
                 report.Add(new Gta6ImportedClip(name, $"{Path.GetFileName(input)}{(source.Name != Path.GetFileNameWithoutExtension(input) ? $" / {source.Name}" : "")}",
                     clip.FrameCount, (clip.FrameCount - 1) / clip.FramesPerSecond, mapped, unmapped));
             }
+        var (data, flags) = Write(dictionary, clips);
+        return (data, flags, report);
+    }
+
+    /// <summary>The dictionary of one clip made in the animation builder.</summary>
+    public static (byte[] Data, ulong Flags, Gta6ImportedClip Clip) Build(string dictionary, Gta6AnimationProject project, Gta6TargetSkeleton target)
+    {
+        var clip = project.ToClip(target);
+        var (data, flags) = Write(dictionary, [clip]);
+        return (data, flags, new Gta6ImportedClip(clip.Name, "animation builder", clip.FrameCount, project.Duration, project.Keys.Count, []));
+    }
+
+    static (byte[] Data, ulong Flags) Write(string dictionary, IReadOnlyList<Gta6ClipSource> clips)
+    {
         var (data, flags) = Gta6ClipDictionaryWriter.Write(dictionary, clips);
         // The game reads it as OpenSix does: check the result before it goes anywhere.
         var check = Gta6ClipDictionary.Load(data, flags);
         if (check.Clips.Count != clips.Count)
             throw new InvalidDataException("The written clip dictionary does not read back.");
-        return (data, flags, report);
+        return (data, flags);
     }
 
     /// <summary>A clip name from a source name: lower case letters, digits and underscores.</summary>
@@ -140,6 +153,11 @@ public static class Gta6AnimationImporter
         return log;
     }
 
+    /// <summary>The clip dictionaries installed into a larp mods folder.</summary>
+    public static IReadOnlyList<string> Installed(string modsFolder) =>
+        [.. Rpf9Manifest.Read(modsFolder).Select(file => file.Owner).OfType<string>().Where(owner => owner.StartsWith(GroupPrefix, StringComparison.Ordinal))
+            .Select(owner => owner[GroupPrefix.Length..]).Distinct().Order(StringComparer.Ordinal)];
+
     /// <summary>
     /// Takes an installed dictionary out of a larp mods folder: its data out of anim.rpf (other dictionaries' data after it
     /// moved back in its place by <see cref="Port.Gta6ModsRewind"/>), its manifest file, and its clips out of the menu's
@@ -167,7 +185,7 @@ public static class Gta6AnimationImporter
     static (ulong Id, long Offset, uint Entries) ChooseArchive(string anim, Rpf9Keys keys, string? nestedArchive, ulong? previous, ulong nameHash,
         string dictionary)
     {
-        using var archive = Rpf9Archive.Open(anim, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var archive = Rpf9Archive.Open(anim, keys, Rpf9Names.Shared());
         var candidates = archive.Entries.Where(e => e.IsArchive).ToList();
         if (nestedArchive != null)
             candidates = [candidates.FirstOrDefault(e => string.Equals(e.Path, nestedArchive, StringComparison.OrdinalIgnoreCase))
@@ -225,6 +243,6 @@ public static class Gta6AnimationImporter
             list.Add(new JsonObject { ["dictionary"] = dictionary, ["clip"] = clip, ["label"] = label });
         root["animations"] = list;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(path, root.ToJsonString(Port.Gta6ObjectPort.CatalogJson));
     }
 }

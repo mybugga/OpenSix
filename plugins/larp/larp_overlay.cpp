@@ -6,6 +6,7 @@
 #include <dwrite.h>
 #include <dxgi1_4.h>
 
+#include <algorithm>
 #include <atomic>
 #include <vector>
 
@@ -21,8 +22,32 @@ Present g_present;
 Present1 g_present1;
 void* g_queueVtable;
 
-bool (*g_wants)();
-void (*g_paint)();
+struct Painter
+{
+    int layer;
+    bool (*wants)();
+    void (*paint)();
+};
+
+struct MaskImage
+{
+    std::vector<uint8_t> coverage;
+    int width;
+    int height;
+    ID2D1Bitmap* bitmap;
+};
+
+Painter g_painters[4];
+int g_painterCount;
+SRWLOCK g_paintersLock = SRWLOCK_INIT;
+std::vector<MaskImage>* g_masks;
+SRWLOCK g_masksLock = SRWLOCK_INIT;
+int g_clips;
+std::atomic<void (*)(IDXGISwapChain*)> g_listener;
+SRWLOCK g_startLock = SRWLOCK_INIT;
+bool g_started;
+bool g_startedOk;
+std::wstring g_startProblem;
 std::atomic<HWND> g_window;
 std::atomic<bool> g_broken;
 std::wstring g_problem;
@@ -134,7 +159,7 @@ bool SetUp(IDXGISwapChain* swapChain)
         result = g_d2d->CreateDevice(dxgi, &d2dDevice);
     if (SUCCEEDED(result))
         result = d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &g_target);
-    if (SUCCEEDED(result))
+    if (SUCCEEDED(result) && !g_dwrite)
         result = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&g_dwrite));
     Release(dxgi);
     Release(d2dDevice);
@@ -152,6 +177,8 @@ bool SetUp(IDXGISwapChain* swapChain)
 IDWriteTextFormat* Format(const TextStyle& style)
 {
     float size = style.size < 8.0f ? 8.0f : style.size;
+    if (!g_dwrite && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&g_dwrite))))
+        return nullptr;
     for (const CachedFormat& cached : g_formats)
         if (cached.mono == style.mono && cached.bold == style.bold && cached.size == size)
             return cached.format;
@@ -185,19 +212,38 @@ DXGI_FORMAT TargetFormat(DXGI_FORMAT format)
     }
 }
 
+// The painters that want this frame, lowest layer first.
+int WantingPainters(Painter* wanting)
+{
+    Painter painters[4];
+    AcquireSRWLockShared(&g_paintersLock);
+    int count = g_painterCount;
+    std::copy(g_painters, g_painters + count, painters);
+    ReleaseSRWLockShared(&g_paintersLock);
+    int wants = 0;
+    for (int i = 0; i < count; i++)
+        if (painters[i].wants())
+            wanting[wants++] = painters[i];
+    return wants;
+}
+
 void DrawFrame(IDXGISwapChain* swapChain)
 {
-    if (!g_window.load())
+    DXGI_SWAP_CHAIN_DESC frame = {};
+    if (SUCCEEDED(swapChain->GetDesc(&frame)))
     {
-        DXGI_SWAP_CHAIN_DESC desc = {};
-        if (SUCCEEDED(swapChain->GetDesc(&desc)))
+        g_width = static_cast<float>(frame.BufferDesc.Width);
+        g_height = static_cast<float>(frame.BufferDesc.Height);
+        if (!g_window.load())
         {
-            g_window = desc.OutputWindow;
-            ModsLogLine(L"Console: the game presents %ux%u frames (format %u) to window %p", desc.BufferDesc.Width, desc.BufferDesc.Height,
-                desc.BufferDesc.Format, static_cast<void*>(desc.OutputWindow));
+            g_window = frame.OutputWindow;
+            ModsLogLine(L"Console: the game presents %ux%u frames (format %u) to window %p", frame.BufferDesc.Width, frame.BufferDesc.Height,
+                frame.BufferDesc.Format, static_cast<void*>(frame.OutputWindow));
         }
     }
-    if (!g_wants || !g_wants())
+    Painter wanting[4];
+    int wants = WantingPainters(wanting);
+    if (!wants)
         return;
     if (!g_target && !SetUp(swapChain))
         return;
@@ -230,15 +276,17 @@ void DrawFrame(IDXGISwapChain* swapChain)
         Fail(L"the game's frames are in a format Direct2D can't draw on (" + std::to_wstring(desc.Format) + L")");
         return;
     }
-    g_width = static_cast<float>(desc.Width);
-    g_height = static_cast<float>(desc.Height);
     g_on12->AcquireWrappedResources(&wrapped, 1);
     g_target->SetTarget(bitmap);
     g_target->BeginDraw();
     if (!g_brush)
         g_target->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &g_brush);
-    if (g_brush)
-        g_paint();
+    for (int i = 0; i < wants && g_brush; i++)
+    {
+        wanting[i].paint();
+        for (; g_clips > 0; g_clips--)
+            g_target->PopAxisAlignedClip();
+    }
     g_target->EndDraw();
     g_target->SetTarget(nullptr);
     g_on12->ReleaseWrappedResources(&wrapped, 1);
@@ -266,10 +314,13 @@ void DrawFrameGuarded(IDXGISwapChain* swapChain)
 // Frame generation can call Present from its own thread: one caller draws, the others just present.
 void OnPresent(IDXGISwapChain* swapChain, UINT flags)
 {
-    if ((flags & DXGI_PRESENT_TEST) || t_inPresent || g_broken.load() || InterlockedCompareExchange(&g_drawing, 1, 0) != 0)
+    if ((flags & DXGI_PRESENT_TEST) || t_inPresent || InterlockedCompareExchange(&g_drawing, 1, 0) != 0)
         return;
     t_inPresent = true;
-    DrawFrameGuarded(swapChain);
+    if (auto listener = g_listener.load())
+        listener(swapChain);
+    if (!g_broken.load())
+        DrawFrameGuarded(swapChain);
     t_inPresent = false;
     InterlockedExchange(&g_drawing, 0);
 }
@@ -286,35 +337,12 @@ HRESULT STDMETHODCALLTYPE HookedPresent1(IDXGISwapChain1* swapChain, UINT interv
     return g_present1(swapChain, interval, flags, parameters);
 }
 
-// Whether this process shows a window of game size: by then the game has its own Direct3D 12 device, so our throwaway
-// one can't come before larp's own Direct3D 12 set-up (which must happen before any device is made).
-bool GameWindowShown()
-{
-    struct Search
-    {
-        DWORD process;
-        bool found;
-    } search = {GetCurrentProcessId(), false};
-    EnumWindows([](HWND window, LPARAM parameter) -> BOOL
-    {
-        auto* search = reinterpret_cast<Search*>(parameter);
-        DWORD process = 0;
-        RECT rect = {};
-        GetWindowThreadProcessId(window, &process);
-        if (process == search->process && IsWindowVisible(window) && GetClientRect(window, &rect) && rect.right >= 640 && rect.bottom >= 360)
-            search->found = true;
-        return !search->found;
-    }, reinterpret_cast<LPARAM>(&search));
-    return search.found;
-}
-
 D2D1_COLOR_F Color(uint32_t argb)
 {
     return D2D1::ColorF(((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f, (argb & 0xFF) / 255.0f, (argb >> 24) / 255.0f);
 }
-} // namespace
 
-bool StartOverlay(std::wstring& problem)
+bool HookPresent(std::wstring& problem)
 {
     InitializeCriticalSection(&g_problemLock);
     auto ready = [] { return GetModuleHandleW(L"d3d12.dll") && GetModuleHandleW(L"dxgi.dll") && GameWindowShown(); };
@@ -367,11 +395,73 @@ bool StartOverlay(std::wstring& problem)
         problem = L"the game's Present could not be hooked";
     return made && hooked;
 }
+} // namespace
 
-void SetOverlayPainter(bool (*wants)(), void (*paint)())
+// By the time the game shows its window it has its own Direct3D 12 device, so our throwaway one (HookPresent) can't come
+// before larp's own Direct3D 12 set-up (which must happen before any device is made).
+bool GameWindowShown()
 {
-    g_paint = paint;
-    g_wants = wants;
+    struct Search
+    {
+        DWORD process;
+        bool found;
+    } search = {GetCurrentProcessId(), false};
+    EnumWindows([](HWND window, LPARAM parameter) -> BOOL
+    {
+        auto* search = reinterpret_cast<Search*>(parameter);
+        DWORD process = 0;
+        RECT rect = {};
+        GetWindowThreadProcessId(window, &process);
+        if (process == search->process && IsWindowVisible(window) && GetClientRect(window, &rect) && rect.right >= 640 && rect.bottom >= 360)
+            search->found = true;
+        return !search->found;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+bool StartOverlay(std::wstring& problem)
+{
+    AcquireSRWLockExclusive(&g_startLock);
+    if (!g_started)
+    {
+        g_startedOk = HookPresent(g_startProblem);
+        g_started = true;
+    }
+    bool ok = g_startedOk;
+    problem = g_startProblem;
+    ReleaseSRWLockExclusive(&g_startLock);
+    return ok;
+}
+
+void SetPresentListener(void (*listener)(IDXGISwapChain* swapChain))
+{
+    g_listener = listener;
+}
+
+void AddOverlayPainter(int layer, bool (*wants)(), void (*paint)())
+{
+    AcquireSRWLockExclusive(&g_paintersLock);
+    if (g_painterCount < 4)
+    {
+        int at = g_painterCount++;
+        for (; at > 0 && g_painters[at - 1].layer > layer; at--)
+            g_painters[at] = g_painters[at - 1];
+        g_painters[at] = {layer, wants, paint};
+    }
+    ReleaseSRWLockExclusive(&g_paintersLock);
+}
+
+void RemoveOverlayPainter(void (*paint)())
+{
+    AcquireSRWLockExclusive(&g_paintersLock);
+    for (int i = 0; i < g_painterCount; i++)
+        if (g_painters[i].paint == paint)
+        {
+            std::copy(g_painters + i + 1, g_painters + g_painterCount, g_painters + i);
+            g_painterCount--;
+            break;
+        }
+    ReleaseSRWLockExclusive(&g_paintersLock);
 }
 
 HWND GameWindow()
@@ -433,4 +523,83 @@ void PaintText(float x, float y, float width, float height, std::wstring_view te
     g_target->DrawText(text.data(), static_cast<UINT32>(text.size()), format, D2D1::RectF(x, y, x + 100000.0f, y + height), g_brush,
         D2D1_DRAW_TEXT_OPTIONS_NONE);
     g_target->PopAxisAlignedClip();
+}
+
+void PaintRectOutline(float x, float y, float width, float height, float thickness, float radius, uint32_t color)
+{
+    if (width <= 0 || height <= 0 || thickness <= 0)
+        return;
+    float half = thickness / 2;
+    D2D1_RECT_F rect = D2D1::RectF(x + half, y + half, x + width - half, y + height - half);
+    g_brush->SetColor(Color(color));
+    if (radius > 0)
+        g_target->DrawRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), g_brush, thickness);
+    else
+        g_target->DrawRectangle(rect, g_brush, thickness);
+}
+
+void PaintLine(float x0, float y0, float x1, float y1, float thickness, uint32_t color)
+{
+    g_brush->SetColor(Color(color));
+    g_target->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), g_brush, thickness);
+}
+
+void PaintTextAt(float x, float y, std::wstring_view text, uint32_t color, const TextStyle& style)
+{
+    IDWriteTextFormat* format = Format(style);
+    IDWriteTextLayout* layout = nullptr;
+    if (!format || FAILED(g_dwrite->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), format, 100000.0f, 10000.0f, &layout)))
+        return;
+    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    g_brush->SetColor(Color(color));
+    g_target->DrawTextLayout(D2D1::Point2F(x, y), layout, g_brush);
+    layout->Release();
+}
+
+void PushPaintClip(float x, float y, float width, float height)
+{
+    g_target->PushAxisAlignedClip(D2D1::RectF(x, y, x + (width > 0 ? width : 0), y + (height > 0 ? height : 0)), D2D1_ANTIALIAS_MODE_ALIASED);
+    g_clips++;
+}
+
+void PopPaintClip()
+{
+    if (g_clips <= 0)
+        return;
+    g_target->PopAxisAlignedClip();
+    g_clips--;
+}
+
+int AddMaskImage(const uint8_t* coverage, int width, int height)
+{
+    AcquireSRWLockExclusive(&g_masksLock);
+    if (!g_masks)
+        g_masks = new std::vector<MaskImage>();
+    g_masks->push_back({std::vector<uint8_t>(coverage, coverage + size_t(width) * height), width, height, nullptr});
+    int image = static_cast<int>(g_masks->size()) - 1;
+    ReleaseSRWLockExclusive(&g_masksLock);
+    return image;
+}
+
+// The image's bitmap is made on the device the first time it is drawn.
+void PaintMaskImage(int image, float sourceX, float sourceY, float sourceWidth, float sourceHeight, float x, float y, float width,
+    float height, uint32_t color)
+{
+    AcquireSRWLockShared(&g_masksLock);
+    MaskImage* mask = g_masks && image >= 0 && image < static_cast<int>(g_masks->size()) ? &(*g_masks)[image] : nullptr;
+    ReleaseSRWLockShared(&g_masksLock);
+    if (!mask)
+        return;
+    if (!mask->bitmap)
+    {
+        D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(g_target->CreateBitmap(D2D1::SizeU(mask->width, mask->height), mask->coverage.data(), mask->width, &properties, &mask->bitmap)))
+            return;
+    }
+    D2D1_RECT_F destination = D2D1::RectF(x, y, x + width, y + height);
+    D2D1_RECT_F source = D2D1::RectF(sourceX, sourceY, sourceX + sourceWidth, sourceY + sourceHeight);
+    g_brush->SetColor(Color(color));
+    g_target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    g_target->FillOpacityMask(mask->bitmap, g_brush, &destination, &source);
+    g_target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 }

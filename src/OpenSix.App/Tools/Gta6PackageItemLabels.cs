@@ -57,6 +57,7 @@ static class Gta6PackageItemLabels
         Gta6PackageReplaceItem replace => Format("Ui.Package.Item.Replace", $"{replace.Archive}/{replace.Path}"),
         Gta6PackageTextureItem texture => Format("Ui.Package.Item.Texture", texture.Texture, texture.Pack),
         Gta6PackageAnimationItem animation => Format("Ui.Package.Item.Animation", animation.Dictionary, animation.Clips?.Count ?? 0),
+        Gta6PackageParticlesItem particles => Format("Ui.Package.Item.Particles", particles.Label ?? particles.Dictionary),
         Gta6PackageAsiItem asi => asi.Extras is { Count: > 0 } extras
             ? Format("Ui.Package.Item.AsiExtras", Path.GetFileName(asi.File), extras.Count)
             : Format("Ui.Package.Item.Asi", Path.GetFileName(asi.File)),

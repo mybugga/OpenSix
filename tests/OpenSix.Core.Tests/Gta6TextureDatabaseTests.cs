@@ -150,6 +150,113 @@ public class Gta6TextureDatabaseTests
         }
     }
 
+    // Several textures encoded at once give the file one at a time gives, and it reads back.
+    [Gta6TextureDatabaseFact]
+    public void AddedTexturesAreTheSameHoweverManyAreEncodedAtOnce()
+    {
+        string source = Path.Combine(Gta6Folder, "pack", "core_restofworld", "data", "ttdb", "vfx", "ttdb_vfx.ttpf"), folder = Directory.CreateTempSubdirectory("opensix-ttpf").FullName;
+        try
+        {
+            var random = new Random(6);
+            var added = Enumerable.Range(1, 7).Select(i =>
+            {
+                int size = 64 << (i % 3);
+                var pixels = new byte[size * size * 4];
+                random.NextBytes(pixels);
+                return ((ulong)i, pixels, size, size);
+            }).ToList();
+            var files = new[] { 1, 4 }.Select(atOnce =>
+            {
+                string file = Path.Combine(folder, $"{atOnce}.ttpf");
+                File.Copy(source, file);
+                Gta6TexturePack.AddTextures(file, added, atOnce: atOnce);
+                return file;
+            }).ToList();
+            Assert.Equal(File.ReadAllBytes(files[0]), File.ReadAllBytes(files[1]));
+            var pack = Gta6TexturePack.Open(files[1]);
+            Assert.All(added, texture => Assert.NotNull(pack.Find(texture.Item1)));
+
+            // One that can't be encoded: the error names it, and the file stays as it was, with nothing beside it.
+            var before = File.ReadAllBytes(files[1]);
+            var error = Assert.Throws<InvalidDataException>(() => Gta6TexturePack.AddTextures(files[1], [.. added, (99, new byte[8], 64, 64)],
+                nameOf: hash => hash == 99 ? "shirt__uppr_000_u_a" : "", atOnce: 4));
+            Assert.Contains("shirt__uppr_000_u_a", error.Message);
+            Assert.Equal(before, File.ReadAllBytes(files[1]));
+            Assert.Equal(2, Directory.GetFiles(folder).Length);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    // Pictures read in turn give the file that pictures all in memory give.
+    [Gta6TextureDatabaseFact]
+    public void TexturesReadInTurnGiveTheSameFile()
+    {
+        string source = Path.Combine(Gta6Folder, "pack", "core_restofworld", "data", "ttdb", "vfx", "ttdb_vfx.ttpf"), folder = Directory.CreateTempSubdirectory("opensix-ttpf").FullName;
+        try
+        {
+            byte[] Pixels(int i)
+            {
+                var pixels = new byte[(64 << (i % 3)) * (64 << (i % 3)) * 4];
+                new Random(i).NextBytes(pixels);
+                return pixels;
+            }
+            string whole = Path.Combine(folder, "whole.ttpf"), turns = Path.Combine(folder, "turns.ttpf");
+            File.Copy(source, whole);
+            File.Copy(source, turns);
+            Gta6TexturePack.AddTextures(whole, [.. Enumerable.Range(1, 7).Select(i => ((ulong)i, Pixels(i), 64 << (i % 3), 64 << (i % 3)))]);
+            int read = 0;
+            var log = Gta6TexturePack.AddTextures(turns, Enumerable.Range(1, 7).Select(i => ((ulong)i, new Func<byte[]>(() =>
+            {
+                Interlocked.Increment(ref read);
+                return Pixels(i);
+            }), 64 << (i % 3), 64 << (i % 3))).ToList(), null, null, atOnce: 2);
+            Assert.Equal(8, log.Count);
+            Assert.Equal(7, read);
+            Assert.True(File.ReadAllBytes(whole).AsSpan().SequenceEqual(File.ReadAllBytes(turns)));
+
+            // A picture that can't be read: its own error, and the file stays as it was.
+            Assert.Throws<FileNotFoundException>(() => Gta6TexturePack.AddTextures(turns, new List<(ulong, Func<byte[]>, int, int)>
+                { (98, () => Pixels(1), 128, 128), (99, () => throw new FileNotFoundException(), 64, 64) }, null, null));
+            Assert.True(File.ReadAllBytes(whole).AsSpan().SequenceEqual(File.ReadAllBytes(turns)));
+            Assert.Equal(2, Directory.GetFiles(folder).Length);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    // The game's own UI pictures are BC7 too, only not marked as sRGB (98): one added in their shape is encoded as BC7.
+    [Gta6TextureDatabaseFact]
+    public void ATextureInTheShapeOfAnInterfacePictureIsBc7()
+    {
+        var shape = Gta6TextureDatabase.FindFiles(Gta6Folder).Select(Gta6TexturePack.Open)
+            .SelectMany(pack => pack.Textures.Where(t => t is { DxgiFormat: 98, Dimension: 1, Depth: 1, IsArray: false, Width: <= 512, Height: <= 512 }).Select(t => pack.ShapeOf(t.Hash)))
+            .First(found => found != null)!;
+        string file = Path.Combine(Directory.CreateTempSubdirectory("opensix-ttpf").FullName, "vfx.ttpf");
+        try
+        {
+            File.Copy(Path.Combine(Gta6Folder, "pack", "core_restofworld", "data", "ttdb", "vfx", "ttdb_vfx.ttpf"), file);
+            int width = shape.Texture.Width, height = shape.Texture.Height;
+            byte[] colour = [40, 90, 200, 255];
+            Gta6TexturePack.AddTextures(file, [(1UL, [.. Enumerable.Repeat(colour, width * height).SelectMany(c => c)], width, height)],
+                shapes: new Dictionary<ulong, Gta6TextureShape> { [1] = shape });
+
+            var pack = Gta6TexturePack.Open(file);
+            var added = pack.Find(1UL)!;
+            Assert.Equal(98, added.DxgiFormat);
+            var pixels = BcDecoder.DecodeToBgra(pack.ReadTexture(added, "added", out _));
+            Assert.All(pixels.Chunk(4), pixel => Assert.All(pixel.Zip(colour), pair => Assert.InRange(Math.Abs(pair.First - pair.Second), 0, 4)));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(file)!, true);
+        }
+    }
+
     [Gta6TextureDatabaseFact]
     public void IndexesTheWholeInstallQuickly()
     {

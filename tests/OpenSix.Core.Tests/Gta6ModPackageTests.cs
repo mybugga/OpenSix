@@ -70,6 +70,7 @@ public class Gta6ModPackageTests : IDisposable
             new Gta6PackagePedItem("content/cj.o6ped"),
             new Gta6PackageVehicleItem("content/kim4.o6veh", DonorRedirect: false),
             new Gta6PackageAnimationItem("my_dances", "content/my_dances.zcd", 0x9000000090UL, [new Gta6PackageClip("spin", "Spin")]),
+            new Gta6PackageParticlesItem("my_smash", "content/my_smash.zpt", 0x00001F1A0000BDF6UL, "Smash"),
             new Gta6PackageReplaceItem("data.rpf", "models/weapons.rpf/w_me_baton_01.zft", "content/baton.zft", 0x00001942000025E6UL),
             new Gta6PackageTextureItem("data/ttdb/props.ttpf", "0x00000000DEADBEEF", "content/sign.png"),
             new Gta6PackageAsiItem("content/saber.asi", ["content/saber.ini"]));
@@ -78,6 +79,7 @@ public class Gta6ModPackageTests : IDisposable
             ["content/cj.o6ped"] = File("cj.o6ped", [1, 2, 3]),
             ["content/kim4.o6veh"] = File("kim4.o6veh", [4, 5]),
             ["content/my_dances.zcd"] = File("my_dances.zcd", new byte[300]),
+            ["content/my_smash.zpt"] = File("my_smash.zpt", [10, 11]),
             ["content/baton.zft"] = File("baton.zft", [6]),
             ["content/sign.png"] = File("sign.png", [7, 8]),
             ["content/saber.asi"] = File("saber.asi", [9]),
@@ -91,7 +93,7 @@ public class Gta6ModPackageTests : IDisposable
         using var package = Gta6ModPackage.Open(path);
         Assert.Equal(System.Text.Json.JsonSerializer.Serialize(manifest, OpenSix.Core.Formats.Gta6.Port.Gta6PortOptions.Json),
             System.Text.Json.JsonSerializer.Serialize(package.Manifest, OpenSix.Core.Formats.Gta6.Port.Gta6PortOptions.Json));
-        Assert.Equal(["ped", "vehicle", "animation", "replace", "texture", "asi"], package.Manifest.Items.Select(item => item.Type));
+        Assert.Equal(["ped", "vehicle", "animation", "particles", "replace", "texture", "asi"], package.Manifest.Items.Select(item => item.Type));
         Assert.Equal(new Gta6PackageVehicleItem("content/kim4.o6veh", false), package.Manifest.Items[1]);
         Assert.Equal(new byte[] { 0x89, 0x50 }, package.Icon);
         Assert.Equal("Use it well.", package.Licence);
@@ -99,7 +101,7 @@ public class Gta6ModPackageTests : IDisposable
         Assert.Equal(new byte[] { 9 }, System.IO.File.ReadAllBytes(package.Extract("content/saber.asi")));
         Assert.Equal("saber.asi", Path.GetFileName(package.Extract("content/saber.asi")));
         Assert.Empty(package.Manifest.Validate(package.Has));
-        Assert.Equal(0xDEADBEEFUL, ((Gta6PackageTextureItem)package.Manifest.Items[4]).Hash());
+        Assert.Equal(0xDEADBEEFUL, ((Gta6PackageTextureItem)package.Manifest.Items[5]).Hash());
     }
 
     [Fact]

@@ -61,6 +61,11 @@ public partial class AnimatedModelViewport : UserControl
 
     internal AnimationModel? Model => model;
     internal Skeleton? Skeleton => model?.Skeleton;
+
+    /// <summary>The camera and the element that takes the mouse, for a control drawn over the render.</summary>
+    internal PerspectiveCamera ViewCamera => Camera;
+    internal UIElement MouseHost => ViewportHost;
+
     public bool IsLoading => LoadingBox.Visibility == Visibility.Visible;
 
     /// <summary>The model viewer's background, antialiasing and camera keys from Options.</summary>
@@ -96,13 +101,22 @@ public partial class AnimatedModelViewport : UserControl
     /// <summary>Shows a model in its bind pose, or as the current clip poses it, and frames it.</summary>
     internal void ShowModel(AnimationModel shown)
     {
+        change = null;
+        ShowModel(shown, keepCamera: false);
+    }
+
+    void ShowModel(AnimationModel shown, bool keepCamera)
+    {
         // A clip's tracks are bound to the bones of one skeleton: another model shows in its bind pose until its own are set.
         if (!ReferenceEquals(model?.Skeleton, shown.Skeleton))
             reader = null;
         model = shown;
         ModelName.Text = shown.Name;
         BuildScene();
-        framed = cameraMoved = false;
+        cameraMoved = keepCamera;
+        if (keepCamera)
+            return;
+        framed = false;
         FrameModel();
     }
 
@@ -146,6 +160,8 @@ public partial class AnimatedModelViewport : UserControl
     {
         model = null;
         pose = null;
+        change = null;
+        blended.Clear();
         Scene.Content = null;
         overlays.SetScene(new Model3DGroup());
         ModelName.Text = name ?? "";
@@ -158,6 +174,8 @@ public partial class AnimatedModelViewport : UserControl
         if (model == null)
             return;
         pose = null;
+        blended.Clear();
+        changedVertices = 0;
         if (model.Skeleton is { Bones.Count: > 0 } skeleton)
         {
             try
@@ -207,15 +225,23 @@ public partial class AnimatedModelViewport : UserControl
                 if (showTextures && geometry.ShaderIndex < shaders.Count && shaders[geometry.ShaderIndex].DiffuseTexture is { } texture &&
                     mesh.TextureCoordinates.Count > 0)
                     bitmap = model!.Textures.FindComponent(texture, source, root);
+                if (bitmap != null && !AlphaShows)
+                    bitmap = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr32, null, 0);
                 var material = ModelViewerWindow.CreateMaterial(bitmap);
+                triangles += geometry.Indices.Length / 3;
+                vertices += geometry.VertexCount;
+                if (change != null)
+                {
+                    foreach (var changed in Changed(mesh, material))
+                        partGroup.Children.Add(changed);
+                    continue;
+                }
                 var shown = new GeometryModel3D(mesh, material) { BackMaterial = material };
                 if (skinBone is int skinnedBone)
                     pose!.AttachRigidSkin(shown, skinnedBone);
                 else if (skinned && geometry.RigidBoneIndex is int bone)
                     pose?.AttachRigid(shown, bone, Matrix3D.Identity);
                 partGroup.Children.Add(shown);
-                triangles += geometry.Indices.Length / 3;
-                vertices += geometry.VertexCount;
             }
             if (transform is { } matrix && (pose == null || !pose.AttachRigid(partGroup, partBone, matrix)))
                 partGroup.Transform = new MatrixTransform3D(matrix);

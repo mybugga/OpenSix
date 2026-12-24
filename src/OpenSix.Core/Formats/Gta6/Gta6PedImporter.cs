@@ -7,7 +7,11 @@ using OpenSix.Core.Formats.Gtav;
 namespace OpenSix.Core.Formats.Gta6;
 
 /// <summary>Where a GTA V ped import is, for a progress window.</summary>
-public sealed record Gta6ImportProgress(string Message, double Fraction);
+public sealed record Gta6ImportProgress(string Message, double Fraction)
+{
+    /// <summary>Whether cancelling still stops the work.</summary>
+    public bool Cancellable { get; init; } = true;
+}
 
 /// <summary>A GTA VI skin tone as the shared hand and feet kits' variants give it: the albedos and their average colour.</summary>
 public sealed record Gta6SkinTone(string Name, ulong Hand, ulong Feet, Vector3 Colour);

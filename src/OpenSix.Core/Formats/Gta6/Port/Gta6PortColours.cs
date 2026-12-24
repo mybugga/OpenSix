@@ -30,6 +30,9 @@ static class Gta6PortColours
         "ped_wrinkle", "ped_wrinkle_cloth", "ped_wrinkle_cloth_enveloped", "ped_wrinkle_cs", "ped_wrinkle_enveloped",
     }.Select(GtaHash.Joaat)];
 
+    /// <summary>Whether a GTA V ped shader may be see-through where its colour map is.</summary>
+    public static bool MaySeeThrough(uint shader) => !SolidShaders.Contains(shader);
+
     static bool IsShaderName(string name) => GtaHash.Joaat(name) is var hash && (SeeThroughShaders.Contains(hash) || SolidShaders.Contains(hash));
 
     /// <summary>

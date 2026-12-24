@@ -22,6 +22,16 @@ args = sys.argv[sys.argv.index("--") + 1:]
 source, output = os.path.abspath(args[0]), os.path.abspath(args[1])
 for obj in list(bpy.data.objects):
     bpy.data.objects.remove(obj)
+# A bone with no name stops Sollumz's import: named before the skeleton is built, as in export_vehicle.py (without this the
+# Peterbilt 379 kept its donor's collision, 2026-12-23).
+for module_name, module in list(sys.modules.items()):
+    if module_name.endswith("sollumz.ydr.ydrimport") and hasattr(module, "create_drawable_skel"):
+        def named_skeleton(armature_obj, skeleton, original=module.create_drawable_skel):
+            for index, bone in enumerate(getattr(skeleton, "bones", None) or []):
+                if not getattr(bone, "name", ""):
+                    bone.name = f"bone_unnamed_{index}"
+            return original(armature_obj, skeleton)
+        module.create_drawable_skel = named_skeleton
 bpy.ops.sollumz.import_assets(directory=os.path.dirname(source) + os.sep, files=[{"name": os.path.basename(source)}])
 
 bounds = []

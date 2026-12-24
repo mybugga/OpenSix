@@ -15,6 +15,7 @@
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
 #include "larp_manifest.h"
+#include "larp_redirects.h"
 
 #include <psapi.h>
 #include <MinHook.h>
@@ -24,6 +25,8 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -198,35 +201,24 @@ bool ReadableObject(const uint8_t* address, size_t bytes)
     return bytes <= region.RegionSize - (start - reinterpret_cast<uintptr_t>(region.BaseAddress));
 }
 
-uint8_t* PackfileOf(uint8_t* object, uint64_t archive)
+struct Mounted
 {
-    __try
-    {
-        if (!ReadableObject(object, 0x60))
-            return nullptr;
-        uint8_t* packfile = *reinterpret_cast<uint8_t**>(object + 0x58);
-        if (!ReadableObject(packfile, 0x38))
-            return nullptr;
-        uint8_t* header = *reinterpret_cast<uint8_t**>(packfile + 0x30);
-        if (!ReadableObject(header, 0x18) || *reinterpret_cast<uint32_t*>(header) != 0x52504639
-            || *reinterpret_cast<uint64_t*>(header + 0x10) != archive)
-            return nullptr;
-        return packfile;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return nullptr;
-    }
-}
+    uint8_t* packfile;
+    uint16_t index;
+};
 
-// The packfile object of a mounted archive, from the game's list of archives (null until it is mounted).
-uint8_t* FindPackfile(uint64_t archive, uint16_t& index)
+// The packfile object of each wanted archive the game has mounted, from its list of archives (about 12,000 entries):
+// read once for all archives. Looking each archive up in the whole list in turn (every object checked with
+// VirtualQuery) took minutes a round with 33 archives, so archives late in the list (models/weapons.rpf) were never
+// reached in the ten minutes the worker waits.
+void FindPackfiles(const std::unordered_set<uint64_t>& wanted, std::unordered_map<uint64_t, Mounted>& found)
 {
+    found.clear();
     __try
     {
         auto* collections = *reinterpret_cast<uint8_t**>(g_image + kCollectionsRva);
         if (!collections)
-            return nullptr;
+            return;
         for (int part = 0; part < 2; part++)
         {
             uint32_t count = *reinterpret_cast<uint32_t*>(collections + 0x08 + part * 0x10);
@@ -234,58 +226,75 @@ uint8_t* FindPackfile(uint64_t archive, uint16_t& index)
             if (!array || count > 0x10000)
                 continue;
             for (uint32_t i = 0; i < count; i++)
-                if (uint8_t* object = array[i])
-                    if (uint8_t* packfile = PackfileOf(object, archive))
-                    {
-                        index = static_cast<uint16_t>(part ? i + 1000 : i);
-                        return packfile;
-                    }
+            {
+                uint8_t* object = array[i];
+                if (!object || !ReadableObject(object, 0x60))
+                    continue;
+                uint8_t* packfile = *reinterpret_cast<uint8_t**>(object + 0x58);
+                if (!ReadableObject(packfile, 0x38))
+                    continue;
+                uint8_t* header = *reinterpret_cast<uint8_t**>(packfile + 0x30);
+                if (!ReadableObject(header, 0x18) || *reinterpret_cast<uint32_t*>(header) != 0x52504639)
+                    continue;
+                uint64_t archive = *reinterpret_cast<uint64_t*>(header + 0x10);
+                if (wanted.count(archive) && !found.count(archive))
+                    found[archive] = { packfile, static_cast<uint16_t>(part ? i + 1000 : i) };
+            }
         }
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
     }
-    return nullptr;
 }
 
-// Whether the game has registered entries of archive <index> (any streaming index holds a handle into it).
-bool Registered(uint16_t index)
+// The archives (by index) whose entries the game has registered (a streaming index holds a handle into them): one pass
+// over the handles for all of them.
+void RegisteredArchives(std::unordered_set<uint16_t>& registered)
 {
+    registered.clear();
     __try
     {
         auto* engine = g_image + kEngineRva;
         auto* handles = *reinterpret_cast<uint32_t**>(engine);
         uint32_t count = *reinterpret_cast<uint32_t*>(engine + 0x28);
         if (!handles || count == 0 || count > 0x4000000)
-            return false;
+            return;
         for (uint32_t i = 0; i < count; i++)
-            if (handles[i] >> 16 == index)
-                return true;
+            registered.insert(static_cast<uint16_t>(handles[i] >> 16));
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
     }
-    return false;
 }
 
-// Whether the game has registered the entry <handle> (archive << 16 | entry).
-bool HandleRegistered(uint32_t handle)
+// The game's streaming handles (archive << 16 | entry, one per streaming index) and their count; null when unreadable.
+const uint32_t* StreamingHandles(uint32_t& count)
 {
     __try
     {
         auto* engine = g_image + kEngineRva;
         auto* handles = *reinterpret_cast<uint32_t**>(engine);
-        uint32_t count = *reinterpret_cast<uint32_t*>(engine + 0x28);
+        count = *reinterpret_cast<uint32_t*>(engine + 0x28);
         if (!handles || count == 0 || count > 0x4000000)
-            return false;
-        for (uint32_t i = 0; i < count; i++)
-            if (handles[i] == handle)
-                return true;
+            return nullptr;
+        return handles;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
+        return nullptr;
     }
-    return false;
+}
+
+// The entries of archive <index> the game has registered (as handles), in one pass over the handles: looking each
+// added entry up in all of them in turn took minutes for an archive with thousands of additions.
+void HandlesOf(uint16_t index, std::unordered_set<uint32_t>& handles)
+{
+    handles.clear();
+    uint32_t count = 0;
+    if (const uint32_t* all = StreamingHandles(count))
+        for (uint32_t i = 0; i < count; i++)
+            if (all[i] >> 16 == index)
+                handles.insert(all[i]);
 }
 
 // The first new entry when the packfile's current table is one ExtendAtSetup made.
@@ -635,6 +644,32 @@ bool Extend(uint8_t* packfile, const ArchiveAdditions& group, bool atSetup, uint
     for (auto& a : added)
         addedItems += a.items.size();
 
+    // Redirected entries whose new chunk list is longer than their own get it here too, after the additions'. Their
+    // record and chunk row are told from the table's start; in the copy they are the same rows of the same columns.
+    const std::vector<LongChunkList> longLists = LongChunkLists(header);
+    const uint8_t* table = header + 0x40;
+    auto placeInCopy = [&](uint32_t tableOffset, size_t length, uint64_t onlyColumn, uint32_t& newOffset)
+    {
+        const uint8_t* address = table + tableOffset;
+        if (address < data)
+            return false;
+        size_t offset = address - data;
+        for (uint32_t c : tableColumns)
+        {
+            const Column& col = cols[c];
+            if (offset < col.offset || offset >= col.offset + size_t(col.count) * col.rowSize || (onlyColumn && col.id != onlyColumn))
+                continue;
+            size_t inColumn = offset - col.offset;
+            if (inColumn % col.rowSize || length > col.rowSize)
+                return false;
+            newOffset = static_cast<uint32_t>(col.newOffset + inColumn);
+            return true;
+        }
+        return false;
+    };
+    for (const auto& entry : longLists)
+        addedItems += entry.items.size();
+
     size_t at = 0;
     for (uint32_t k = 0; k < inTable; k++)
     {
@@ -723,6 +758,25 @@ bool Extend(uint8_t* packfile, const ArchiveAdditions& group, bool atSetup, uint
                     memcpy(row, bytes.data(), bytes.size());
         }
     }
+    std::vector<uint32_t> placed;
+    for (const auto& entry : longLists)
+    {
+        uint32_t recordOffset = 0, rowOffset = 0;
+        if (!placeInCopy(entry.recordAt, entry.record.size(), 0, recordOffset) || !placeInCopy(entry.rowAt, 8, kChunkColumn, rowOffset))
+        {
+            ModsLogLine(L"Redirects: archive %016llX record +0x%X is not a row of its table; left as it is", group.archive, entry.recordAt);
+            continue;
+        }
+        uint8_t* row = newData + rowOffset;
+        uint32_t offset = static_cast<uint32_t>(nextItems - row);
+        uint16_t count = static_cast<uint16_t>(entry.items.size() / 8);
+        memcpy(nextItems, entry.items.data(), entry.items.size());
+        memcpy(row, &offset, 4);
+        memcpy(row + 4, &count, 2);
+        memcpy(newData + recordOffset, entry.record.data(), entry.record.size());
+        nextItems += entry.items.size();
+        placed.push_back(entry.recordAt);
+    }
     // Every existing entry keeps its rows. Publish new arrays before their entry count, and keep the matching lookup
     // bounds under the same lock so the detours never mistake appended indexes for part of the sorted prefix.
     AcquireSRWLockExclusive(&g_setupLock);
@@ -753,7 +807,49 @@ bool Extend(uint8_t* packfile, const ArchiveAdditions& group, bool atSetup, uint
     *reinterpret_cast<uint8_t**>(packfile + 0x30) = newHeader;
     ReleaseSRWLockExclusive(&g_setupLock);
     first = entries;
+    for (uint32_t recordAt : placed)
+        LongChunkListPlaced(group.archive, recordAt);
     return true;
+}
+
+// A copy of the table with no new entries, for the archive's redirects whose chunk lists need room; true when none does.
+bool ExtendForRedirects(uint8_t* packfile, uint64_t archive)
+{
+    if (LongChunkLists(*reinterpret_cast<uint8_t**>(packfile + 0x30)).empty())
+        return true;
+    ArchiveAdditions none;
+    none.archive = archive;
+    uint32_t first = 0;
+    return Extend(packfile, none, true, first);
+}
+
+using Register = void(__fastcall*)(uint32_t* index, uint32_t handle);
+
+// Extend and Register under SEH, apart from the worker, which holds objects that need unwinding.
+bool ExtendGuarded(uint8_t* packfile, ArchiveAdditions& group, uint32_t& first)
+{
+    __try
+    {
+        return Extend(packfile, group, false, first);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+uint32_t RegisterGuarded(Register registerEntry, uint32_t handle)
+{
+    uint32_t streaming = 0xFFFFFFFF;
+    __try
+    {
+        registerEntry(&streaming, handle);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        streaming = 0xFFFFFFFE;
+    }
+    return streaming;
 }
 
 DWORD WINAPI Worker(LPVOID)
@@ -770,26 +866,36 @@ DWORD WINAPI Worker(LPVOID)
         return 0;
     }
     ModsLogLine(L"Additions: game image at %p", g_image);
-    using Register = void(__fastcall*)(uint32_t* index, uint32_t handle);
     auto registerEntry = reinterpret_cast<Register>(g_image + kRegisterRva);
     // Archives mount and their entries are registered during the game's start-up (after the title screen); wait up to
     // 10 minutes for each.
     size_t left = g_archives->size();
+    std::unordered_set<uint64_t> wanted;
+    std::unordered_map<uint64_t, Mounted> mounted;
+    std::unordered_set<uint16_t> registered;
+    std::unordered_set<uint32_t> ofArchive;
     for (int tick = 0; tick < 1200 && left > 0; tick++)
     {
+        wanted.clear();
+        for (auto& group : *g_archives)
+            if (!group.done)
+                wanted.insert(group.archive);
+        FindPackfiles(wanted, mounted);
+        RegisteredArchives(registered);
         for (auto& group : *g_archives)
         {
             if (group.done)
                 continue;
-            uint16_t index = 0;
-            uint8_t* packfile = FindPackfile(group.archive, index);
-            if (!packfile)
+            auto found = mounted.find(group.archive);
+            if (found == mounted.end())
                 continue;
+            uint8_t* packfile = found->second.packfile;
+            uint16_t index = found->second.index;
             uint32_t first = 0;
             bool atSetup = ExtendedAtSetup(packfile, first);
             bool resources = std::any_of(group.entries.begin(), group.entries.end(),
                 [](const Addition& entry) { return entry.rowKind == 2; });
-            if (resources && !Registered(index))
+            if (resources && !registered.count(index))
             {
                 if (tick % 20 == 0)
                     ModsLogLine(L"Additions: archive %016llX mounted (index %u), its entries not registered yet", group.archive, index);
@@ -806,13 +912,7 @@ DWORD WINAPI Worker(LPVOID)
             else if (g_atMount)
                 continue;   // a copy the mount hook hasn't extended (a temporary one): wait for the one it has
             else
-                __try
-                {
-                    extended = Extend(packfile, group, false, first);
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                }
+                extended = ExtendGuarded(packfile, group, first);
             group.done = true;
             left--;
             if (!extended)
@@ -820,29 +920,21 @@ DWORD WINAPI Worker(LPVOID)
                 ModsLogLine(L"Additions: archive %016llX: its table could not be extended (%s)", group.archive, g_extendWhy);
                 continue;
             }
+            HandlesOf(index, ofArchive);
             for (size_t e = 0; e < group.entries.size(); e++)
             {
                 // Files (raw or chunked) are resolved through the archive, outside the resource streaming stores.
                 if (group.entries[e].rowKind != 2)
                     continue;
-                uint32_t streaming = 0xFFFFFFFF;
                 uint32_t handle = (uint32_t(index) << 16) | (first + static_cast<uint32_t>(e));
-                if (atSetup && HandleRegistered(handle))
+                if (atSetup && ofArchive.count(handle))
                 {
                     ModsLogLine(L"Additions: archive %016llX entry %u (handle %08X) registered by the game with the archive", group.archive,
                         first + static_cast<uint32_t>(e), handle);
                     continue;
                 }
-                __try
-                {
-                    registerEntry(&streaming, handle);
-                }
-                __except (EXCEPTION_EXECUTE_HANDLER)
-                {
-                    streaming = 0xFFFFFFFE;
-                }
                 ModsLogLine(L"Additions: archive %016llX entry %u (handle %08X) -> streaming index %X", group.archive,
-                    first + static_cast<uint32_t>(e), handle, streaming);
+                    first + static_cast<uint32_t>(e), handle, RegisterGuarded(registerEntry, handle));
             }
         }
         if (left > 0)
@@ -856,8 +948,6 @@ DWORD WINAPI Worker(LPVOID)
 
 void ExtendAtSetup(uint8_t* packfile)
 {
-    if (!g_archives)
-        return;
     uint64_t archive = 0;
     __try
     {
@@ -875,8 +965,8 @@ void ExtendAtSetup(uint8_t* packfile)
             return;   // extended already (the mount call after the constructor's setup)
         if (*reinterpret_cast<uint8_t**>(packfile + 0x48) == header)
         {
-            for (auto& group : *g_archives)
-                if (group.archive == archive)
+            for (size_t i = 0; g_archives && i < g_archives->size(); i++)
+                if ((*g_archives)[i].archive == archive)
                     ModsLogLine(L"Additions: archive %016llX mounted, its columns not complete yet (+48 = header %p)", archive, header);
             return;
         }
@@ -885,8 +975,9 @@ void ExtendAtSetup(uint8_t* packfile)
     {
         return;
     }
-    for (auto& group : *g_archives)
+    for (size_t i = 0; g_archives && i < g_archives->size(); i++)
     {
+        ArchiveAdditions& group = (*g_archives)[i];
         if (group.archive != archive)
             continue;
         uint32_t first = 0;
@@ -908,6 +999,14 @@ void ExtendAtSetup(uint8_t* packfile)
         }
         ModsLogLine(L"Additions: archive %016llX: %zu entries added at setup (from entry %u)", archive, group.entries.size(), first);
         return;
+    }
+    __try
+    {
+        if (!ExtendForRedirects(packfile, archive))
+            ModsLogLine(L"Redirects: archive %016llX: its table could not be copied with room for its chunk lists (%s)", archive, g_extendWhy);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
     }
 }
 

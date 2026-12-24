@@ -137,9 +137,10 @@ public static class Gta6VehicleRegistry
     /// <summary>
     /// The registry with an archetype's lamp glow points moved as their bones were (by bone name; see
     /// <see cref="Gta6VehicleBody.LampTargets"/>): in place, where every archetype sharing them moves too (the donor's, while
-    /// its body is the addon's), or with <paramref name="ownCopy"/> on a copy of the archetype's own.
+    /// its body is the addon's), or with <paramref name="ownCopy"/> on a copy of the archetype's own. On a donor made
+    /// <paramref name="grown"/> times as big and moved by <paramref name="shift"/>, every point first grows and moves as much.
     /// </summary>
-    public static byte[] MoveLights(byte[] original, string archetypeName, IReadOnlyDictionary<string, Vector3> moves, bool ownCopy, List<string>? log = null)
+    public static byte[] MoveLights(byte[] original, string archetypeName, IReadOnlyDictionary<string, Vector3> moves, bool ownCopy, List<string>? log = null, float grown = 1, Vector3 shift = default)
     {
         var pso = Gta6Pso.Load(original);
         int archetypeBlock = BlockOf(pso, ArchetypeType);
@@ -161,8 +162,16 @@ public static class Gta6VehicleRegistry
             for (int k = 0; k < 4; k++)
                 rows[r * 4 + k] = BinaryPrimitives.ReadSingleLittleEndian(original.AsSpan(RowAt(pso, rowNodes[r]) + k * 4));
         var map = archetype.Field(LightMapMember).Items().Select(pair => (pair.Key.UInt32, pair.Value.UInt64)).ToList();
-        var shifted = ShiftLightRows(rows, map, moves, out var lamps);
-        if (lamps.Count == 0)
+        for (int i = 0; grown != 1 && i < rows.Length; i++)
+            if (i % 4 != 3)
+                rows[i] *= grown;
+        // (Rows at the origin are unused ones.)
+        var moved = (float[])rows.Clone();
+        for (int r = 0; r < rowNodes.Count; r++)
+            for (int k = 0; k < 3 && shift != Vector3.Zero && (rows[r * 4] != 0 || rows[r * 4 + 1] != 0 || rows[r * 4 + 2] != 0); k++)
+                moved[r * 4 + k] = rows[r * 4 + k] + shift[k];
+        var shifted = ShiftLightRows(moved, map, moves, out var lamps);
+        if (lamps.Count == 0 && grown == 1 && shift == Vector3.Zero)
         {
             log?.Add($"{archetypeName}: no lamp of its light table moved.");
             return original;
@@ -189,7 +198,77 @@ public static class Gta6VehicleRegistry
             data = GrowBlocks(data, pso, new Dictionary<int, List<byte>> { [block] = growth });
         }
         Gta6Pso.UpdateChecksum(data);
-        log?.Add($"{archetypeName}: light table's glow points moved with their lamps{(ownCopy ? " (a copy of its own)" : "")}: {string.Join(", ", lamps)}.");
+        log?.Add($"{archetypeName}: light table's glow points moved with their lamps{(ownCopy ? " (a copy of its own)" : "")}{(grown != 1 ? FormattableString.Invariant($", all {grown:0.00} times as far out") : "")}: {string.Join(", ", lamps)}.");
+        return data;
+    }
+
+    // A vehicle record's wheels (+10: a count and a list of 28-byte rows): +00 joaat of the wheel bone, +04 and +0C its
+    // width, +08 its radius, +10 its rim's radius (2026-12-21: lazer's wheel_lf 0.147, 0.2335, 0.147, 0.14, its body's wheel
+    // disc 0.2335 by 0.0735 either side). An archetype's box: +50 minimum, +60 maximum (mammatus's -7.401 -7.568 -1.197 ..
+    // 7.401 3.779 2.262, its body's and collision's).
+    const int WheelsAt = 0x10, WheelRowSize = 28, BoxLowAt = 0x50, BoxHighAt = 0x60;
+
+    /// <summary>
+    /// The registry with a vehicle's box (its archetype's, the donor's for an addon so far: the game takes what is out of it
+    /// for out of sight) and, for the wheel bones given, its wheels' sizes, on a copy of the wheel rows of its own (an
+    /// addon's record shares its donor's).
+    /// </summary>
+    public static byte[] SetSize(byte[] original, string name, Vector3 low, Vector3 high, IReadOnlyDictionary<string, Gta6VehicleWheel> wheels, List<string>? log = null)
+    {
+        var pso = Gta6Pso.Load(original);
+        ulong hash = Rpf9Names.Hash(name.ToLowerInvariant());
+        int Find(uint type)
+        {
+            var block = pso.Blocks[BlockOf(pso, type) - 1];
+            int size = pso.Structs[type].Size;
+            for (int i = 0; i < block.Length / size; i++)
+                if (U64(original, block.Offset + i * size + NameAt) == hash)
+                    return block.Offset + i * size;
+            throw new InvalidOperationException($"{name} has no record of type {type:X8} in this registry.");
+        }
+        var data = (byte[])original.Clone();
+        void Write(int at, float value) => BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(at), value);
+        int archetype = Find(ArchetypeType), vehicle = Find(VehicleType);
+        for (int k = 0; k < 3; k++)
+        {
+            Write(archetype + BoxLowAt + k * 4, low[k]);
+            Write(archetype + BoxHighAt + k * 4, high[k]);
+        }
+        var byHash = wheels.ToDictionary(w => GtaHash.Joaat(w.Key.ToLowerInvariant()), w => w.Value);
+        int count = (int)U32(original, vehicle + WheelsAt), sized = 0;
+        ulong pointer = U64(original, vehicle + WheelsAt + 8);
+        if (byHash.Count > 0 && count > 0)
+        {
+            int block = Block(pointer);
+            int from = pso.Blocks[block - 1].Offset + (int)Offset(pointer);
+            var rows = original.AsSpan(from, count * WheelRowSize).ToArray();
+            for (int i = 0; i < count; i++)
+            {
+                var row = rows.AsSpan(i * WheelRowSize, WheelRowSize);
+                if (!byHash.TryGetValue(BinaryPrimitives.ReadUInt32LittleEndian(row), out var wheel))
+                    continue;
+                float radius = BinaryPrimitives.ReadSingleLittleEndian(row[8..]), rim = BinaryPrimitives.ReadSingleLittleEndian(row[16..]);
+                BinaryPrimitives.WriteSingleLittleEndian(row[4..], wheel.Width);
+                BinaryPrimitives.WriteSingleLittleEndian(row[8..], wheel.Radius);
+                BinaryPrimitives.WriteSingleLittleEndian(row[12..], wheel.Width);
+                if (radius > 0)
+                    BinaryPrimitives.WriteSingleLittleEndian(row[16..], rim * wheel.Radius / radius);
+                sized++;
+            }
+            if (sized > 0)
+            {
+                var growth = new List<byte>();
+                while ((pso.Blocks[block - 1].Length + growth.Count) % 4 != 0)
+                    growth.Add(0);
+                ulong copy = (ulong)(pso.Blocks[block - 1].Length + growth.Count) << 20 | (uint)block | pointer & Flag;
+                growth.AddRange(rows);
+                BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(vehicle + WheelsAt + 8), copy);
+                data = GrowBlocks(data, pso, new Dictionary<int, List<byte>> { [block] = growth });
+            }
+        }
+        Gta6Pso.UpdateChecksum(data);
+        log?.Add(FormattableString.Invariant($"{name}: its box is the model's (x {low.X:0.00}..{high.X:0.00} y {low.Y:0.00}..{high.Y:0.00} z {low.Z:0.00}..{high.Z:0.00})") +
+            (sized > 0 ? $", {sized} of its {count} wheels the model's size." : "."));
         return data;
     }
 

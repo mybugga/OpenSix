@@ -14,7 +14,7 @@ public static class Gta6AssetAddons
     public const string Group = "asset-addons";
     const ulong FileColumn = Rpf9Addition.FileColumn;
     const ulong FileOffsetMask = 0xFF_FFFF_FFFF;
-    const uint ArchetypeKind = 74;
+    internal const uint ArchetypeKind = 74;
     static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -124,7 +124,7 @@ public static class Gta6AssetAddons
         }
 
         var prepared = new List<Prepared>();
-        var names = Rpf9Names.TryLoad(Rpf9Names.DefaultFile);
+        var names = Rpf9Names.Shared();
         var soundKeys = new Lazy<Gta6SoundKeys?>(() => File.Exists(Path.Combine(game, Rpf9Keys.ExecutableName))
             ? Gta6SoundKeys.FindInExecutable(Path.Combine(game, Rpf9Keys.ExecutableName)) : null);
         foreach (var group in assets.GroupBy(a => a.Archive, StringComparer.OrdinalIgnoreCase))
@@ -467,8 +467,7 @@ public static class Gta6AssetAddons
             var animations = prepared.Where(entry => entry.AnimationClips != null).SelectMany(entry => entry.AnimationClips!)
                 .OrderBy(clip => clip.dictionary, StringComparer.Ordinal).ThenBy(clip => clip.clip, StringComparer.Ordinal).ToArray();
             if (animations.Length > 0)
-                File.WriteAllText(Gta6ModsPaths.In(staging, Gta6ModsPaths.AnimationCatalog), JsonSerializer.Serialize(new { animations },
-                    new JsonSerializerOptions { WriteIndented = true }));
+                File.WriteAllText(Gta6ModsPaths.In(staging, Gta6ModsPaths.AnimationCatalog), JsonSerializer.Serialize(new { animations }, Gta6ObjectPort.CatalogJson));
             var props = prepared.Where(entry => entry.Kind == ArchetypeKind && entry.Replaces != null)
                 .SelectMany(entry => entry.Name.Split(", ", StringSplitOptions.RemoveEmptyEntries))
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name => new { name }).ToArray();
@@ -478,7 +477,7 @@ public static class Gta6AssetAddons
                 .OrderBy(sound => sound.SoundSet, StringComparer.Ordinal).ThenBy(sound => sound.Event, StringComparer.Ordinal).ToArray();
             if (props.Length + particles.Length + sounds.Length > 0)
                 File.WriteAllText(Gta6ModsPaths.In(staging, Gta6ModsPaths.AssetCatalog), JsonSerializer.Serialize(new { props, particles, sounds },
-                    new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+                    new JsonSerializerOptions(Gta6ObjectPort.CatalogJson) { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
             Directory.Move(staging, output);
         }
         finally

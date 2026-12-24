@@ -9,12 +9,15 @@ namespace OpenSix.Core.Formats.Gta6;
 public sealed record Gta6ClipSource(string Name, float FramesPerSecond, IReadOnlyList<Gta6AnimationTrack> Tracks, IReadOnlyList<Vector4[]> Values)
 {
     public int FrameCount => Values.Count == 0 ? 0 : Values[0].Length;
+
+    /// <summary>Where the feet come down, written as the clip's foot tags.</summary>
+    public IReadOnlyList<Gta6FootStep> Steps { get; init; } = [];
 }
 
 /// <summary>
 /// Writes a GTA VI clip dictionary (<c>.zcd</c>, resource kind 67) of layered clips that each play one animation of their
 /// own, laid out as the dictionaries the game plays from OpenSix's mods folder: the root, its inline animation dictionary,
-/// the page map, the clip and animation maps and the animation key set, a pool of empty tag and property containers, then
+/// the page map, the clip and animation maps and the animation key set, a pool of tag and property containers, then
 /// each clip with its layer, reference and animation (see <see cref="Gta6ClipDictionary"/> for the structures).
 /// </summary>
 internal static class Gta6ClipDictionaryWriter
@@ -48,7 +51,8 @@ internal static class Gta6ClipDictionaryWriter
         int buckets = BucketCounts.FirstOrDefault(count => count >= 2 * clips.Count, BucketCounts[^1]);
         int root = w.Alloc(0xB0), animationDictionary = w.Alloc(0x70), pageMap = w.Alloc(0x40), dictionaries = w.Alloc(0x10);
         int clipBuckets = w.Alloc(8 * buckets), animationBuckets = w.Alloc(8 * buckets), keyBuckets = w.Alloc(8 * buckets);
-        int pool = w.Alloc(0x60 * clips.Count);
+        int poolSize = clips.Sum(clip => ContainersSize + clip.Steps.Count * StepSize);
+        int pool = w.Alloc(poolSize), containers = pool;
         int nameText = w.Text(name), animationDictionaryText = w.Text(animationDictionaryName);
 
         w.Pointer(root + 0x08, pageMap);
@@ -62,7 +66,7 @@ internal static class Gta6ClipDictionaryWriter
         w.U16(root + 0x7A, 1);
         w.Map(root + 0x80, keyBuckets, buckets, clips.Count);
         w.Pointer(root + 0xA0, pool);
-        w.U32(root + 0xA8, (uint)(0x60 * clips.Count));
+        w.U32(root + 0xA8, (uint)poolSize);
         w.Bytes[pageMap + 8] = 1;
         w.Pointer(dictionaries, animationDictionary);
         w.U32(dictionaries + 8, GtaHash.Joaat(animationDictionaryName));
@@ -84,7 +88,8 @@ internal static class Gta6ClipDictionaryWriter
             uint animationKey = GtaHash.Joaat(animationName);
 
             int clip = w.Alloc(0x90), layer = w.Alloc(0x18), reference = w.Alloc(0x38), animation = w.Alloc(0x70);
-            int tags = pool + 0x60 * i, properties = tags + 0x30;
+            int tags = containers, properties = tags + 0x30;
+            containers += ContainersSize + source.Steps.Count * StepSize;
             string clipName = $"pack:/{source.Name}.clip";
             w.U32(clip + 0x10, 1);
             w.Pointer(clip + 0x18, root);
@@ -104,6 +109,7 @@ internal static class Gta6ClipDictionaryWriter
                 w.Pointer(container + 0x10, clip);
                 w.U32(container + 0x20, 0x30);
             }
+            WriteSteps(w, tags, source.Steps, duration);
             w.Pointer(layer, reference);
             w.U16(layer + 8, 1);
             w.U16(layer + 10, 1);
@@ -147,6 +153,41 @@ internal static class Gta6ClipDictionaryWriter
         }
         byte[] data = w.Finish();
         return (data, FlagsVersion | (ulong)data.Length | SystemPageFlag);
+    }
+
+    // A clip's tag and property containers, and a foot tag with its two attributes, in the pool.
+    const int ContainersSize = 0x60, StepSize = 0x50 + 0x20;
+
+    // Foot tags as the game's clips hold them (see Gta6ClipTag): "Heel" and "Right" flags, in time order, each a moment of the
+    // clip. The signature belongs to the pair of values.
+    static void WriteSteps(Layout w, int container, IReadOnlyList<Gta6FootStep> steps, float duration)
+    {
+        if (steps.Count == 0)
+            return;
+        int items = container + ContainersSize, attributes = items + steps.Count * 0x50;
+        w.U32(container + 0x18, (uint)steps.Count);
+        w.U32(container + 0x1C, (uint)steps.Count);
+        w.U32(container + 0x20, (uint)(items - (container + 0x20)));
+        int index = 0;
+        foreach (var step in steps.OrderBy(step => step.Time))
+        {
+            int item = items + index * 0x50, values = attributes + index * 0x20;
+            w.U32(item + 0x10, 2);
+            w.U32(item + 0x14, 2);
+            w.U32(item + 0x18, (uint)(values - (item + 0x18)));
+            w.U32(item + 0x28, 1);
+            w.Pointer(item + 0x30, container);
+            w.U16(item + 0x38, Gta6ClipTagList.TagKind);
+            w.U16(item + 0x3A, (ushort)index);
+            w.U32(item + 0x3C, step.Right ? 0x8571DE65 : 0xDC113E6A);
+            w.U32(item + 0x40, Gta6FootSteps.TagName);
+            float phase = Math.Clamp(step.Time / duration, 0, 1);
+            w.F32(item + 0x48, phase);
+            w.F32(item + 0x4C, phase);
+            w.Flag(values, Gta6FootSteps.HeelName, true);
+            w.Flag(values + 12, Gta6FootSteps.RightName, step.Right);
+            index++;
+        }
     }
 
     /// <summary>The clip with its tracks in the order the game keeps them: by type, then by id.</summary>
@@ -202,6 +243,15 @@ internal static class Gta6ClipDictionaryWriter
         public void U64(int at, ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(at), value);
         public void F32(int at, float value) => BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(at), value);
         public void Pointer(int at, int target) => U64(at, 0x50000000UL | (uint)target);
+
+        // A simple tag attribute of the bool type.
+        public void Flag(int at, uint name, bool value)
+        {
+            U32(at, name);
+            U16(at + 4, Gta6ClipAttribute.BoolType);
+            U16(at + 6, 0xFFFF);
+            U32(at + 8, value ? 1u : 0);
+        }
 
         // atString in its pointer form: {char* text; u16 length; u16 length + 1}.
         public void AtString(int at, int text, string value)

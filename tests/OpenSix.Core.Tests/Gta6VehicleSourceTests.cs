@@ -64,6 +64,7 @@ public sealed class Gta6VehicleSourceTests
             archive.CreateEntry("M4/readme.txt");
         }
 
+        Assert.Equal("kim4", Gta6VehicleSource.ModelName(zip));
         string folder = Gta6VehicleSource.Prepare(zip, Path.Combine(root, "work"));
 
         var names = Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();

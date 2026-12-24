@@ -28,7 +28,7 @@ public sealed class Gta6PackageException(string message, IReadOnlyList<string> l
 
 /// <summary>
 /// Installs mod packages (<see cref="Gta6ModPackage"/>) into a GTA VI mods folder through the tools each item belongs to, and
-/// takes them out again. Items go in a fixed order (peds, vehicles, animations, replacements, textures, ASI plugins), each
+/// takes them out again. Items go in a fixed order (peds, vehicles, animations, particles, replacements, textures, ASI plugins), each
 /// recorded in <see cref="Gta6ModsPaths.PackageState"/> as it is made; when an item fails or the install is cancelled, the
 /// ones made are taken out in reverse, so a failed install leaves nothing behind. A package whose id is installed already is
 /// an update: the installed version comes out first. The package itself is kept in <see cref="Gta6ModsPaths.PackageFiles"/>.
@@ -219,8 +219,12 @@ public static class Gta6PackageInstaller
                 foreach (var item in items.Cast<Gta6PackageAnimationItem>())
                     InstallAnimation(context, item);
                 break;
+            case "particles":
+                foreach (var item in items.Cast<Gta6PackageParticlesItem>())
+                    InstallParticles(context, item);
+                break;
             case "replace":
-                var names = Rpf9Names.TryLoad(Rpf9Names.DefaultFile);
+                var names = Rpf9Names.Shared();
                 foreach (var item in items.Cast<Gta6PackageReplaceItem>())
                     InstallReplacement(context, item, names);
                 break;
@@ -269,6 +273,20 @@ public static class Gta6PackageInstaller
         var log = Gta6AnimationImporter.Install(context.Mods, context.RequiredKeys, item.Dictionary, context.Package.Read(item.File), item.Flags,
             [.. (item.Clips ?? []).Select(clip => (clip.Clip, clip.Label))], item.Archive);
         context.Record(new Gta6PackageRecord("animation", item.Dictionary));
+        context.SayAll(log);
+    }
+
+    static void InstallParticles(Context context, Gta6PackageParticlesItem item)
+    {
+        context.Say($"Particle dictionary {item.Dictionary}.");
+        var built = Gta6ParticleAddon.Read(context.Package.Read(item.File), item.Flags);
+        if (built.Dictionary != item.Dictionary)
+            throw new InvalidDataException($"{item.File} is the dictionary {built.Dictionary}, not {item.Dictionary}.");
+        var copying = new List<string>();
+        Gta6VehicleInstaller.ModsCopy(context.Game, context.Mods, "data.rpf", copying);
+        context.SayAll(copying);
+        var log = Gta6ParticleInstaller.Install(context.Mods, context.RequiredKeys, built, item.Label ?? item.Dictionary);
+        context.Record(new Gta6PackageRecord("particles", item.Dictionary));
         context.SayAll(log);
     }
 
@@ -408,12 +426,16 @@ public static class Gta6PackageInstaller
                 foreach (string line in Gta6AnimationImporter.Uninstall(modsFolder, Keys(), record.Name))
                     say(line);
                 break;
+            case "particles" when Rpf9Manifest.Find(modsFolder, Gta6ParticleInstaller.GroupPrefix + record.Name) != null:
+                foreach (string line in Gta6ParticleInstaller.Uninstall(modsFolder, Keys(), record.Name))
+                    say(line);
+                break;
             case "replace" when Gta6ModsEdits.Owners(modsFolder).Contains(Owner(id)):
                 Gta6ModsEdits.RemoveOwner(modsFolder, Owner(id), Keys());
                 say("The package's replacements were taken back.");
                 break;
             case "texture":
-                UndoTexture(record, modsFolder, say);
+                UndoTexture(record, gameFolder, modsFolder, say);
                 break;
             case "asi":
                 UndoAsi(record, gameFolder, say);
@@ -421,15 +443,15 @@ public static class Gta6PackageInstaller
         }
     }
 
-    static void UndoTexture(Gta6PackageRecord record, string modsFolder, Action<string> say)
+    static void UndoTexture(Gta6PackageRecord record, string gameFolder, string modsFolder, Action<string> say)
     {
         string copy = Path.Combine(modsFolder, record.File!), backup = Path.Combine(modsFolder, record.Backup!);
-        if (!File.Exists(copy) || !File.Exists(backup))
+        if (!File.Exists(copy))
         {
-            say($"Texture {record.Name} of {record.File}: its copy or saved blocks are gone; nothing to put back.");
+            say($"Texture {record.Name} of {record.File}: its copy is gone; nothing to put back.");
             return;
         }
-        byte[] saved = File.ReadAllBytes(backup);
+        byte[] saved = File.Exists(backup) ? File.ReadAllBytes(backup) : GameBlocks(record, gameFolder);
         if (Hash(ReadRange(copy, record.Offset, saved.Length)) != record.Sha256)
             say($"Texture {record.Name} of {record.File} was changed since the package replaced it: left as it is.");
         else
@@ -439,7 +461,18 @@ public static class Gta6PackageInstaller
             file.Write(saved);
             say($"Texture {record.Name} of {record.File} put back.");
         }
-        File.Delete(backup);
+        if (File.Exists(backup))
+            File.Delete(backup);
+    }
+
+    // The game's own blocks of a replaced texture, for when the saved ones are gone (users delete the backups folder).
+    static byte[] GameBlocks(Gta6PackageRecord record, string gameFolder)
+    {
+        string source = Path.Combine(gameFolder, record.File!);
+        var (offset, length) = Gta6TexturePack.Open(source).StoredRange(Convert.ToUInt64(record.Name, 16));
+        if (offset != record.Offset)
+            throw new InvalidOperationException($"its saved blocks are gone, and the game's {record.File} has it in another place (after a game update?).");
+        return ReadRange(source, offset, length);
     }
 
     static void UndoAsi(Gta6PackageRecord record, string gameFolder, Action<string> say)
@@ -500,6 +533,7 @@ public static class Gta6PackageInstaller
     {
         readonly string id = IdOf(package.Manifest);
         readonly HashSet<string> copies = new(StringComparer.OrdinalIgnoreCase);
+        readonly List<string> pedFiles = [];
 
         bool OldMade(string type, string name) => old?.Records.Any(r => r.Type == type && string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
 
@@ -509,10 +543,11 @@ public static class Gta6PackageInstaller
             var peds = Gta6AddonInstaller.Load(mods).Packs;
             foreach (var item in items.OfType<Gta6PackagePedItem>())
             {
-                using var pack = Gta6ModelPack.Open(package.Extract(item.File));
+                string file = package.Extract(item.File);
+                using var pack = Gta6ModelPack.Open(file);
                 if (peds.Any(p => p.Name == pack.Manifest.Name) && !OldMade("ped", pack.Manifest.Name))
                     warnings.Add($"A ped named {pack.Manifest.Name} is installed already: the package's takes its place, and uninstalling the package takes it out.");
-                Copy("packs.rpf");
+                pedFiles.Add(file);
             }
             CheckVehicles(items.OfType<Gta6PackageVehicleItem>());
             foreach (var item in items.OfType<Gta6PackageAnimationItem>())
@@ -521,7 +556,13 @@ public static class Gta6PackageInstaller
                     warnings.Add($"An animation dictionary named {item.Dictionary} is installed already: the package's takes its place.");
                 Copy("anim.rpf");
             }
-            var names = items.Any(item => item is Gta6PackageReplaceItem) ? Rpf9Names.TryLoad(Rpf9Names.DefaultFile) : null;
+            foreach (var item in items.OfType<Gta6PackageParticlesItem>())
+            {
+                if (Rpf9Manifest.Find(mods, Gta6ParticleInstaller.GroupPrefix + item.Dictionary) != null && !OldMade("particles", item.Dictionary))
+                    warnings.Add($"A particle dictionary named {item.Dictionary} is installed already: the package's takes its place, and uninstalling the package takes it out.");
+                Copy("data.rpf");
+            }
+            var names = items.Any(item => item is Gta6PackageReplaceItem) ? Rpf9Names.Shared() : null;
             foreach (var item in items.OfType<Gta6PackageReplaceItem>())
                 CheckReplacement(item, names);
             foreach (var item in items.OfType<Gta6PackageTextureItem>())
@@ -618,13 +659,15 @@ public static class Gta6PackageInstaller
         // The archive copies the install makes (levels.rpf alone is about 75 GB).
         void CheckSpace()
         {
-            if (copies.Count == 0)
-                return;
-            long needed = copies.Sum(relative => new FileInfo(Path.Combine(game, relative)).Length);
-            string size = needed >= 1L << 30 ? $"{needed / (double)(1L << 30):N1} GB" : $"{Math.Max(1, needed >> 20):N0} MB";
-            warnings.Add($"It copies {string.Join(", ", copies)} into the mods folder first ({size}; the game's own stay as they are).");
-            if (Path.GetPathRoot(Path.GetFullPath(mods)) is { Length: > 0 } drive && new DriveInfo(drive).AvailableFreeSpace < needed + (1L << 30))
-                problems.Add($"The mods folder's drive has no room for those copies ({size}).");
+            var peds = pedFiles.Count > 0 ? Gta6AddonInstaller.Need(game, mods, pedFiles) : new Gta6SpaceNeed([]);
+            var all = peds.Copies.UnionBy(Gta6ModsWriter.Missing(game, mods, copies), copy => copy.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            // With copies to make, 1 GB to spare in all.
+            var need = new Gta6SpaceNeed(all, all.Count > 0 ? Math.Max(peds.Working, 768L << 20) : peds.Working);
+            if (need.Copies.Count > 0)
+                warnings.Add($"It copies {string.Join(", ", need.Copies.Select(copy => copy.Name))} into the mods folder first " +
+                    $"({Gta6ModsWriter.Size(need.Copies.Sum(copy => copy.Length))}; the game's own stay as they are).");
+            if (Gta6ModsWriter.NoRoom(mods, need) is { } problem)
+                problems.Add(problem);
         }
     }
 

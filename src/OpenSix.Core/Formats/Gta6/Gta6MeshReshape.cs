@@ -390,7 +390,7 @@ public static class Gta6MeshReshape
             return word;
         if ((word & 0x8000_0000) != 0)
         {
-            var normal = Vector3.Transform(FromOctahedral(Signed10(word), Signed10(word >> 10)), turn);
+            var normal = Vector3.Transform(UnpackNormal(word), turn);
             var (x, y) = ToOctahedral(normal);
             return (word & 0xFFF0_0000) | Unorm(x, 1023) | Unorm(y, 1023) << 10;
         }
@@ -400,6 +400,9 @@ public static class Gta6MeshReshape
         var (tx, ty) = ToOctahedral(t);
         return (word & 0xC000_0000) | Unorm(nx, 255) | Unorm(ny, 255) << 8 | Unorm(tx, 127) << 16 | Unorm(ty, 127) << 23;
     }
+
+    /// <summary>The normal in the low 20 bits of a format 41 value with bit 31 set.</summary>
+    internal static Vector3 UnpackNormal(uint word) => FromOctahedral(Signed10(word), Signed10(word >> 10));
 
     static float Signed(uint value, uint max) => value / (float)max * 2 - 1;
 

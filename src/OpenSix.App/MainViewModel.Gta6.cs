@@ -36,12 +36,36 @@ public sealed partial class MainViewModel
         new Tools.AnimationImportWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
     }
 
+    /// <summary>Tools > Animation Builder: an animation posed by hand on Jason or Lucia, then installed.</summary>
+    void ShowAnimationBuilder()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
+            return;
+        new Tools.AnimationBuilderWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
+    }
+
+    /// <summary>Tools > Particle Builder: a particle effect made from one of the game's, then installed.</summary>
+    void ShowParticleBuilder()
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
+            return;
+        new Tools.ParticleBuilderWindow(game.Folder, keys) { Owner = Application.Current.MainWindow }.Show();
+    }
+
     /// <summary>Tools > Port Vehicle: a GTA V vehicle as a GTA VI addon, previewed, then installed.</summary>
     void ShowVehiclePorter()
     {
         if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
             return;
         new Tools.VehiclePortWindow(game.Folder, keys, settings, pack => ShowPackageBuilder(pack)) { Owner = Application.Current.MainWindow }.Show();
+    }
+
+    /// <summary>Tools > Port Outfit, Port Weapon and Port Prop: a GTA V mod of that kind, ported on trial, then installed.</summary>
+    void ShowModPorter(object? kind)
+    {
+        if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
+            return;
+        new Tools.PortWindow(game.Folder, keys, settings, (Core.Formats.Gta6.Port.Gta6PortKind)kind!) { Owner = Application.Current.MainWindow }.Show();
     }
 
     /// <summary>Tools > Addon Sounds: new wave banks registered and the Sounds REL naming them made playable.</summary>

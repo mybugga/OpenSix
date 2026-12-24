@@ -27,7 +27,7 @@ public partial class AnimationImportWindow : Window
     readonly Dictionary<bool, Gta6Ped> peds = [];
     Built? built;
 
-    sealed record Built(string Dictionary, byte[] Data, ulong Flags, IReadOnlyList<Gta6ImportedClip> Clips, Gta6ClipDictionary Clip, bool Female);
+    sealed record Built(BuiltClipDictionary Dictionary, Gta6ClipDictionary Clip, bool Female);
 
     public AnimationImportWindow(string gameFolder, Rpf9Keys keys, AppSettings settings)
     {
@@ -135,7 +135,7 @@ public partial class AnimationImportWindow : Window
             return;
         }
         bool female = PedBox.SelectedIndex == 1;
-        var options = new Gta6RetargetOptions(fps, InPlaceBox.IsChecked == true, RestFramesBox.IsChecked == true);
+        var options = new Gta6RetargetOptions(fps, InPlaceBox.IsChecked == true, RestFramesBox.IsChecked == true) { FootSteps = FootStepsBox.IsChecked == true };
         string? blender = BlenderBox.Text.Trim() is { Length: > 0 } path ? path : null;
         string clipPrefix = ClipPrefixBox.Text.Trim(), gtav = GtavBox.Text.Trim();
         Built? result = null;
@@ -154,7 +154,7 @@ public partial class AnimationImportWindow : Window
                 if (clip.Mapped < 12)
                     job.Write($"  few bones matched; not recognised: {string.Join(", ", clip.Unmapped.Take(16))}");
             }
-            result = new Built(dictionary, data, flags, clips, Gta6ClipDictionary.Load(data, flags), female);
+            result = new Built(new BuiltClipDictionary(dictionary, data, flags, clips), Gta6ClipDictionary.Load(data, flags), female);
         });
         if (result == null)
             return;
@@ -183,10 +183,11 @@ public partial class AnimationImportWindow : Window
         var model = MainViewModel.Gta6AnimationModel(Ped(result.Female), result.Female ? "Lucia" : "Jason", null);
         Preview.ShowModel(model);
         PreviewPlaceholder.Visibility = Visibility.Collapsed;
-        Clips.ItemsSource = result.Clips;
-        Clips.SelectedIndex = result.Clips.Count > 0 ? 0 : -1;
+        var (name, data, _, clips) = result.Dictionary;
+        Clips.ItemsSource = clips;
+        Clips.SelectedIndex = clips.Count > 0 ? 0 : -1;
         InstallButton.IsEnabled = SaveButton.IsEnabled = true;
-        Status.Text = $"{result.Dictionary}: {result.Clips.Count} clip(s), {result.Data.Length:N0} bytes. Pick a clip to preview it, then Install to mods.";
+        Status.Text = $"{name}: {clips.Count} clip(s), {data.Length:N0} bytes. Pick a clip to preview it, then Install to mods.";
     }
 
     void Clips_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -205,7 +206,7 @@ public partial class AnimationImportWindow : Window
         var tracks = Gta6ClipMatch.Bind(motion, model.Skeleton);
         var fit = Gta6ClipMatch.Fit(clip, model.Skeleton);
         float duration = clip.Duration;
-        Preview.SetMotion(tracks.Count == 0 ? null : (elapsed, pose) => Gta6ClipMatch.Sample(motion, tracks, Math.Clamp(elapsed, 0, duration), pose), duration);
+        Preview.SetMotion(tracks.Count == 0 ? null : (elapsed, pose) => Gta6MoverTravel.Sample(motion, tracks, Math.Clamp(elapsed, 0, duration), pose), duration);
         Transport.SetTimeline(clip.Name, AnimationTimeline.FromKeyFrames(duration, Math.Max(1, clip.FrameCount)));
         Transport.IsEnabled = tracks.Count > 0;
         PreviewStatus.Text = tracks.Count == 0
@@ -219,35 +220,17 @@ public partial class AnimationImportWindow : Window
 
     async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (built is not { } result)
-            return;
-        string mods = ModsBox.Text, anim = Path.Combine(mods, "anim.rpf");
-        if (!File.Exists(anim) && AppMessageBox.Show(this,
-                $"The mods folder has no copy of anim.rpf yet. Copy the game's (about {new FileInfo(Path.Combine(gameFolder, "anim.rpf")).Length / (double)(1L << 30):N1} GB) " +
-                "into it now? The game's own file stays as it is.", Title, MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+        if (built is not { Dictionary: var result } || !ClipDictionaryOutput.ConfirmCopy(this, gameFolder))
             return;
         var catalog = Gta6AnimationImporter.Catalog(result.Clips, LabelPrefixBox.Text, ClipPrefixBox.Text.Trim());
-        await job.Run($"Installing {result.Dictionary}", async (progress, cancellation) =>
-        {
-            if (!File.Exists(anim))
-                await Task.Run(() => new ModsFolder(gameFolder).CopyToMods("anim.rpf",
-                    new Progress<double>(fraction => progress.Report(new("Copying anim.rpf into the mods folder", fraction))), cancellation), cancellation);
-            progress.Report(new($"Adding {result.Dictionary} to anim.rpf", 0.9));
-            job.WriteAll(await Task.Run(() => Gta6AnimationImporter.Install(mods, keys, result.Dictionary, result.Data, result.Flags, catalog), cancellation));
-            job.Write("Restart the game to load it.");
-        });
+        await job.Run($"Installing {result.Name}", (progress, cancellation) =>
+            ClipDictionaryOutput.Install(job, gameFolder, keys, result, catalog, progress, cancellation));
     }
 
     void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (built is not { } result)
-            return;
-        var dialog = new SaveFileDialog { Title = "Save the clip dictionary", FileName = result.Dictionary + ".zcd", Filter = "GTA VI clip dictionary (*.zcd)|*.zcd" };
-        if (dialog.ShowDialog(this) != true)
-            return;
-        File.WriteAllBytes(dialog.FileName, result.Data);
-        job.Write($"Wrote {dialog.FileName} ({result.Data.Length:N0} bytes, page flags {result.Flags:X16}).");
-        Status.Text = $"Saved {Path.GetFileName(dialog.FileName)}.";
+        if (built is { Dictionary: var result } && ClipDictionaryOutput.Save(this, job, result) is { } saved)
+            Status.Text = $"Saved {saved}.";
     }
 
     // ------------------------------------------------------------------ window

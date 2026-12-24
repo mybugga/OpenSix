@@ -67,6 +67,11 @@ public static class Gta6GeometryWriter
         public required byte[] Weights { get; init; }
         public required Dictionary<int, byte[]> Raw { get; init; }
         public required ushort[] Indices { get; init; }
+        /// <summary>
+        /// Store the tangent frames as the game's own clothes have them: normals in the finer layout, and the handedness
+        /// bits its way round. Without it they are the other way round, and relief is lit from the wrong side.
+        /// </summary>
+        public bool GameFrames { get; init; }
         public int VertexCount => Positions.Length;
     }
 
@@ -144,7 +149,7 @@ public static class Gta6GeometryWriter
                 WriteNormals(stream, element, mesh);
             else if (IsTangent(element))
                 for (int i = 0; i < count; i++)
-                    BinaryPrimitives.WriteUInt32LittleEndian(stream[(i * element.Stride)..], PackUnorm10(mesh.Tangents[i]));
+                    BinaryPrimitives.WriteUInt32LittleEndian(stream[(i * element.Stride)..], PackUnorm10(mesh.GameFrames ? mesh.Tangents[i] with { W = -mesh.Tangents[i].W } : mesh.Tangents[i]));
             else if (element.Slot is WeightSlot or WeightSlot + 1)
                 WriteWeights(stream, element, mesh, element.Slot - WeightSlot);
             else if (element.Slot is IndexSlot or IndexSlot + 1)
@@ -198,7 +203,7 @@ public static class Gta6GeometryWriter
 
     // Normals (format 41) in the layout with bit 31 clear: an 8-bit octahedral normal (bits 0-15), the tangent as a 7-bit
     // octahedral pair (bits 16-29), and bit 30 set when the tangent frame is mirrored (as the game's vertices have it
-    // whenever the tangent streams' 2-bit w is 0).
+    // whenever the tangent streams' 2-bit w is 0); with GameFrames in the layout with bit 31 set.
     static void WriteNormals(Span<byte> stream, Element element, Mesh mesh)
     {
         for (int i = 0; i < mesh.VertexCount; i++)
@@ -207,6 +212,9 @@ public static class Gta6GeometryWriter
             var normal = mesh.Normals[i];
             switch (element.Format)
             {
+                case PackedNormal when mesh.GameFrames:
+                    BinaryPrimitives.WriteUInt32LittleEndian(value, PackFrame(normal, mesh.Tangents[i]));
+                    break;
                 case PackedNormal:
                     var (nx, ny) = Octahedral(normal);
                     var tangent = mesh.Tangents[i];
@@ -224,6 +232,26 @@ public static class Gta6GeometryWriter
                     throw new InvalidDataException($"The template geometry's normals use an unknown format ({element.Format}).");
             }
         }
+    }
+
+    // Bit 31 set: a 10-bit octahedral normal (bits 0-19), the tangent as an angle round it (bits 20-29, the whole turn in
+    // 1023 steps) and bit 30 set for a handedness of +1. The angle counts from the first of two axes made from the normal as
+    // it is stored (Duff et al., "Building an Orthonormal Basis, Revisited"), away from the second.
+    internal static uint PackFrame(Vector3 normal, Vector4 tangent)
+    {
+        var (x, y) = Octahedral(normal);
+        uint word = Unorm(x, 1023) | Unorm(y, 1023) << 10;
+        var (first, second) = FrameAxes(Gta6MeshReshape.UnpackNormal(word));
+        var direction = new Vector3(tangent.X, tangent.Y, tangent.Z);
+        float turn = MathF.Atan2(-Vector3.Dot(direction, second), Vector3.Dot(direction, first)) / MathF.Tau;
+        uint angle = (uint)MathF.Round((turn < 0 ? turn + 1 : turn) * 1023);
+        return word | angle << 20 | (tangent.W < 0 ? 0 : 1u << 30) | 1u << 31;
+    }
+
+    internal static (Vector3 First, Vector3 Second) FrameAxes(Vector3 normal)
+    {
+        float sign = normal.Z >= 0 ? 1 : -1, a = -1 / (sign + normal.Z), b = normal.X * normal.Y * a;
+        return (new(1 + sign * normal.X * normal.X * a, sign * b, -sign * normal.X), new(b, sign + normal.Y * normal.Y * a, -normal.Y));
     }
 
     static (float X, float Y) Octahedral(Vector3 value)

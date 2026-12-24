@@ -21,7 +21,7 @@ off (or no `console.ini`), the plugin adds nothing to the game and hooks nothing
 - The key, or **Esc**, opens and closes it. While it is open, the game doesn't react to what you type.
 - **Enter** runs the line. Several commands go on one line with `;` between them: `time 22; weather rain`.
 - Hints show under the line as you type: the commands that match, then the one you're typing and the names it takes.
-- **Tab** completes the word you're typing: command names, then vehicle, ped and prop names, weapons, keys, weather.
+- **Tab** completes the word you're typing: command names, then vehicle, ped and prop names, weapons, particle effects, keys, weather.
   Press it again to list every choice.
 - **Up** and **Down** bring back earlier lines (the last 100 are kept between games). **PageUp** and **PageDown** scroll.
 - `help` lists the commands by group; `help <command>` says how to use one, `help all` lists everything.
@@ -30,12 +30,12 @@ off (or no `console.ini`), the plugin adds nothing to the game and hooks nothing
 
 | Group | Commands |
 |---|---|
-| Spawn | `spawn <model>` (whatever kind the model is), `veh <model>` (and puts you in it), `car`, `ped <model>`, `obj <model>`, `dv` (deletes the vehicle you're in, or the last thing you spawned), `clearspawned` |
-| Player | `weapon <name>`, `setmodel <ped>` (alone: back to yourself), `god [on/off]`, `heal`, `noclip [on/off]`, `tp <x> <y> <z>`, `tp wp` (to the waypoint), `pos` (prints and copies where you are) |
-| Vehicle | `fix`, `lights <on/off/game>`, `extra <number> <on/off>` |
+| Spawn | `spawn <model>` (whatever kind the model is; an object stands still, as with `obj`), `veh <model> [empty]` (and puts you in it; `empty` leaves you outside), `car`, `ped <model>`, `obj <model> [loose]` (stands still; `loose` lets it fall and be pushed), `dv` (deletes the vehicle you're in, or the last thing you spawned; the game may bring back one that wasn't spawned from the console, such as a car from traffic, and one you registered at a Pay 'n' Spray), `clearspawned` |
+| Player | `weapon <name>`, `setmodel <ped>` (alone: back to yourself), `wear <clothes>` (addon clothes, or a kit as `0x...`; `wear off`: what you wore before; `wear list`: which clothes you have on; loading a save takes them off, so put them on again then), `god [on/off]`, `heal`, `noclip [on/off]`, `tp <x> <y> <z>`, `tp wp` (to the waypoint), `pos` (prints and copies where you are) |
+| Vehicle | `fix`, `lights <on/off/game>`, `extra <number> <on/off>`, `door <number>` (opens one, from 0; `door all`, `door shut`) |
 | World | `time <hour> [minute]`, `freezetime [on/off]`, `weather <name>`, `freezeweather [on/off]` |
 | Models | `model <name>` (is it in the game, what kind, which addon), `info` (what you aim at, or the vehicle you're in), `hash <name>` |
-| Testing | `anim <dictionary> <clip> [loop]`, `stopanim`, `sound <event> <soundset>`: try out what you installed |
+| Testing | `anim <dictionary> <clip> [loop]`, `stopanim`, `sound <event> <soundset>`, `particle <dictionary> <effect> [scale]` (on the ground in front of you; `particle loop <dictionary> <effect>` keeps one going until `particle stop`; `particle list [text]` finds names): try out what you installed; `seat` (where you, the seat and the wheel are in a vehicle) |
 | Loader | `mods` (what the mods folder adds), `status` (what the plugin reported, and whether game commands can run now), `log [filter]`, `openlog` |
 | Console | `bind <key> "<commands>"`, `unbind <key>`, `binds`, `alias <name> "<commands>"`, `exec <file>`, `history`, `echo`, `clear` |
 
@@ -48,7 +48,7 @@ screens); `status` says why when they can't.
 
 ## Binds and command files
 
-`bind F5 "veh sierra25"` runs that line whenever you press F5 with the console closed. Binds are kept in
+`bind F5 "veh my_car"` runs that line whenever you press F5 with the console closed. Binds are kept in
 `mods\opensix\console\binds.cfg`. `exec <file>` runs a file of commands from the same folder, one per line (`#` starts a
 comment), and `autoexec.cfg` there runs once each game, as soon as you're in the world.
 

@@ -4,6 +4,7 @@
         Language="{DynamicResource Ui.Culture}"
         xmlns:b="clr-namespace:OpenSix.App.Browsing"
         xmlns:inf="clr-namespace:OpenSix.App.Infrastructure"
+        xmlns:port="clr-namespace:OpenSix.Core.Formats.Gta6.Port;assembly=OpenSix.Core"
         Title="{Binding WindowTitle}" Width="1120" Height="700" MinWidth="640" MinHeight="360"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="12"
         Background="Transparent" StateChanged="Window_StateChanged">
@@ -538,7 +539,17 @@
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="{DynamicResource Ui.Main.PortVehicle}" Command="{Binding PortVehicleCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.PortOutfit}" Command="{Binding PortModCommand}" CommandParameter="{x:Static port:Gta6PortKind.Clothing}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.PortWeapon}" Command="{Binding PortModCommand}" CommandParameter="{x:Static port:Gta6PortKind.Weapon}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.PortObject}" Command="{Binding PortModCommand}" CommandParameter="{x:Static port:Gta6PortKind.Object}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="{DynamicResource Ui.Main.ImportAnimations}" Command="{Binding ImportAnimationsCommand}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.AnimationBuilder}" Command="{Binding AnimationBuilderCommand}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.ParticleBuilder}" Command="{Binding ParticleBuilderCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="{DynamicResource Ui.Main.AddonSounds}" Command="{Binding AddonSoundsCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>

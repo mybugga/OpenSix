@@ -13,8 +13,13 @@ public static class AppDataFolder
     /// </summary>
     public const string OverrideVariable = "OPENSIX_DATA_FOLDER";
 
-    public static string Path { get; } = Environment.GetEnvironmentVariable(OverrideVariable) is { Length: > 0 } folder
-        ? System.IO.Path.GetFullPath(folder)
+    public static string Path => Instead.Value ?? folder;
+
+    /// <summary>Another folder for a test and all it starts, beside others that use this one.</summary>
+    internal static readonly AsyncLocal<string?> Instead = new();
+
+    static readonly string folder = Environment.GetEnvironmentVariable(OverrideVariable) is { Length: > 0 } named
+        ? System.IO.Path.GetFullPath(named)
         : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSix");
 
     static bool Overridden => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(OverrideVariable));

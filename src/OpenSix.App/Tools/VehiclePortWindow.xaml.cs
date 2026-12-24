@@ -18,7 +18,7 @@ namespace OpenSix.App.Tools;
 
 /// <summary>
 /// Ports a GTA V vehicle to GTA VI as an addon on the donor that fits it best (<see cref="Gta6VehiclePort"/>, the same as
-/// <c>opensix gta6 vehicle-port</c>), shows the built body, and installs or uninstalls vehicle packs in the mods folder
+/// <c>opensix gta6 vehicle-port</c>), shows its steps as it goes and the built body, and installs or uninstalls vehicle packs in the mods folder
 /// (<see cref="Gta6VehicleInstaller"/>).
 /// </summary>
 public partial class VehiclePortWindow : Window
@@ -45,6 +45,13 @@ public partial class VehiclePortWindow : Window
         mods = Path.Combine(gameFolder, ModsFolder.FolderName);
         job = new ToolJob(this, Status, Progress, Log, LogToggle, SetBusy);
         Preview.ApplySettings(settings);
+        StepsPreview.ApplySettings(settings, alphaShows: true);
+        StepsPreview.Say = Say;
+        StepsPreview.Started += () =>
+        {
+            Views.Visibility = Visibility.Visible;
+            StepsView.IsChecked = true;
+        };
         foreach (string found in BlenderRunner.Find())
             BlenderBox.Items.Add(found);
         BlenderBox.Text = BlenderRunner.Resolve(settings.BlenderPath) ?? BlenderRunner.Find().FirstOrDefault() ?? "";
@@ -59,7 +66,7 @@ public partial class VehiclePortWindow : Window
         Status.Text = "Port and preview builds the vehicle pack; nothing is installed until you choose Install to mods.";
     }
 
-    // The name follows the model's own (<model>_hi.yft gives <model>, also inside a dlc.rpf or .zip) until the user types another.
+    // The name follows the model's own (<model>_hi.yft gives <model>, also inside a dlc.rpf, .zip, .rar or .7z) until the user types another.
     void Source_TextChanged(object sender, TextChangedEventArgs e)
     {
         string? name = null;
@@ -79,7 +86,7 @@ public partial class VehiclePortWindow : Window
 
     void BrowseFile_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Choose the GTA V vehicle", Filter = "GTA V vehicle (*.yft, dlc.rpf, *.zip)|*.yft;*.rpf;*.zip|All files (*.*)|*.*" };
+        var dialog = new OpenFileDialog { Title = "Choose the GTA V vehicle", Filter = "GTA V vehicle (*.yft, dlc.rpf, *.zip, *.rar, *.7z)|*.yft;*.rpf;*.zip;*.rar;*.7z;*.oiv|All files (*.*)|*.*" };
         if (dialog.ShowDialog(this) == true)
             SetSource(dialog.FileName);
     }
@@ -130,9 +137,18 @@ public partial class VehiclePortWindow : Window
         string? displayName = DisplayNameBox.Text.Trim() is { Length: > 0 } shown ? shown : null, make = MakeBox.Text.Trim() is { Length: > 0 } m ? m : null;
         string work = Path.Combine(Core.AppDataFolder.Path, "port", "vehicles", name);
         string? result = null;
+        BodyView.IsChecked = true;
+        Views.Visibility = Visibility.Collapsed;
+        var tell = StepsPreview.Begin();
+        var gtavKeys = GtavKeys();
+        // (With an earlier export the port waits for nothing before it builds: not on the interface thread, which shows its steps.)
         await job.Run($"Porting {name}", async (_, cancellation) =>
-            result = await Gta6VehiclePort.PortAsync(source, name, gameFolder, keys, blender, work, donor, job.Write, cancellation,
-                displayName: displayName, makeName: make, gtavKeys: GtavKeys()));
+            result = await Task.Run(() => Gta6VehiclePort.PortAsync(source, name, gameFolder, keys, blender, work, donor, job.Write, cancellation,
+                displayName: displayName, makeName: make, gtavKeys: gtavKeys, takenDonors: Gta6VehicleInstaller.TakenDonors(mods, name), watch: stage =>
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    tell(stage);
+                }), cancellation));
         if (result == null)
             return;
         if (settings.BlenderPath != blender)
@@ -144,6 +160,17 @@ public partial class VehiclePortWindow : Window
         InstallButton.IsEnabled = SavePackButton.IsEnabled = AddToPackageButton.IsEnabled = true;
         ShowPack(result);
         Status.Text = $"{name} is built ({Path.GetFileName(result)}). Check it in the preview, then Install to mods.";
+    }
+
+    // A text of the steps: the vehicles' own, or the one all ports share.
+    static string Say(string key, object[] values) =>
+        string.Format((Application.Current.TryFindResource($"Ui.Port.Vehicle.{key}") ?? Application.Current.TryFindResource($"Ui.Port.{key}")) as string ?? key, values);
+
+    void View_Changed(object sender, RoutedEventArgs e)
+    {
+        bool steps = StepsView.IsChecked == true;
+        StepsPreview.Visibility = steps ? Visibility.Visible : Visibility.Collapsed;
+        BodyPreview.Visibility = steps ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // The pack's high-detail body as it stands, in the textures the game's texture database holds for it. Nothing bends a
@@ -243,7 +270,10 @@ public partial class VehiclePortWindow : Window
     {
         UninstallButton.IsEnabled = Installed.SelectedItem != null && !job.IsRunning;
         if (Installed.SelectedItem is Gta6InstalledVehicle vehicle && Path.Combine(mods, vehicle.File) is var file && File.Exists(file))
+        {
+            BodyView.IsChecked = true;
             ShowPack(file);
+        }
     }
 
     void SavePack_Click(object sender, RoutedEventArgs e)
@@ -286,7 +316,11 @@ public partial class VehiclePortWindow : Window
 
     void LogToggle_Changed(object sender, RoutedEventArgs e) => job.ShowLog();
 
-    void Cancel_Click(object sender, RoutedEventArgs e) => job.Cancel();
+    void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        CancelButton.IsEnabled = false;
+        job.Cancel();
+    }
 
     void Close_Click(object sender, RoutedEventArgs e) => Close();
 

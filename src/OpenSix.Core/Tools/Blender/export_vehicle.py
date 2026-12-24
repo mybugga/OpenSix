@@ -165,8 +165,10 @@ def is_decal(material):
 # least a fifth of it black) over partly clear pixels, which GTA V blends over what lies behind it. The Tecnomar 63's
 # lightmap, lightmap2 and lightmap3 (vehicle_lightsemissive on its light bone: planes up to 21 m long, faint at their
 # edges) were drawn solid and lit by GTA VI's lamp program, as streaks of light off the hull (2026-12-20). They are left
-# out. Not a lamp's own map (kim4's light4, emis 3: bright), gauges' backlight (the 379's gauges_emissive: dim, but
-# nowhere black) or lit windows on a map clear all over (the 747's mid_windows: alpha 0, black but for the windows).
+# out. Not a lamp's own map (kim4's light4, emis 3: bright) or gauges' backlight (the 379's gauges_emissive: dim, but
+# nowhere black). Nor are windows lit at night drawn, on a map clear all over and black but for them (the 747's
+# front_windows, mid_windows and rear_windows, alpha under 0.02): GTA V adds their light over the windows its livery
+# has, and solid they stood through the livery as black patches across the airline's name (2026-12-21).
 glow_cache = {}
 
 
@@ -178,8 +180,11 @@ def is_glow_plane(material):
         image = diffuse.image if diffuse is not None else None
         pixels = sample(image) if image is not None and image.size[0] > 0 else None
         brightness = pixels[:, :3].max(axis=1) if pixels is not None else None
-        glow_cache[material.name] = (pixels is not None and float((brightness > 0.25).mean()) < 0.01
-                                     and float((brightness < 0.05).mean()) > 0.2 and 0.01 < float(pixels[:, 3].mean()) < 0.9)
+        if pixels is not None:
+            bright, dark, alpha = float((brightness > 0.25).mean()), float((brightness < 0.05).mean()), float(pixels[:, 3].mean())
+            glow_cache[material.name] = bright < 0.01 and dark > 0.2 and 0.01 < alpha < 0.9 or dark > 0.9 and alpha <= 0.01
+        else:
+            glow_cache[material.name] = False
         if glow_cache[material.name]:
             print("GLOW_PLANE", repr(material.name))
     return glow_cache[material.name]
@@ -282,6 +287,8 @@ if textures_folder:
                 fallback += 1
     print("TEXTURE_FALLBACK", fallback, "loaded from", textures_folder)
 linked = 0
+# What the materials name and none of the files hold: {material: [(texture, whether it is its colour map)]}.
+missing = {}
 for material in bpy.data.materials:
     if not material.use_nodes:
         continue
@@ -289,6 +296,8 @@ for material in bpy.data.materials:
         if node.type == "TEX_IMAGE" and node.image is not None and node.image.size[0] == 0 and key(node.image.name) in known:
             node.image = known[key(node.image.name)]
             linked += 1
+        elif node.type == "TEX_IMAGE" and node.image is not None and node.image.size[0] == 0:
+            missing.setdefault(material.name, []).append((key(node.image.name), node.name in ("DiffuseSampler", "DiffuseSampler2")))
 print("TEXTURES", len(known), "loaded,", linked, "material slots linked")
 
 import re
@@ -1741,8 +1750,16 @@ for obj in bpy.data.objects:
 
 with open(stem + ".bin", "wb") as f:
     f.write(blob)
+used = {p["material"] for p in parts}
+absent = {}
+for material, names in missing.items():
+    if material in used:
+        for name, colour in names:
+            absent[name] = absent.get(name, False) or colour
+if absent:
+    print("TEXTURES_MISSING", ", ".join(f"{name}{' (colour)' if colour else ''}" for name, colour in sorted(absent.items())))
 with open(stem + ".json", "w", encoding="utf-8") as f:
     json.dump({"source": source, "wheels": wheels, "atlas": os.path.basename(stem) + "_atlas.bgra" if textured else None,
                "decals": os.path.basename(stem) + "_decals.bgra" if decals else None, "tiles": tile_list, "bones": bones, "axes": axes, "parents": parents, "sliding": sliding, "hinges": hinges,
-               "looks": material_looks, "parts": parts}, f, indent=1)
+               "looks": material_looks, "missing": absent, "parts": parts}, f, indent=1)
 print("EXPORT_OK", len(parts), "parts", sum(p["indices"] for p in parts) // 3, "triangles")

@@ -37,6 +37,11 @@ public sealed class Gta6PsoNames
             }
     }
 
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Rpf9Names, Gta6PsoNames> shared = [];
+
+    /// <summary>The default names with the paths of <see cref="Rpf9Names.Shared"/>, made once for as long as that list is held.</summary>
+    public static Gta6PsoNames Shared() => shared.GetValue(Rpf9Names.Shared(), paths => new Gta6PsoNames(MetaNames.LoadDefault(), paths.Paths));
+
     void Add(string name, HashSet<string> seen)
     {
         if (!seen.Add(name))

@@ -473,7 +473,7 @@ public static class Gta6ModelPort
         if (hiddenTargets.Count > 0 && chosen.Count > 0)
             groups.AddRange(hiddenTargets.Select(t => (t, new List<Gta6PortPart> { new() { Drawable = HiddenPart, Enabled = true, Targets = [t] } })));
         int total = groups.Count, done = 0;
-        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys, Rpf9Names.Shared());
 
         void AddTexture(string name, byte[] bgra, int width, int height, bool normal, string archive)
         {
@@ -755,7 +755,7 @@ public static class Gta6ModelPort
     }
 
     // Halves a texture until its larger side is at most maxSize.
-    static (byte[] Bgra, int Width, int Height) Fit(byte[] bgra, int width, int height, int maxSize)
+    internal static (byte[] Bgra, int Width, int Height) Fit(byte[] bgra, int width, int height, int maxSize)
     {
         while (maxSize > 0 && Math.Max(width, height) > maxSize && width > 1 && height > 1)
         {
@@ -772,7 +772,7 @@ public static class Gta6ModelPort
     }
 
     // The average colour (0xAABBGGRR) the texture registry records.
-    static uint Average(byte[] bgra)
+    internal static uint Average(byte[] bgra)
     {
         long b = 0, g = 0, r = 0;
         for (int i = 0; i < bgra.Length; i += 4)

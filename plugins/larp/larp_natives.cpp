@@ -236,12 +236,8 @@ bool FindThreadTable()
 
 ScriptContext** ContextSlot()
 {
-    if (!g_tlsHolder)
-        return nullptr;
-    auto** tls = reinterpret_cast<uint8_t**>(__readgsqword(0x58));
-    if (!tls || !tls[g_tlsSlot])
-        return nullptr;
-    return reinterpret_cast<ScriptContext**>(tls[g_tlsSlot] + g_tlsHolder);
+    uint8_t* data = GameThreadData();
+    return data ? reinterpret_cast<ScriptContext**>(data + g_tlsHolder) : nullptr;
 }
 
 bool InImage(const void* address)
@@ -377,6 +373,12 @@ size_t GameSize()
     return g_size;
 }
 
+uint8_t* GameThreadData()
+{
+    auto** tls = reinterpret_cast<uint8_t**>(__readgsqword(0x58));
+    return g_tlsHolder && tls ? tls[g_tlsSlot] : nullptr;
+}
+
 uint8_t* ScanImage(const char* pattern)
 {
     std::vector<int> bytes;
@@ -390,6 +392,24 @@ uint8_t* RipTarget(const uint8_t* at, int instructionEnd)
     int32_t relative = 0;
     std::memcpy(&relative, at, 4);
     return const_cast<uint8_t*>(at + instructionEnd + relative);
+}
+
+bool InGameCode(const void* address)
+{
+    auto at = static_cast<const uint8_t*>(address);
+    return at >= g_textStart && at < g_textEnd;
+}
+
+bool MatchesAt(const void* at, const char* pattern)
+{
+    std::vector<int> bytes;
+    auto* start = static_cast<const uint8_t*>(at);
+    return at && ParsePattern(pattern, bytes) && FindBytesGuarded(start, start + bytes.size(), bytes) == start;
+}
+
+size_t NativeCount()
+{
+    return g_handlers ? g_handlers->size() : 0;
 }
 
 void* NativeHandler(uint64_t hash)

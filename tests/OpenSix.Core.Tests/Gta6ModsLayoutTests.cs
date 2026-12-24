@@ -109,6 +109,67 @@ public class Gta6ModsLayoutTests
         Assert.Contains(Gta6ModsRewind.Validate(mods, Keys, [packs]), problem => problem.Contains("overlaps", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFailedRebuildThatKeepsTheOldLeavesBothOwnersAsTheyWere(bool interrupted)
+    {
+        var (mods, packs, nested) = MakePacks();
+        byte[] sounds = Data(4096, 1), more = Data(2048, 2), dev = Data(1024, 3);
+        string first = AppendFor(packs, nested, sounds, 0x100), devLine = AppendFor(packs, nested, dev, 0x300), second = AppendFor(packs, nested, more, 0x200);
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.WeaponSounds, "sounds", [new Rpf9ManifestSection("a", [first]), new Rpf9ManifestSection("b", [second])]);
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.Dev, "dev:parts", [new Rpf9ManifestSection("dev:parts", [devLine])]);
+
+        // Fails after its data and lines were written, or stops there (no Finish, no Dispose).
+        var rewind = Gta6ModsRewind.BeginKeepingOld(mods, Keys, packs, "sounds");
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.WeaponSounds, "sounds", [new Rpf9ManifestSection("a", [AppendFor(packs, nested, Data(40960, 4), 0x100)])]);
+        if (interrupted)
+            Gta6ModsLayout.Prepare(mods);
+        else
+            rewind.Dispose();
+
+        var file = Rpf9Manifest.Find(mods, "sounds")!;
+        Assert.Equal(["a", "b"], file.Sections.Select(section => section.Group));
+        Assert.Equal(Rpf9ManifestLayer.WeaponSounds, Rpf9Manifest.LayerOf(file.Path));
+        Assert.Equal([sounds, more], file.Lines.Select(line => ReadAt(packs, nested, line)));
+        Assert.Equal(dev, ReadAt(packs, nested, Rpf9Manifest.Find(mods, "dev:parts")!.Lines.Single()));
+        Assert.Empty(Gta6ModsRewind.Validate(mods, Keys, [packs]));
+        Assert.False(Directory.Exists(Path.Combine(mods, Gta6ModsPaths.Rewind)));
+    }
+
+    [Fact]
+    public void AFailedFirstInstallThatKeepsTheOldLeavesNothing()
+    {
+        var (mods, packs, nested) = MakePacks();
+        long end = Rpf9Redirect.DataEnd(packs);
+
+        using (Gta6ModsRewind.BeginKeepingOld(mods, Keys, packs, "sounds"))
+            Rpf9Manifest.Write(mods, Rpf9ManifestLayer.WeaponSounds, "sounds", [new Rpf9ManifestSection("a", [AppendFor(packs, nested, Data(4096, 4), 0x100)])]);
+
+        Assert.Null(Rpf9Manifest.Find(mods, "sounds"));
+        Assert.Equal(end, Rpf9Redirect.DataEnd(packs));
+    }
+
+    [Fact]
+    public void ARebuildThatKeepsTheOldUntilItFinishesEndsWithTheNew()
+    {
+        var (mods, packs, nested) = MakePacks();
+        byte[] rebuilt = Data(20480, 4), dev = Data(1024, 3);
+        string old = AppendFor(packs, nested, Data(4096, 1), 0x100), devLine = AppendFor(packs, nested, dev, 0x300);
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.WeaponSounds, "sounds", [new Rpf9ManifestSection("a", [old])]);
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.Dev, "dev:parts", [new Rpf9ManifestSection("dev:parts", [devLine])]);
+
+        using (var rewind = Gta6ModsRewind.BeginKeepingOld(mods, Keys, packs, "sounds"))
+        {
+            Rpf9Manifest.Write(mods, Rpf9ManifestLayer.WeaponSounds, "sounds", [new Rpf9ManifestSection("a", [AppendFor(packs, nested, rebuilt, 0x100)])]);
+            rewind.Finish();
+        }
+
+        Assert.Equal(rebuilt, ReadAt(packs, nested, Rpf9Manifest.Find(mods, "sounds")!.Lines.Single()));
+        Assert.Equal(dev, ReadAt(packs, nested, Rpf9Manifest.Find(mods, "dev:parts")!.Lines.Single()));
+        Assert.Empty(Gta6ModsRewind.Validate(mods, Keys, [packs]));
+    }
+
     [Fact]
     public void AnInterruptedRebuildIsFinishedTheNextTime()
     {

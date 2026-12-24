@@ -119,6 +119,34 @@ public class Gta6PackageUndoTests : IDisposable
         Assert.Empty(JsonNode.Parse(File.ReadAllText(Path.Combine(mods, Gta6ModsPaths.AnimationCatalog)))!["animations"]!.AsArray());
     }
 
+    [Fact]
+    public void OtherAnimationsStayInTheListAsTheyAreWritten()
+    {
+        string nested = MakeAnim(), path = Path.Combine(mods, Gta6ModsPaths.AnimationCatalog);
+        const string label = "Tom's \"Rock & Roll\" + <more> é";
+        const ulong flags = 0x0000010000000200;
+        Gta6AnimationImporter.Install(mods, Keys, "others", Data(0x300, 1), flags, [("spin", label), ("turn", "Turn")], nested);
+        string before = File.ReadAllText(path);
+        Assert.Contains("""Tom's \"Rock & Roll\" + <more> é""", before);
+
+        Gta6AnimationImporter.Install(mods, Keys, "mine", Data(0x300, 2), flags, [("strut", "Strut & stop")], nested);
+        string[] lines = File.ReadAllLines(path);
+        // (Its last entry's end has a comma now.)
+        Assert.Equal(File.ReadAllLines(path).Length, before.Split('\n').Length + 5);
+        Assert.All(before.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Contains(':')), line => Assert.Contains(line, lines));
+
+        Gta6AnimationImporter.Uninstall(mods, Keys, "mine");
+        Assert.Equal(before, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void ClothesAreListedByTheirLabelsAsTheyAre()
+    {
+        Gta6ClothingInstall.SaveCatalog(mods, [new Gta6PackGarment("part", "Shirt", "top", "male", "donor", null, [new("a__shirt_a", "Tom's Shirt & Tie", "colour", null)])]);
+        string text = File.ReadAllText(Path.Combine(mods, Gta6ModsPaths.ClothingCatalog));
+        Assert.Contains("\"label\": \"Tom's Shirt & Tie\"", text);
+    }
+
     [Gta6GameFact]
     public void ATexturesStoredBlocksPutItBack()
     {

@@ -62,13 +62,23 @@ static class Cli
     {
         try
         {
-            var (positional, options) = Parse(args);
+            var (positional, options) = CommandLine.Parse(args);
+            if (!options.ContainsKey("help") && CommandLine.Problem(positional, options.Keys) is { } problem)
+            {
+                Console.Error.WriteLine("error: " + problem);
+                return 2;
+            }
             if (positional.ElementAtOrDefault(0) == "rpf8")
                 return Rpf8Cli.Run(positional, options);
             if (positional.ElementAtOrDefault(0) == "yldb")
                 return Rpf8Cli.RunYldb(positional, options);
             if (positional.ElementAtOrDefault(0) == "gta6")
                 return Gta6Cli.Run(positional, options);
+            if (options.ContainsKey("help"))
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
             string keysDir = options.GetValueOrDefault("keys") ?? Environment.GetEnvironmentVariable("OPENSIX_KEYS") ?? GtaVKeys.DefaultDirectory;
             switch (positional.ElementAtOrDefault(0))
             {
@@ -116,7 +126,7 @@ static class Cli
                     return ImportVehicleRecording(recordingInput, recordingOutput);
                 case "verify" when positional.Count == 2:
                     return Verify(positional[1], LoadKeys(keysDir), keysDir, options.ContainsKey("deep"), options.ContainsKey("ytd"));
-                case "help" or "--help":
+                case "help":
                     Console.WriteLine(Usage);
                     return 0;
                 default:
@@ -135,33 +145,6 @@ static class Cli
             Console.Error.WriteLine("error: a number in the command is not valid (" + e.Message + ")");
             return 1;
         }
-    }
-
-    static (List<string>, Dictionary<string, string>) Parse(string[] args)
-    {
-        var positional = new List<string>();
-        var options = new Dictionary<string, string>();
-        string[] flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "dry", "full-check", "female", "install", "in-place", "keep-rest-frames", "stiff", "yes"];
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (args[i].StartsWith("--") && flags.Contains(args[i][2..]))
-            {
-                // A flag may be followed by yes/no (--install yes), which older docs and scripts pass.
-                string flag = args[i][2..];
-                string? answer = i + 1 < args.Length ? args[i + 1].ToLowerInvariant() : null;
-                if (answer is "yes" or "true" or "no" or "false")
-                    i++;
-                if (answer is "no" or "false")
-                    options.Remove(flag);
-                else
-                    options[flag] = "true";
-            }
-            else if (args[i].StartsWith("--") && i + 1 < args.Length)
-                options[args[i][2..]] = args[++i];
-            else
-                positional.Add(args[i]);
-        }
-        return (positional, options);
     }
 
     static GtaVKeys? LoadKeys(string dir) => GtaVKeys.TryLoadFromDirectory(dir, out var keys) ? keys : null;

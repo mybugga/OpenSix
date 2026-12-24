@@ -48,6 +48,15 @@ public sealed class ModsFolder(string gameRoot)
     /// <summary>OpenSix's plugin for larp: it stands in for the system's XInput DLL, which larp.exe loads from its own folder.</summary>
     public const string RunnerPluginFile = "xinput1_4.dll";
 
+    /// <summary>
+    /// OpenSix's ScriptHookVI.dll, shipped beside <see cref="RunnerPluginFile"/> and installed with it: *.asi plugins written
+    /// for ScriptHookVI import it, and its functions forward to the runner plugin, which runs their scripts.
+    /// </summary>
+    public const string RunnerScriptHookFile = "ScriptHookVI.dll";
+
+    /// <summary>Whether a file is OpenSix's ScriptHookVI.dll: its functions forward to the runner plugin.</summary>
+    public static bool IsOpenSixScriptHook(string path) => FileContains(path, System.Text.Encoding.ASCII.GetBytes("xinput1_4.scriptRegister"));
+
     /// <summary>Where the runner's program is (larp's <c>bin</c> folder, with larp.exe), when known.</summary>
     public string? RunnerFolder { get; set; }
 
@@ -55,14 +64,13 @@ public sealed class ModsFolder(string gameRoot)
     public bool IsRunnerPluginInstalled => RunnerFolder != null && IsOpenSixRunnerPlugin(Path.Combine(RunnerFolder, RunnerPluginFile));
 
     /// <summary>Whether a file is OpenSix's larp plugin: it names the manifest older versions read (<c>opensix-redirects.txt</c>, UTF-16), which every version still knows.</summary>
-    public static bool IsOpenSixRunnerPlugin(string path)
+    public static bool IsOpenSixRunnerPlugin(string path) => FileContains(path, System.Text.Encoding.Unicode.GetBytes("opensix-redirects.txt"));
+
+    static bool FileContains(string path, byte[] marker)
     {
         try
         {
-            if (!File.Exists(path) || new FileInfo(path).Length > 64 << 20)
-                return false;
-            var marker = System.Text.Encoding.Unicode.GetBytes("opensix-redirects.txt");
-            return File.ReadAllBytes(path).AsSpan().IndexOf(marker) >= 0;
+            return File.Exists(path) && new FileInfo(path).Length <= 64 << 20 && File.ReadAllBytes(path).AsSpan().IndexOf(marker) >= 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -76,7 +84,8 @@ public sealed class ModsFolder(string gameRoot)
 
     /// <summary>
     /// OpenSix's plugin beside the runner is older than <paramref name="plugin"/> (the copy this OpenSix ships), or the
-    /// same version with other bytes (a newer build of it).
+    /// same version with other bytes (a newer build of it), or the <see cref="RunnerScriptHookFile"/> shipped beside
+    /// <paramref name="plugin"/> is missing beside the runner or differs from the one there.
     /// </summary>
     public bool IsRunnerPluginOutdated(string plugin)
     {
@@ -85,13 +94,23 @@ public sealed class ModsFolder(string gameRoot)
         var offered = FileVersionOf(plugin);
         if (installed != offered)
             return installed < offered;
+        string scriptHook = ShippedScriptHook(plugin);
+        return !SameBytes(plugin, Path.Combine(RunnerFolder!, RunnerPluginFile)) ||
+            (File.Exists(scriptHook) && !SameBytes(scriptHook, Path.Combine(RunnerFolder!, RunnerScriptHookFile)));
+    }
+
+    static string ShippedScriptHook(string plugin) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(plugin))!, RunnerScriptHookFile);
+
+    /// <summary>Whether two files hold the same bytes; true when they can't be read, so a busy file is never "outdated".</summary>
+    static bool SameBytes(string first, string second)
+    {
         try
         {
-            return !File.ReadAllBytes(plugin).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(RunnerFolder!, RunnerPluginFile)));
+            return File.Exists(second) && File.ReadAllBytes(first).AsSpan().SequenceEqual(File.ReadAllBytes(second));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return true;
         }
     }
 
@@ -102,14 +121,21 @@ public sealed class ModsFolder(string gameRoot)
     }
 
     /// <summary>
-    /// Takes OpenSix's plugin away from the runner and puts back the <see cref="RunnerPluginFile"/> it replaced, if any.
-    /// The mods and asi folders stay. Fails while the runner is running (the file is in use).
+    /// Takes OpenSix's plugin and its <see cref="RunnerScriptHookFile"/> away from the runner and puts back the files they
+    /// replaced, if any. The mods and asi folders stay. Fails while the runner is running (the files are in use).
     /// </summary>
     public void UninstallRunnerPlugin()
     {
         if (RunnerFolder == null || !IsRunnerPluginInstalled)
             return;
-        string target = Path.Combine(RunnerFolder, RunnerPluginFile);
+        Uninstall(Path.Combine(RunnerFolder, RunnerPluginFile));
+        string scriptHook = Path.Combine(RunnerFolder, RunnerScriptHookFile);
+        if (IsOpenSixScriptHook(scriptHook))
+            Uninstall(scriptHook);
+    }
+
+    static void Uninstall(string target)
+    {
         File.Delete(target);
         if (File.Exists(target + ".opensix-backup"))
             File.Move(target + ".opensix-backup", target);
@@ -212,24 +238,31 @@ public sealed class ModsFolder(string gameRoot)
     public string RunnerAsiFolder => Path.Combine(GameRoot, "asi");
 
     /// <summary>
-    /// Puts OpenSix's plugin (<paramref name="plugin"/>) beside the runner, and makes the mods folder and the
-    /// <see cref="RunnerAsiFolder"/>. Another program's <see cref="RunnerPluginFile"/> there is kept as
-    /// <c>xinput1_4.dll.opensix-backup</c> (once). Fails while the runner is running (the file is in use).
+    /// Puts OpenSix's plugin (<paramref name="plugin"/>), and the <see cref="RunnerScriptHookFile"/> shipped beside it,
+    /// beside the runner, and makes the mods folder and the <see cref="RunnerAsiFolder"/>. Another program's file of either
+    /// name there is kept as <c>&lt;name&gt;.opensix-backup</c> (once). Fails while the runner is running (the files are in use).
     /// </summary>
     public void InstallRunnerPlugin(string plugin)
     {
         if (RunnerFolder == null)
             throw new InvalidOperationException("The runner's folder is not known.");
-        string target = Path.Combine(RunnerFolder, RunnerPluginFile);
-        if (File.Exists(target) && !IsOpenSixRunnerPlugin(target))
+        Install(plugin, Path.Combine(RunnerFolder, RunnerPluginFile), IsOpenSixRunnerPlugin);
+        string scriptHook = ShippedScriptHook(plugin);
+        if (File.Exists(scriptHook))
+            Install(scriptHook, Path.Combine(RunnerFolder, RunnerScriptHookFile), IsOpenSixScriptHook);
+        Directory.CreateDirectory(Root);
+        Directory.CreateDirectory(RunnerAsiFolder);
+    }
+
+    static void Install(string source, string target, Func<string, bool> isOurs)
+    {
+        if (File.Exists(target) && !isOurs(target))
         {
             string backup = target + ".opensix-backup";
             if (!File.Exists(backup))
                 File.Copy(target, backup);
         }
-        File.Copy(plugin, target, overwrite: true);
-        Directory.CreateDirectory(Root);
-        Directory.CreateDirectory(RunnerAsiFolder);
+        File.Copy(source, target, overwrite: true);
     }
 
     /// <summary>
@@ -254,9 +287,12 @@ public sealed class ModsFolder(string gameRoot)
     }
 
     /// <summary>The folder of a running larp.exe (or vodka.exe, a larp fork), if one runs: the runner, found without asking.</summary>
-    public static string? FindRunningRunner()
+    public static string? FindRunningRunner() => FindRunning("larp", "vodka");
+
+    /// <summary>The folder of the first running program with one of these names (without .exe).</summary>
+    internal static string? FindRunning(params string[] names)
     {
-        foreach (var process in System.Diagnostics.Process.GetProcessesByName("larp").Concat(System.Diagnostics.Process.GetProcessesByName("vodka")))
+        foreach (var process in names.SelectMany(System.Diagnostics.Process.GetProcessesByName))
         {
             try
             {

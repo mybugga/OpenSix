@@ -56,7 +56,7 @@ public static class Gta6AddonParts
         Directory.CreateDirectory(outFolder);
         var built = new List<Gta6BuiltPart>();
         var colours = new List<Gta6BuiltColour>();
-        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile));
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys, Rpf9Names.Shared());
         foreach (var (meshName, target) in map)
         {
             var mesh = meshes.FirstOrDefault(m => string.Equals(m.Name, meshName, StringComparison.OrdinalIgnoreCase))
@@ -164,7 +164,7 @@ public static class Gta6AddonParts
         Rpf9Redirect redirect;
         long nestedStart;
         byte[] prefix;
-        using (var packs = Rpf9Archive.Open(packsPath, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        using (var packs = Rpf9Archive.Open(packsPath, keys, Rpf9Names.Shared()))
         {
             ulong hash = Rpf9Names.Hash(nestedPath);
             var archiveEntry = packs.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == hash)
@@ -194,51 +194,78 @@ public static class Gta6AddonParts
     }
 
     /// <summary>
-    /// Appends <paramref name="data"/> (a resource) to packs.rpf as a NEW entry <paramref name="name"/> of the nested archive
+    /// Appends <paramref name="data"/> (a resource) to <paramref name="archives"/>' file as a NEW entry <paramref name="name"/> of the nested archive
     /// <paramref name="nestedPath"/>, modelled on the entry <paramref name="template"/> finds there (its rows in the
     /// archive's other columns are copied, e.g. a part's size column), and gives the addition the larp plugin makes at run
     /// time (<see cref="Rpf9Addition"/>). Nothing of the archive's own entries changes. With <paramref name="joaat"/> the
     /// entry also gets a joaat row (what the game registers it under, in archives that have them, e.g. the kits').
     /// </summary>
-    public static Rpf9Addition AddEntry(string packsPath, Rpf9Keys keys, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template,
-        string name, byte[] data, ulong flags, uint kind, bool joaat = false)
+    internal static Rpf9Addition AddEntry(Gta6NestedArchives archives, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template,
+        string name, byte[] data, ulong flags, uint kind, bool joaat = false) =>
+        AddEntry(archives, nestedPath, template, name, Chain(data, flags), flags, kind, joaat);
+
+    /// <summary>The same with the resource already compressed (<see cref="Chain"/>).</summary>
+    internal static Rpf9Addition AddEntry(Gta6NestedArchives archives, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template,
+        string name, (byte[] Chain, List<(long Inflated, long Stored)> Streams) packed, ulong flags, uint kind, bool joaat = false) =>
+        new EntryHost(archives, nestedPath, template).Add(name, packed, flags, kind, joaat);
+
+    /// <summary>
+    /// A nested archive that new entries are added to: what they need of it is read once, however many there are. Opening the
+    /// file for each made a rebuild of 60 objects two minutes longer.
+    /// </summary>
+    internal sealed class EntryHost
     {
-        var (chain, streams) = Chain(data, flags);
-        long nestedStart;
-        byte[] prefix;
-        ulong archiveId;
-        byte rowKind;
-        var rows = new List<(ulong, byte[])>();
-        using (var packs = Rpf9Archive.Open(packsPath, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        readonly string packsPath, nestedPath;
+        readonly long nestedStart;
+        readonly byte[] prefix;
+        readonly ulong archiveId;
+        readonly byte rowKind;
+        readonly List<(ulong Column, byte[] Value)> templateRows;
+        readonly IReadOnlySet<ulong> own;
+
+        public EntryHost(string packsPath, Rpf9Keys keys, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template)
         {
-            ulong hash = Rpf9Names.Hash(nestedPath);
-            var archiveEntry = packs.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == hash)
-                ?? throw new InvalidDataException($"packs.rpf has no {nestedPath}.");
-            if (archiveEntry.Compression != Rpf9Compression.None || archiveEntry.IsEncrypted)
-                throw new NotSupportedException($"{nestedPath} is not stored as it is in packs.rpf.");
-            nestedStart = archiveEntry.Offset;
-            using var archive = packs.OpenNested(archiveEntry);
-            var model = template(archive) ?? throw new InvalidDataException($"The template entry for {name} was not found in {nestedPath}.");
-            if (archive.Entries.Any(e => e.NameHash == Rpf9Names.Hash(name)))
-                throw new InvalidOperationException($"{nestedPath} already has an entry {name}.");
-            prefix = archive.ReadStored(model.Offset - 16, 16);
-            archiveId = archive.Header.ArchiveId;
-            rowKind = archive.TablePlace(model).Row is { Length: 8 } row ? row[7] : (byte)2;
-            foreach (var (column, value) in archive.RowsOf(model))
-                if (column is not (Rpf9Addition.NameColumn or Rpf9Addition.JoaatColumn or Rpf9Addition.ResourceColumn or Rpf9Addition.ChunkColumn))
-                    rows.Add((column, value));
+            (this.packsPath, this.nestedPath) = (packsPath, nestedPath);
+            using var archives = new Gta6NestedArchives(packsPath, keys);
+            (nestedStart, prefix, archiveId, rowKind, templateRows, own) = Read(archives, nestedPath, template);
         }
-        long at = Rpf9Redirect.Append(packsPath, [.. prefix, .. chain]);
-        var record = new byte[Rpf9Archive.ResourceRecordSize];
-        BinaryPrimitives.WriteUInt64LittleEndian(record, flags);
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), checked((uint)((16 + chain.Length) / 16)));
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), checked((uint)((at - nestedStart) / 16)));
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(16), kind);
-        rows.Insert(0, (Rpf9Addition.NameColumn, BitConverter.GetBytes(Rpf9Names.Hash(name))));
-        if (joaat)
-            rows.Insert(1, (Rpf9Addition.JoaatColumn, BitConverter.GetBytes(GtaHash.Joaat(name))));
-        rows.Add((Rpf9Addition.ResourceColumn, record));
-        return new Rpf9Addition(archiveId, rowKind, [.. streams.SelectMany(s => Rpf9Redirect.ChunkItem(s.Inflated, s.Stored))], rows);
+
+        /// <summary>The same in an archive that is open already.</summary>
+        public EntryHost(Gta6NestedArchives archives, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template)
+        {
+            (packsPath, this.nestedPath) = (archives.FilePath, nestedPath);
+            (nestedStart, prefix, archiveId, rowKind, templateRows, own) = Read(archives, nestedPath, template);
+        }
+
+        static (long NestedStart, byte[] Prefix, ulong ArchiveId, byte RowKind, List<(ulong Column, byte[] Value)> TemplateRows, IReadOnlySet<ulong> Own) Read(
+            Gta6NestedArchives archives, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template)
+        {
+            var (archive, start, names) = archives.Open(nestedPath);
+            var model = template(archive) ?? throw new InvalidDataException($"{nestedPath} has no entry to model new ones on.");
+            var rows = archive.RowsOf(model).Where(row => row.Key is not (Rpf9Addition.NameColumn or Rpf9Addition.JoaatColumn or Rpf9Addition.ResourceColumn or Rpf9Addition.ChunkColumn))
+                .Select(row => (row.Key, row.Value)).ToList();
+            return (start, archive.ReadStored(model.Offset - 16, 16), archive.Header.ArchiveId,
+                archive.TablePlace(model).Row is { Length: 8 } row ? row[7] : (byte)2, rows, names);
+        }
+
+        public Rpf9Addition Add(string name, (byte[] Chain, List<(long Inflated, long Stored)> Streams) packed, ulong flags, uint kind, bool joaat = false)
+        {
+            if (own.Contains(Rpf9Names.Hash(name)))
+                throw new InvalidOperationException($"{nestedPath} already has an entry {name}.");
+            var (chain, streams) = packed;
+            long at = Rpf9Redirect.Append(packsPath, [.. prefix, .. chain]);
+            var record = new byte[Rpf9Archive.ResourceRecordSize];
+            BinaryPrimitives.WriteUInt64LittleEndian(record, flags);
+            BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), checked((uint)((16 + chain.Length) / 16)));
+            BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), checked((uint)((at - nestedStart) / 16)));
+            BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(16), kind);
+            var rows = templateRows.ToList();
+            rows.Insert(0, (Rpf9Addition.NameColumn, BitConverter.GetBytes(Rpf9Names.Hash(name))));
+            if (joaat)
+                rows.Insert(1, (Rpf9Addition.JoaatColumn, BitConverter.GetBytes(GtaHash.Joaat(name))));
+            rows.Add((Rpf9Addition.ResourceColumn, record));
+            return new Rpf9Addition(archiveId, rowKind, [.. streams.SelectMany(s => Rpf9Redirect.ChunkItem(s.Inflated, s.Stored))], rows);
+        }
     }
 
     /// <summary>
@@ -249,11 +276,11 @@ public static class Gta6AddonParts
     {
         var (chain, items) = FileChain(data);
         Rpf9Redirect redirect;
-        using (var packs = Rpf9Archive.Open(packsPath, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        using (var packs = Rpf9Archive.Open(packsPath, keys))
         {
             ulong hash = Rpf9Names.Hash(path);
             var entry = packs.Entries.FirstOrDefault(e => !e.IsArchive && !e.IsResource && e.NameHash == hash)
-                ?? throw new InvalidDataException($"packs.rpf has no {path}.");
+                ?? throw new InvalidDataException($"{Path.GetFileName(packsPath)} has no {path}.");
             if (entry.Compression != Rpf9Compression.Zlib || entry.Encryption != null)
                 throw new NotSupportedException($"{path} is not an unencrypted zlib file.");
             var place = packs.TablePlace(entry);
@@ -272,16 +299,155 @@ public static class Gta6AddonParts
         return (redirect, offset);
     }
 
+    /// <summary>What a manifest's lines call the redirect <see cref="RedirectFile"/> gives for this file (<see cref="Rpf9Manifest.EntryKey"/>).</summary>
+    public static string RedirectKey(Rpf9Archive packs, string path)
+    {
+        ulong hash = Rpf9Names.Hash(path);
+        var entry = packs.Entries.FirstOrDefault(e => !e.IsArchive && !e.IsResource && e.NameHash == hash) ?? throw new InvalidDataException($"packs.rpf has no {path}.");
+        return Rpf9Manifest.EntryKey(new Rpf9Redirect(packs.Header.ArchiveId, packs.TablePlace(entry).RecordAt, -1, [], 0, []).ToLine());
+    }
+
+    /// <summary>
+    /// Redirects a file of the nested archive <paramref name="nestedPath"/> (stored as it is in <paramref name="archivePath"/>,
+    /// found by its path there) that is one raw deflate stream with no chunk list, as the story pack's item catalog is: its
+    /// record alone points at <paramref name="data"/> deflated, encrypted with the entry's own key and IV when it is, and
+    /// appended to <paramref name="archivePath"/> (record +8 the stored length in 16-byte units, +16 the inflated size).
+    /// </summary>
+    public static (Rpf9Redirect Redirect, long At) RedirectDeflatedFile(string archivePath, Rpf9Keys keys, string nestedPath, string path, byte[] data)
+    {
+        var deflated = new MemoryStream();
+        using (var deflate = new DeflateStream(deflated, CompressionLevel.SmallestSize, leaveOpen: true))
+            deflate.Write(data);
+        var blob = new byte[(deflated.Length + 15) & ~15L];
+        deflated.ToArray().CopyTo(blob, 0);
+        Rpf9Redirect redirect;
+        long nestedStart;
+        using (var outer = Rpf9Archive.Open(archivePath, keys, Rpf9Names.Shared()))
+        {
+            var archiveEntry = outer.Find(nestedPath)
+                ?? throw new InvalidDataException($"{Path.GetFileName(archivePath)} has no {nestedPath}.");
+            if (archiveEntry.Compression != Rpf9Compression.None || archiveEntry.IsEncrypted)
+                throw new NotSupportedException($"{nestedPath} is not stored as it is.");
+            nestedStart = archiveEntry.Offset;
+            using var archive = outer.OpenNested(archiveEntry);
+            var entry = archive.Find(path)
+                ?? throw new InvalidDataException($"{nestedPath} has no {path}.");
+            var place = archive.TablePlace(entry);
+            if (entry.Compression != Rpf9Compression.Deflate || place.ChunkRowAt >= 0)
+                throw new NotSupportedException($"{path} is not one raw deflate stream.");
+            if (entry.Encryption is { } encryption)
+            {
+                var cipher = keys.PayloadCipher(encryption.KeyId)
+                    ?? throw new NotSupportedException($"{path} is encrypted with a key OpenSix doesn't have.");
+                foreach (var (start, end) in encryption.Ranges(blob.LongLength, 0, blob.LongLength))
+                    cipher.Apply(encryption.Iv, start, blob.AsSpan((int)start, (int)(end - start)));
+            }
+            var record = archive.DecryptedTable().AsSpan(place.RecordAt, Rpf9Archive.RecordSize).ToArray();
+            BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(8), (ulong)(blob.Length / 16));
+            BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(16), (ulong)data.Length);
+            redirect = new Rpf9Redirect(archive.Header.ArchiveId, place.RecordAt, place.ChunkRowAt, record, place.Row.Length > 7 ? place.Row[7] : (byte)0, []);
+        }
+        long offset = Rpf9Redirect.Append(archivePath, blob);
+        ulong location = BinaryPrimitives.ReadUInt64LittleEndian(redirect.Record);
+        BinaryPrimitives.WriteUInt64LittleEndian(redirect.Record, (location & ~0xFF_FFFF_FFFFUL) | (ulong)((offset - nestedStart) / 16));
+        return (redirect, offset);
+    }
+
     /// <summary>
     /// <see cref="RedirectFile"/> for a zlib-stored file of the nested archive <paramref name="nestedPath"/> (stored as it is
-    /// in <paramref name="archivePath"/>), found by its <paramref name="path"/> inside that archive.
+    /// in <paramref name="archivePath"/>), found by its <paramref name="path"/> inside that archive (or by its hash, for
+    /// a file the names list lacks).
     /// </summary>
     public static (Rpf9Redirect Redirect, long At) RedirectNestedFile(string archivePath, Rpf9Keys keys, string nestedPath, string path, byte[] data)
     {
+        using var outer = Rpf9Archive.Open(archivePath, keys, Rpf9Names.Shared());
+        return RedirectNestedFile(outer, archivePath, nestedPath, path, data);
+    }
+
+    /// <summary>The same with the archive open already.</summary>
+    internal static (Rpf9Redirect Redirect, long At) RedirectNestedFile(Rpf9Archive outer, string archivePath, string nestedPath, string path, byte[] data)
+    {
         var (chain, items) = FileChain(data);
-        Rpf9Redirect redirect;
+        var archiveEntry = outer.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == Rpf9Names.Hash(nestedPath))
+            ?? throw new InvalidDataException($"{Path.GetFileName(archivePath)} has no {nestedPath}.");
+        if (archiveEntry.Compression != Rpf9Compression.None || archiveEntry.IsEncrypted)
+            throw new NotSupportedException($"{nestedPath} is not stored as it is.");
+        long nestedStart = archiveEntry.Offset;
+        using var archive = outer.OpenNested(archiveEntry);
+        var entry = archive.Find(path) is { IsArchive: false, IsResource: false } file ? file
+            : throw new InvalidDataException($"{nestedPath} has no {path}.");
+        if (entry.Compression != Rpf9Compression.Zlib || entry.Encryption != null)
+            throw new NotSupportedException($"{path} is not an unencrypted zlib file.");
+        var place = archive.TablePlace(entry);
+        // A longer chunk list than the entry's is the plugin's to hold (it puts the list in memory of its own), as for Edit
+        // mode's replacements of any size: grown registries need it.
+        if (place.ChunkRowAt < 0)
+            throw new NotSupportedException($"{path} has no chunk list.");
+        var record = archive.DecryptedTable().AsSpan(place.RecordAt, Rpf9Archive.RecordSize).ToArray();
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(8), (ulong)(chain.Length / 16));
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(16), (ulong)data.Length);
+        var redirect = new Rpf9Redirect(archive.Header.ArchiveId, place.RecordAt, place.ChunkRowAt, record, place.Row[7], items);
+        long offset = Rpf9Redirect.Append(archivePath, chain);
+        ulong location = BinaryPrimitives.ReadUInt64LittleEndian(redirect.Record);
+        BinaryPrimitives.WriteUInt64LittleEndian(redirect.Record, (location & ~0xFF_FFFF_FFFFUL) | (ulong)((offset - nestedStart) / 16));
+        return (redirect, offset);
+    }
+
+    /// <summary>
+    /// The file <paramref name="path"/> of the nested archive <paramref name="nestedPath"/> as the last of the manifest
+    /// <paramref name="lines"/> redirecting it leaves it (what <see cref="RedirectNestedFile"/> appended to
+    /// <paramref name="archivePath"/>); null when none does and the archive's own is in use.
+    /// </summary>
+    public static byte[]? RedirectedNestedFile(string archivePath, Rpf9Keys keys, string nestedPath, string path, IEnumerable<string> lines)
+    {
+        using var outer = Rpf9Archive.Open(archivePath, keys, Rpf9Names.Shared());
+        var archiveEntry = outer.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == Rpf9Names.Hash(nestedPath))
+            ?? throw new InvalidDataException($"{Path.GetFileName(archivePath)} has no {nestedPath}.");
+        using var archive = outer.OpenNested(archiveEntry);
+        var entry = archive.Entries.FirstOrDefault(e => !e.IsArchive && !e.IsResource && e.NameHash == Rpf9Names.Hash(path))
+            ?? throw new InvalidDataException($"{nestedPath} has no {path}.");
+        int recordAt = archive.TablePlace(entry).RecordAt;
+        var redirect = lines.Where(line => line.StartsWith("redirect ", StringComparison.Ordinal)).Select(Rpf9Redirect.Parse)
+            .LastOrDefault(redirect => redirect.ArchiveId == archive.Header.ArchiveId && redirect.RecordAt == recordAt);
+        if (redirect == null)
+            return null;
+        var range = Rpf9PayloadRange.Of(redirect.ToLine())!;
+        byte[] stored = outer.ReadStored(archiveEntry.Offset + range.Offset, checked((int)range.Length));
+        var data = new byte[BinaryPrimitives.ReadUInt64LittleEndian(redirect.Record.AsSpan(16))];
+        int at = 0;
+        for (int i = 0; i < redirect.Items.Length; i += 8)
+        {
+            // Rpf9Redirect.FileChunkItem: the codec, the start / 16 and the two sizes, negated (0 for a full 64 KB).
+            ulong item = BinaryPrimitives.ReadUInt64LittleEndian(redirect.Items.AsSpan(i));
+            int start = checked((int)((item >> 32 & 0xFFF_FFFF) * 16));
+            int size = (int)(-(long)(item >> 16) & 0xFFFF), inflated = (int)(-(long)item & 0xFFFF);
+            size = size == 0 ? 0x10000 : size;
+            inflated = inflated == 0 ? 0x10000 : inflated;
+            if ((item >> 60 & 3) == 0)
+                stored.AsSpan(start, inflated).CopyTo(data.AsSpan(at));
+            else
+                using (var zlib = new ZLibStream(new MemoryStream(stored, start, size), CompressionMode.Decompress))
+                    zlib.ReadExactly(data.AsSpan(at, inflated));
+            at += inflated;
+        }
+        return at == data.Length ? data : throw new InvalidDataException($"The redirected {path} does not have the length its record gives.");
+    }
+
+    /// <summary>
+    /// Appends <paramref name="data"/> (a file stored as it is, such as an AWC bank) to <paramref name="archivePath"/> as a NEW
+    /// entry <paramref name="name"/> (with its extension) of the nested archive <paramref name="nestedPath"/>, its rows those
+    /// of the uncompressed file <paramref name="template"/> finds there, and gives the addition the larp plugin makes at run
+    /// time (<see cref="Rpf9Addition"/>), as asset staging adds wave banks.
+    /// </summary>
+    public static Rpf9Addition AddFile(string archivePath, Rpf9Keys keys, string nestedPath, Func<Rpf9Archive, Rpf9Entry?> template, string name, byte[] data)
+    {
+        const ulong offsetMask = 0xFF_FFFF_FFFF;
+        byte[] padded = new byte[(data.Length + 15) & ~15];
+        data.CopyTo(padded, 0);
         long nestedStart;
-        using (var outer = Rpf9Archive.Open(archivePath, keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        ulong archiveId;
+        Dictionary<ulong, byte[]> rows;
+        using (var outer = Rpf9Archive.Open(archivePath, keys, Rpf9Names.Shared()))
         {
             var archiveEntry = outer.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == Rpf9Names.Hash(nestedPath))
                 ?? throw new InvalidDataException($"{Path.GetFileName(archivePath)} has no {nestedPath}.");
@@ -289,24 +455,25 @@ public static class Gta6AddonParts
                 throw new NotSupportedException($"{nestedPath} is not stored as it is.");
             nestedStart = archiveEntry.Offset;
             using var archive = outer.OpenNested(archiveEntry);
-            var entry = archive.Entries.FirstOrDefault(e => !e.IsArchive && !e.IsResource && string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidDataException($"{nestedPath} has no {path}.");
-            if (entry.Compression != Rpf9Compression.Zlib || entry.Encryption != null)
-                throw new NotSupportedException($"{path} is not an unencrypted zlib file.");
-            var place = archive.TablePlace(entry);
-            // A longer chunk list than the entry's is the plugin's to hold (it puts the list in memory of its own), as for Edit
-            // mode's replacements of any size: grown registries need it.
-            if (place.ChunkRowAt < 0)
-                throw new NotSupportedException($"{path} has no chunk list.");
-            var record = archive.DecryptedTable().AsSpan(place.RecordAt, Rpf9Archive.RecordSize).ToArray();
-            BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(8), (ulong)(chain.Length / 16));
-            BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(16), (ulong)data.Length);
-            redirect = new Rpf9Redirect(archive.Header.ArchiveId, place.RecordAt, place.ChunkRowAt, record, place.Row[7], items);
+            var model = template(archive) ?? throw new InvalidDataException($"The template entry for {name} was not found in {nestedPath}.");
+            if (model.IsResource || model.Compression != Rpf9Compression.None || model.IsEncrypted)
+                throw new NotSupportedException($"The template entry for {name} is not a file stored as it is.");
+            if (archive.Entries.Any(e => e.NameHash == Rpf9Names.Hash(name)))
+                throw new InvalidOperationException($"{nestedPath} already has an entry {name}.");
+            archiveId = archive.Header.ArchiveId;
+            rows = archive.RowsOf(model).ToDictionary(row => row.Key, row => (byte[])row.Value.Clone());
         }
-        long offset = Rpf9Redirect.Append(archivePath, chain);
-        ulong location = BinaryPrimitives.ReadUInt64LittleEndian(redirect.Record);
-        BinaryPrimitives.WriteUInt64LittleEndian(redirect.Record, (location & ~0xFF_FFFF_FFFFUL) | (ulong)((offset - nestedStart) / 16));
-        return (redirect, offset);
+        rows[Rpf9Addition.NameColumn] = BitConverter.GetBytes(Rpf9Names.Hash(name));
+        if (rows.ContainsKey(Rpf9Addition.JoaatColumn))
+            rows[Rpf9Addition.JoaatColumn] = BitConverter.GetBytes(GtaHash.Joaat(name));
+        rows.Remove(Rpf9Addition.ChunkColumn);
+        long at = Rpf9Redirect.Append(archivePath, padded);
+        byte[] record = rows[Rpf9Addition.FileColumn];
+        ulong location = BinaryPrimitives.ReadUInt64LittleEndian(record);
+        BinaryPrimitives.WriteUInt64LittleEndian(record, (location & ~offsetMask) | checked((ulong)((at - nestedStart) / 16)));
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(8), (ulong)(padded.Length / 16));
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(16), (ulong)data.Length);
+        return new Rpf9Addition(archiveId, 0, [], [.. rows.Select(row => (row.Key, row.Value))]);
     }
 
     /// <summary>
@@ -328,7 +495,7 @@ public static class Gta6AddonParts
                 ulong hash = Rpf9Names.Hash(registry.Key);
                 file = packs.Extract(packs.Entries.First(e => !e.IsArchive && !e.IsResource && e.NameHash == hash));
             }
-            var textures = new List<(ulong, uint)>();
+            var textures = new List<Gta6TextureRegistry.ListedTexture>();
             foreach (var colour in registry.DistinctBy(c => EmbeddedTextureName(c.Part, c.TextureName)))
             {
                 var source = TextureFinder.Load(colour.TextureFile).First(t => t.Name == colour.TextureName);
@@ -338,14 +505,12 @@ public static class Gta6AddonParts
                     (b, g, r) = (b + pixels[i], g + pixels[i + 1], r + pixels[i + 2]);
                 long n = Math.Max(1, pixels.Length / 4);
                 uint abgr = 0xFF000000u | (uint)(b / n) << 16 | (uint)(g / n) << 8 | (uint)(r / n);
-                textures.Add((Rpf9Names.Hash(EmbeddedTextureName(colour.Part, colour.TextureName)), abgr));
+                textures.Add(new(Rpf9Names.Hash(EmbeddedTextureName(colour.Part, colour.TextureName)), abgr, Normal: false));
             }
-            textures.Add((Rpf9Names.Hash(FlatNormal), 0xFFFF8080u));
+            textures.Add(new(Rpf9Names.Hash(FlatNormal), 0, Normal: true));
             foreach (var colour in registry.Where(c => c.NormalName != null).DistinctBy(c => EmbeddedTextureName(c.Part, c.NormalName!)))
-                textures.Add((Rpf9Names.Hash(EmbeddedTextureName(colour.Part, colour.NormalName!)), 0xFFFF8080u));
-            // Modelled on the first registered texture with no properties or lists.
-            ulong modelOn = Gta6TextureRegistry.Plain(file);
-            var edited = Gta6TextureRegistry.AddTextures(file, modelOn, textures);
+                textures.Add(new(Rpf9Names.Hash(EmbeddedTextureName(colour.Part, colour.NormalName!)), 0, Normal: true));
+            var edited = Gta6TextureRegistry.AddTextures(file, textures);
             // In place when it fits (the plugin finds only nested archives' tables in memory, not packs.rpf's own),
             // else redirected.
             int index;
@@ -357,13 +522,13 @@ public static class Gta6AddonParts
             try
             {
                 Rpf9Archive.EditInPlace(packsPath, keys, [new Rpf9EntryEdit([index], Rpf9Replacement.FromBytes(edited))]);
-                log.Add($"{registry.Key}: {textures.Count} textures listed (modelled on 0x{modelOn:X16}), written in place.");
+                log.Add($"{registry.Key}: {textures.Count} textures listed, written in place.");
             }
             catch (InvalidOperationException error)
             {
                 var (redirect, at) = RedirectFile(packsPath, keys, registry.Key, edited);
                 redirects.Add(redirect);
-                log.Add($"{registry.Key}: {textures.Count} textures listed (modelled on 0x{modelOn:X16}), redirected to 0x{at:X} ({error.Message}).");
+                log.Add($"{registry.Key}: {textures.Count} textures listed, redirected to 0x{at:X} ({error.Message}).");
             }
         }
         Rpf9Manifest.Merge(Path.GetDirectoryName(Path.GetFullPath(packsPath))!, Rpf9ManifestLayer.Dev, "dev:textures", redirects);
@@ -480,14 +645,14 @@ public static class Gta6AddonParts
         normals.Add(flat.Hash);
         log.Add($"{FlatNormal} (0x{flat.Hash:X16}), the parts' normal map");
         // The ped databases are shards: the game looks a texture up only in ttdb_peds_<hash % 4>_3.
+        Gta6TextureBackups.Recover(gameFolder, modsFolder, log, textures.Select(t => (int)(t.Item1 % PedTextureShards)));
         foreach (var shard in textures.GroupBy(t => (int)(t.Item1 % PedTextureShards)))
         {
-            string relative = string.Format(CultureInfo.InvariantCulture, PedTextureShard, shard.Key);
+            string relative = Gta6TextureBackups.Database(shard.Key);
             // Back to before the addons first (a grown copy fails EnsureCopy's size check), then keep that state once.
             RestoreBeforeAddons(Path.Combine(modsFolder, relative), modsFolder, relative);
             string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative);
-            if (Gta6ModsPaths.TextureBackup(modsFolder, relative, BeforeAddonsSuffix) is var pristine && !File.Exists(pristine))
-                File.Copy(copy, pristine);
+            Gta6TextureBackups.KeepOnce(modsFolder, relative);
             long before = DataStart(copy);
             log.AddRange(Gta6TexturePack.AddTextures(copy, [.. shard], normals));
             // When the block table outgrew its room the data moved down: so do the ranges the import manifest records.
@@ -903,17 +1068,17 @@ public static class Gta6AddonParts
         for (long pieces = Math.Max(2, (whole.Length + MostStored - 1) / MostStored); ; pieces++)
         {
             long piece = Math.Max(0x10000, (length / pieces + 0xFFFF) & ~0xFFFFL);
-            var result = new List<(long, byte[])>();
-            bool fits = true;
-            for (long start = 0; start < length && fits; start += piece)
+            var result = new (long Size, byte[] Stored)[(length + piece - 1) / piece];
+            // (One piece too large, and the others are for nothing.)
+            var run = Parallel.For(0, result.Length, (i, state) =>
             {
-                long size = Math.Min(piece, length - start);
-                var stored = Deflate(data, at + start, size);
-                fits = stored.Length <= MostStored || size <= 0x10000;
-                result.Add((size, stored));
-            }
-            if (fits)
-                return result;
+                long size = Math.Min(piece, length - i * piece);
+                result[i] = (size, Deflate(data, at + i * piece, size));
+                if (result[i].Stored.Length > MostStored && size > 0x10000)
+                    state.Stop();
+            });
+            if (run.IsCompleted)
+                return [.. result];
         }
     }
 
@@ -923,17 +1088,17 @@ public static class Gta6AddonParts
     {
         var output = new MemoryStream();
         var items = new List<byte>();
+        var chunks = new byte[(data.Length + 0xFFFF) / 0x10000][];
+        Parallel.For(0, chunks.Length, i => chunks[i] = Deflate(data, i * 0x10000L, Math.Min(0x10000, data.Length - i * 0x10000)));
         for (int at = 0; at < data.Length; at += 0x10000)
         {
             int count = Math.Min(0x10000, data.Length - at);
             long start = output.Length;
-            var packed = new MemoryStream();
-            using (var zlib = new ZLibStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
-                zlib.Write(data, at, count);
+            var packed = chunks[at / 0x10000];
             // A chunk that does not get smaller is stored as it is, as the game's files have them (encrypted name sections).
             bool compressed = packed.Length < count;
             if (compressed)
-                packed.WriteTo(output);
+                output.Write(packed);
             else
                 output.Write(data, at, count);
             items.AddRange(Rpf9Redirect.FileChunkItem(start, output.Length - start, count, compressed));
@@ -1021,7 +1186,7 @@ public static class Gta6AddonParts
                     all.TryAdd(Path.GetFileNameWithoutExtension(texture.Name), (texture, file));
         }
 
-        static bool IsDetailMap(string name)
+        internal static bool IsDetailMap(string name)
         {
             string lower = Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
             return lower.Contains("normal") || lower.EndsWith("_n") || lower.Contains("_spec") || lower.EndsWith("_s");

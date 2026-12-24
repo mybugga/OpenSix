@@ -13,7 +13,7 @@ static class Gta6DrawableGeometry
 {
     // Vertex declaration slots; each has an offset into the vertex buffer, a stride and a DXGI format.
     const int SlotCount = 52;
-    const int PositionSlot = 0, NormalSlot = 4, TexCoordSlot = 28;
+    const int PositionSlot = 0, NormalSlot = 4, PieceSlot = 26, TexCoordSlot = 28;
     const int DeclarationStrides = 0xD0, DeclarationFormats = 0x104, DeclarationCount = 0x138, DeclarationSize = 0x13C;
     const int PackedPositionHeader = 0x80;
     // DXGI formats the streams use.
@@ -64,6 +64,21 @@ static class Gta6DrawableGeometry
         var vertices = resource.Slice(resource.Pointer(vertexBuffer[0x18..]), Gta6Resource.U32(vertexBuffer[0x08..]) * 4L);
         var element = elements[at];
         return ReadTexCoords(vertices, new Stream(element.Offset, element.Stride, (byte)element.Format), count);
+    }
+
+    /// <summary>The piece of the mesh each vertex is in: the red channel of the second vertex colour (declaration slot 26); null when it has none.</summary>
+    internal static byte[]? ReadPieces(Gta6Resource resource, long offset)
+    {
+        long vertexBufferOffset = resource.Pointer(resource.Slice(offset, 0x50)[0x08..]);
+        var (elements, count) = ReadDeclaration(resource, vertexBufferOffset);
+        if (Array.FindIndex(elements, element => element.Slot == PieceSlot) is not (>= 0 and var at))
+            return null;
+        var vertexBuffer = resource.Slice(vertexBufferOffset, 0x48);
+        var vertices = resource.Slice(resource.Pointer(vertexBuffer[0x18..]), Gta6Resource.U32(vertexBuffer[0x08..]) * 4L);
+        var numbers = new byte[count];
+        for (int i = 0; i < count; i++)
+            numbers[i] = vertices[elements[at].Offset + i * elements[at].Stride];
+        return numbers;
     }
 
     /// <summary>The elements a vertex buffer's declaration lists, and its vertex count.</summary>

@@ -361,21 +361,25 @@ public static class Gta6PedAssembly
         female ? ["hand_fr1_000_nude_cull", "feet_fr1_000_nude_cull"] : ["hand_mr1_000_nude_cull", "feet_mr1_000_nude_cull"];
 
     /// <summary>The most detailed geometry of the body's bare skin parts (<see cref="BodySkinParts"/>), from a game folder's <c>packs.rpf</c>.</summary>
-    public static IReadOnlyList<DrawableGeometry> LoadBodySkin(string gameFolder, Rpf9Keys keys, bool female)
+    public static IReadOnlyList<DrawableGeometry> LoadBodySkin(string gameFolder, Rpf9Keys keys, bool female) =>
+        [.. LoadBodySkinDrawables(gameFolder, keys, female).SelectMany(drawable => drawable.Model.Lods.FirstOrDefault(lod => lod.Count > 0) ?? [])];
+
+    /// <summary>The body's bare skin parts (<see cref="BodySkinParts"/>) themselves, from a game folder's <c>packs.rpf</c>.</summary>
+    public static IReadOnlyList<Gta6Drawable> LoadBodySkinDrawables(string gameFolder, Rpf9Keys keys, bool female)
     {
         using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
-        var geometries = new List<DrawableGeometry>();
+        var drawables = new List<Gta6Drawable>();
         foreach (string part in BodySkinParts(female))
             foreach (string archiveName in PartArchives(part))
             {
                 using var archive = OpenNested(packs, Models + archiveName);
                 if (archive == null || FindDrawable(archive, part) is not { } entry)
                     continue;
-                var drawable = Gta6DrawableFile.Load(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags).Drawables.FirstOrDefault();
-                geometries.AddRange(drawable?.Model.Lods.FirstOrDefault(lod => lod.Count > 0) ?? []);
+                if (Gta6DrawableFile.Load(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags).Drawables.FirstOrDefault() is { } drawable)
+                    drawables.Add(drawable);
                 break;
             }
-        return geometries;
+        return drawables;
     }
 
     static Gta6Skeleton LoadBody(Rpf9Archive packs, string body)

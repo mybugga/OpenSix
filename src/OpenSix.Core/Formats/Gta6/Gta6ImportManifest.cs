@@ -81,8 +81,11 @@ public sealed class Gta6ImportManifest
                 throw new InvalidOperationException($"{copy} is not the same size as the game's {relative}: it is from another version of the game.");
             return copy;
         }
+        Port.Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, relative);
+        if (progress == null)
+            Port.Gta6ModsWriter.Announce(gameFolder, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
-        string temporary = copy + ".opensix-copy";
+        string temporary = copy + Port.Gta6ModsWriter.CopySuffix;
         long total = new FileInfo(source).Length, done = 0;
         byte[] sourceHash;
         using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20))

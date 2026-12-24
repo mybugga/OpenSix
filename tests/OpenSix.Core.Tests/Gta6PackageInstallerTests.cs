@@ -285,6 +285,13 @@ public class Gta6PackageInstallerTests : IDisposable
 
         Assert.Equal(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
         Assert.Empty(Directory.GetFiles(Path.Combine(Mods, Gta6ModsPaths.PackageBackups), "*.bin", SearchOption.AllDirectories));
+
+        // Also when the user has deleted the backups folder: from the game's own file then (found 2026-12-23).
+        Install(file);
+        Assert.NotEqual(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
+        Directory.Delete(Path.Combine(Mods, Gta6ModsPaths.Backups), recursive: true);
+        Gta6PackageInstaller.Uninstall("Test package", Game, Mods, null);
+        Assert.Equal(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
     }
 
     static Gta6ModPackageManifest WithId(Gta6ModPackageManifest manifest, string id)
@@ -298,15 +305,26 @@ public class Gta6PackageInstallerTests : IDisposable
     [Gta6PackageGameFact]
     public void APedVehicleAndReplacementPackageGoesInAndOutOfTheRealGame()
     {
-        string game = Gta6GameFactAttribute.Folder, mods = Path.Combine(root, "mods");
+        string game = Gta6GameFactAttribute.Folder, mods = Gta6PackageGameFactAttribute.Mods ?? Path.Combine(root, "mods");
         var keys = Rpf9Keys.Load(Rpf9Keys.DefaultFile);
-        const string baton = "models/weapons.rpf/w_me_baton_01.zft";
+        var names = Rpf9Names.TryLoad(Rpf9Names.DefaultFile);
+        // (In a mods folder that is there already, a file of an archive it surely has.)
+        string archive = Gta6PackageGameFactAttribute.Mods == null ? "data.rpf" : "packs.rpf";
+        string baton = Gta6PackageGameFactAttribute.Mods == null ? "models/weapons.rpf/w_me_baton_01.zft" : AModelIn(Path.Combine(game, archive), keys, names);
         byte[] batonData;
         ulong batonFlags;
-        using (var found = Gta6ArchivePath.Open(Path.Combine(game, "data.rpf", "models", "weapons.rpf", "w_me_baton_01.zft"), keys, Rpf9Names.TryLoad(Rpf9Names.DefaultFile)))
+        using (var found = Gta6ArchivePath.Open(Path.Combine([game, archive, .. baton.Split('/')]), keys, names))
             (batonData, batonFlags) = (found.Extract(), found.Entry.ResourceFlags!.Value);
-        var items = new List<Gta6ModPackageItem> { new Gta6PackagePedItem("content/ped.o6ped"), new Gta6PackageReplaceItem("data.rpf", baton, "content/baton.zft") };
-        var files = new List<(string, byte[])> { ("content/ped.o6ped", File.ReadAllBytes(Gta6PackageGameFactAttribute.Ped!)), ("content/baton.zft", batonData) };
+        var before = Installed(mods);
+        string[] problemsBefore = Directory.Exists(mods) ? [.. Gta6ModsRewind.Validate(mods, keys, Directory.GetFiles(mods, "*.rpf"))] : [];
+        Assert.Empty(problemsBefore);
+        var items = new List<Gta6ModPackageItem> { new Gta6PackageReplaceItem(archive, baton, "content/baton.zft") };
+        var files = new List<(string, byte[])> { ("content/baton.zft", batonData) };
+        if (Gta6PackageGameFactAttribute.Ped is { } ped)
+        {
+            items.Add(new Gta6PackagePedItem("content/ped.o6ped"));
+            files.Add(("content/ped.o6ped", File.ReadAllBytes(ped)));
+        }
         if (Gta6PackageGameFactAttribute.Vehicle is { } vehicle)
         {
             items.Add(new Gta6PackageVehicleItem("content/vehicle.o6veh"));
@@ -318,37 +336,61 @@ public class Gta6PackageInstallerTests : IDisposable
         Assert.DoesNotContain(check.Problems, p => !check.ModsSupportMissing || !p.Contains("mods support", StringComparison.Ordinal));
         Gta6PackageInstaller.Install(package, game, mods, keys);
 
-        var installed = Assert.Single(Gta6PackageInstaller.List(mods));
+        var installed = Assert.Single(Gta6PackageInstaller.List(mods), p => !before.Contains("package " + p.Id));
         Assert.True(installed.Complete);
-        string pedName = installed.Records.First(r => r.Type == "ped").Name;
-        Assert.Contains(Gta6AddonInstaller.Load(mods).Packs, p => p.Name == pedName);
+        var models = installed.Records.Where(r => r.Type is "ped" or "vehicle").Select(r => $"{r.Type} {r.Name}").ToList();
+        Assert.Equal(items.Count - 1, models.Count);
+        Assert.All(models, model => Assert.DoesNotContain(model, before));
+        Assert.Subset(Installed(mods), models.ToHashSet());
         Assert.Equal(batonFlags, Gta6ModsEdits.Load(mods).Single(e => e.Owner == Gta6PackageInstaller.Owner(installed.Id)).Flags);
         var archives = Directory.GetFiles(mods, "*.rpf");
         Assert.Empty(Gta6ModsRewind.Validate(mods, keys, archives));
 
         Gta6PackageInstaller.Uninstall(installed.Id, game, mods, keys);
 
-        Assert.Empty(Gta6PackageInstaller.List(mods));
-        Assert.Empty(Gta6AddonInstaller.Load(mods).Packs);
-        Assert.Empty(Gta6VehicleInstaller.Load(mods).Vehicles);
-        Assert.Empty(Gta6ModsEdits.Load(mods));
-        Assert.DoesNotContain(Rpf9Manifest.Read(mods), file => file.Owner.StartsWith(Gta6PackageInstaller.OwnerPrefix, StringComparison.Ordinal)
-            || file.Owner == Gta6AddonInstaller.Owner);
+        Assert.Equal(before, Installed(mods));
+        Assert.DoesNotContain(Rpf9Manifest.Read(mods), file => file.Owner.StartsWith(Gta6PackageInstaller.OwnerPrefix, StringComparison.Ordinal));
         Assert.Empty(Gta6ModsRewind.Validate(mods, keys, archives));
+    }
+
+    // What a mods folder has installed: a line for each package, ped, vehicle, edit and owner of redirects.
+    static SortedSet<string> Installed(string mods) => !Directory.Exists(mods) ? [] : new(
+    [
+        .. Gta6PackageInstaller.List(mods).Select(p => "package " + p.Id),
+        .. Gta6AddonInstaller.Load(mods).Packs.Select(p => "ped " + p.Name),
+        .. Gta6VehicleInstaller.Load(mods).Vehicles.Select(v => "vehicle " + v.Name),
+        .. Gta6ModsEdits.Load(mods).Select(e => $"edit {e.Owner} {e.Archive}/{e.Name}"),
+        .. Rpf9Manifest.Read(mods).Select(file => "redirects " + file.Owner),
+    ], StringComparer.Ordinal);
+
+    // A resource file in one of an archive's archives, as a path in it.
+    static string AModelIn(string path, Rpf9Keys keys, Rpf9Names? names)
+    {
+        using var top = Rpf9Archive.Open(path, keys, names);
+        foreach (var entry in top.Entries.Where(e => e.IsArchive && e.Path != null))
+        {
+            using var nested = top.OpenNested(entry);
+            if (nested.Entries.FirstOrDefault(e => e.ResourceFlags != null && e.Path?.EndsWith(".zft", StringComparison.Ordinal) == true) is { } model)
+                return $"{entry.Path}/{model.Path}";
+        }
+        throw new InvalidDataException($"{path} has no named model in an archive of its own.");
     }
 }
 
 /// <summary>
 /// The real-game package test: the game files and keys, a model pack (<c>OPENSIX_GTA6_PACKAGE_PED</c>, else the first in the
 /// game's mods\opensix\packs) and <c>OPENSIX_GTA6_PACKAGE_TEST=1</c>, as it copies some 10 GB. <c>OPENSIX_GTA6_PACKAGE_VEHICLE</c>
-/// adds a vehicle pack.
+/// adds a vehicle pack, and then <c>OPENSIX_GTA6_PACKAGE_PED=none</c> leaves the ped out. <c>OPENSIX_GTA6_PACKAGE_MODS</c> names a copy of a mods folder to work in, which then has to look as
+/// before again (it is written to: never the one the game uses).
 /// </summary>
 sealed class Gta6PackageGameFactAttribute : FactAttribute
 {
-    public static string? Ped => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_PED") is { Length: > 0 } path ? path
+    public static string? Ped => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_PED") is { Length: > 0 } path ? path == "none" ? null : path
         : Directory.Exists(Packs) ? Directory.EnumerateFiles(Packs, "*" + Gta6ModelPack.Extension).Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault() : null;
 
     public static string? Vehicle => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_VEHICLE") is { Length: > 0 } path ? path : null;
+
+    public static string? Mods => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_MODS") is { Length: > 0 } path ? path : null;
 
     static string Packs => Path.Combine(Gta6GameFactAttribute.Folder, "mods", Gta6ModsPaths.Packs);
 
@@ -358,7 +400,9 @@ sealed class Gta6PackageGameFactAttribute : FactAttribute
             Skip = "Set OPENSIX_GTA6_PACKAGE_TEST=1 to run it: it copies some 10 GB of the game into a scratch mods folder.";
         else if (!File.Exists(Path.Combine(Gta6GameFactAttribute.Folder, "packs.rpf")) || !File.Exists(Rpf9Keys.DefaultFile))
             Skip = "The GTA VI Xbox Series files or OpenSix's GTA VI keys are not available.";
-        else if (Ped is not { } ped || !File.Exists(ped))
+        else if (Ped is { } ped ? !File.Exists(ped) : Vehicle == null)
             Skip = "No model pack (.o6ped) to install: set OPENSIX_GTA6_PACKAGE_PED.";
+        else if (Mods is { } mods && Path.GetFullPath(mods).StartsWith(Path.GetFullPath(Gta6GameFactAttribute.Folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            Skip = "OPENSIX_GTA6_PACKAGE_MODS is inside the game's own folder: name a copy.";
     }
 }

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 using OpenSix.Core.Hashing;
 
@@ -90,6 +91,106 @@ public class Gta6PedPartConverterTests
         }
     }
 
+    // Three vertices with a normal (format 41) and one tangent stream; vehicles are written without GameFrames, and their
+    // words stay what they were.
+    [Theory]
+    [InlineData(false, 0x207F_8080u, 0x7240_FFC8u, 0x3FC0_8049u, 0xE008_03FFu, 0x332E_6600u, 0xE00F_FE00u)]
+    [InlineData(true, 0xC008_0200u, 0x900F_FF24u, 0xEFF8_0124u, 0x2008_03FFu, 0xF32E_6600u, 0x200F_FE00u)]
+    public void TangentFramesAreStoredAsAskedFor(bool gameFrames, uint first, uint second, uint third, uint tangent0, uint tangent1, uint tangent2)
+    {
+        var declaration = new byte[Gta6GeometryWriter.DeclarationSize];
+        var encoded = Gta6GeometryWriter.Encode(new Gta6GeometryWriter.Layout
+        {
+            Declaration = declaration,
+            StreamHeader = new byte[Gta6GeometryWriter.StreamHeaderSize],
+            Elements = [new(Gta6GeometryWriter.NormalSlot, Gta6GeometryWriter.PackedNormal, 4), new(9, Gta6GeometryWriter.Unorm10, 4)],
+            IndexHeaderFlags = 0,
+        }, new Gta6GeometryWriter.Mesh
+        {
+            Positions = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)],
+            Normals = [new(0, 0, 1), new(0, 0.6f, -0.8f), new(-0.6f, 0, 0.8f)],
+            Tangents = [new(1, 0, 0, 1), new(0, 0.8f, 0.6f, -1), new(0, 1, 0, 1)],
+            TexCoords = new Vector2[3],
+            Bones = new ushort[24],
+            Weights = new byte[24],
+            Raw = [],
+            Indices = [0, 1, 2],
+            GameFrames = gameFrames,
+        }, default, Vector3.One);
+        uint Word(int at) => BinaryPrimitives.ReadUInt32LittleEndian(encoded.Vertices.AsSpan(Gta6GeometryWriter.StreamHeaderSize + at * 4));
+        uint[] expected = [first, second, third, tangent0, tangent1, tangent2];
+        Assert.Equal(expected.Select(word => $"{word:X8}"), Enumerable.Range(0, 6).Select(i => $"{Word(i):X8}"));
+    }
+
+    // The game's own frames, taken apart and stored again, come back as they were, and their handedness bit is the one the
+    // texture coordinates give (v down the picture).
+    [Gta6GameFact]
+    public void TheGamesTangentFramesComeBack()
+    {
+        var (data, flags, _) = LoadTShirt();
+        var resource = new Gta6Resource(data, flags);
+        long model = resource.PointerArray(resource.PointerAt(resource.PointerArray(0x30)[0] + 0x50))[0];
+        int agree = 0, all = 0;
+        foreach (long geometry in resource.PointerArray(model + 0x08))
+        {
+            long vertexBuffer = resource.PointerAt(geometry + 0x08);
+            var (elements, count) = Gta6DrawableGeometry.ReadDeclaration(resource, vertexBuffer);
+            var stream = elements.First(element => element.Slot == Gta6GeometryWriter.NormalSlot);
+            var vertices = resource.Slice(resource.Pointer(resource.Slice(vertexBuffer + 0x18, 8)), stream.Offset + stream.Stride * count);
+            var frames = new Vector4[count];
+            for (int v = 0; v < count; v++)
+            {
+                uint word = BinaryPrimitives.ReadUInt32LittleEndian(vertices[(stream.Offset + v * stream.Stride)..]);
+                if (word >> 31 == 0)
+                    continue;
+                var (normal, tangent) = Frame(word);
+                frames[v] = new(tangent, (word >> 30 & 1) == 0 ? -1 : 1);
+                uint again = Gta6GeometryWriter.PackFrame(normal, frames[v]);
+                // One direction can have two octahedral values, so what counts is where they point.
+                var (normalAgain, tangentAgain) = Frame(again);
+                Assert.Equal(word >> 30, again >> 30);
+                Assert.InRange(Vector3.Distance(normal, normalAgain), 0, 0.005f);
+                Assert.InRange(Vector3.Distance(tangent, tangentAgain), 0, 0.01f);
+            }
+            var mesh = Gta6DrawableGeometry.Read(resource, geometry, 0);
+            var (positions, normals, uv) = (mesh.Positions(), mesh.Normals()!, mesh.TexCoords(0)!);
+            for (int i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            {
+                int a = mesh.Indices[i], b = mesh.Indices[i + 1], c = mesh.Indices[i + 2];
+                var (d1, d2) = (uv[b] - uv[a], uv[c] - uv[a]);
+                float area = d1.X * d2.Y - d2.X * d1.Y;
+                if (frames[a].W == 0 || MathF.Abs(area) < 1e-9f)
+                    continue;
+                var (e1, e2) = (positions[b] - positions[a], positions[c] - positions[a]);
+                var (along, down) = ((e1 * d2.Y - e2 * d1.Y) / area, (e2 * d1.X - e1 * d2.X) / area);
+                all++;
+                if (Vector3.Dot(Vector3.Cross(normals[a], along), down) < 0 == frames[a].W < 0)
+                    agree++;
+            }
+        }
+        Assert.True(all > 1000 && agree > all * 0.97, $"{agree} of {all}");
+
+        static (Vector3 Normal, Vector3 Tangent) Frame(uint word)
+        {
+            var normal = Gta6MeshReshape.UnpackNormal(word);
+            var (first, second) = Gta6GeometryWriter.FrameAxes(normal);
+            float turn = (word >> 20 & 0x3FF) / 1023f * MathF.Tau;
+            return (normal, first * MathF.Cos(turn) - second * MathF.Sin(turn));
+        }
+    }
+
+    // The index descriptor says whether the vertices have blend weights: a geometry written in another layout than the
+    // template's takes the bit of its new one; any other keeps its flags.
+    [Theory]
+    [InlineData(0x8097_9400u, true, false, 0x8000_0A80u)]   // weighted (lazer_hi's) rewritten with one bone a vertex
+    [InlineData(0x0000_1400u, true, false, 0x8000_0A80u)]
+    [InlineData(0x8000_1C80u, false, true, 0x8000_0A00u)]   // the other way round
+    [InlineData(0x8097_9400u, true, true, 0x8000_0A00u)]
+    [InlineData(0x0000_F400u, true, true, 0x0000_0A00u)]
+    [InlineData(0x8000_1C80u, false, false, 0x8000_0A80u)]
+    public void TheIndexDescriptorSaysWhetherTheVerticesHaveWeights(uint template, bool wasWeighted, bool weighted, uint expected) =>
+        Assert.Equal(expected, Gta6PedPartConverter.ReferenceWord(template, 0x0A, wasWeighted, weighted));
+
     // A geometry the writer encoded, alone in a resource as the game lays one out: geometry (0x50) at 0, vertex buffer,
     // declaration, index buffer descriptor and index buffer in the system section; vertex and index data in the graphics
     // section.
@@ -151,8 +252,9 @@ public class Gta6PedPartConverterTests
     }
 
     // A tube around the torso from the hips to the shoulders, skinned to the spine by height (two bones per ring), with the
-    // top ring also on the clavicles: a stand-in for a GTA V upper-body part.
-    static Drawable GtavTorso(Skeleton skeleton)
+    // top ring also on the clavicles: a stand-in for a GTA V upper-body part. With ownCorners every triangle has three vertices
+    // of its own, each with another tangent, as some GTA V parts are made.
+    static Drawable GtavTorso(Skeleton skeleton, bool ownCorners = false)
     {
         const int rings = 12, sides = 24;
         var positions = new List<Vector3>();
@@ -194,10 +296,53 @@ public class Gta6PedPartConverterTests
                 int a = r * sides + s, b = r * sides + (s + 1) % sides, c = a + sides, d = b + sides;
                 indices.AddRange([(ushort)a, (ushort)b, (ushort)d, (ushort)a, (ushort)d, (ushort)c]);
             }
+        if (ownCorners)
+        {
+            positions = [.. indices.Select(i => positions[i])];
+            normals = [.. indices.Select(i => normals[i])];
+            texCoords = [.. indices.Select(i => texCoords[i])];
+            weights = [.. indices.SelectMany(i => weights.GetRange(i * 4, 4))];
+            slots = [.. indices.SelectMany(i => slots.GetRange(i * 4, 4))];
+            indices = [.. Enumerable.Range(0, indices.Count).Select(i => (ushort)i)];
+        }
         var geometry = Gta6DrawableGeometry.Pack(0, [.. positions], ([.. weights], [.. slots], palette), [.. normals], [.. texCoords], [.. indices]);
+        if (ownCorners)
+        {
+            const int tangent = 14, float4 = 7, size = 16;
+            int stride = geometry.Stride;
+            var vertices = new byte[geometry.VertexCount * (stride + size)];
+            for (int v = 0; v < geometry.VertexCount; v++)
+            {
+                geometry.Vertices.AsSpan(v * stride, stride).CopyTo(vertices.AsSpan(v * (stride + size)));
+                System.Runtime.InteropServices.MemoryMarshal.Write(vertices.AsSpan(v * (stride + size) + stride), new Vector4(MathF.Cos(v), MathF.Sin(v), 0, 1));
+            }
+            geometry = new DrawableGeometry
+            {
+                ShaderIndex = 0, VertexCount = geometry.VertexCount, Stride = stride + size, Vertices = vertices, Indices = geometry.Indices,
+                ComponentFlags = geometry.ComponentFlags | 1u << tangent, ComponentTypes = geometry.ComponentTypes | (ulong)float4 << (tangent * 4),
+                BonePalette = palette,
+            };
+        }
         var drawable = new Drawable { Name = "uppr_000_u", Skeleton = skeleton };
         drawable.Lods[0].Add(geometry);
         return drawable;
+    }
+
+    // A square whose two triangles have three vertices each, every one with its own tangent, is a mesh of four vertices; a
+    // hard edge, a texture mirrored along the diagonal or other bones keep both of the diagonal's ends apart.
+    [Theory]
+    [InlineData(1, 1, 0, true)]
+    [InlineData(0, 1, 0, false)]
+    [InlineData(1, -1, 0, false)]
+    [InlineData(1, 1, 5, false)]
+    public void VerticesThatDifferInTheirTangentsOnlyAreOne(float normalZ, float handedness, int bone, bool joined)
+    {
+        Vector2[] corners = [new(0, 0), new(1, 0), new(1, 1), new(0, 0), new(1, 1), new(0, 1)];
+        var first = Gta6PedPartConverter.FirstOfEach([.. corners.Select(p => new Vector3(p, 0))],
+            [.. corners.Select((_, v) => v < 3 ? Vector3.UnitZ : new Vector3(1 - normalZ, 0, normalZ))], corners,
+            [.. corners.Select((_, v) => ((int, float)[])[(v < 3 ? 0 : bone, 1)])],
+            [.. corners.Select((_, v) => new Vector4(MathF.Cos(v), MathF.Sin(v), 0, v < 3 ? 1 : handedness))]);
+        Assert.Equal(joined ? [0, 1, 2, 0, 2, 5] : [0, 1, 2, 3, 4, 5], first);
     }
 
     // A GTA V part converted onto Jason's T-shirt as the template reads back cleanly: each level keeps the template's
@@ -261,6 +406,95 @@ public class Gta6PedPartConverterTests
             Assert.All(used, id => Assert.True(body.IndexOf(id) >= 0));
             Assert.True(used.Count(spine.Contains) >= 5, "the spine weights reach GTA VI's upper spine bones");
         }
+    }
+
+    // A ped's part keeps every vertex of its source, also those that differ in their tangents only; clothes ask for one of each.
+    [Gta6GameFact]
+    public void VerticesAreJoinedOnlyWhenAskedFor()
+    {
+        var (data, flags, kind) = LoadTShirt();
+        var body = Gta6PedAssembly.LoadBodySkeleton(Gta6Folder, Keys, Gta6ClipMatch.DefaultMaleBody);
+        var skeleton = GtavSkeleton();
+        Drawable shared = GtavTorso(skeleton), source = GtavTorso(skeleton, ownCorners: true);
+        int VerticesOf(Drawable source, bool join)
+        {
+            var result = Gta6PedPartConverter.Convert(data, flags, kind, source, skeleton, body, new Gta6PedPartOptions { FitOverTemplate = false, JoinVertices = join });
+            return Gta6DrawableFile.Load(result.Data, result.ResourceFlags, result.Kind).Drawables[0].Model.Lods[0].Sum(part => part.VertexCount);
+        }
+        Assert.False(new Gta6PedPartOptions().JoinVertices);
+        Assert.Equal(source.Lods[0][0].VertexCount, VerticesOf(source, join: false));
+        // Joined it is the mesh that shares its vertices, but for the seam, where the texture runs back in one column.
+        int few = VerticesOf(shared, join: false);
+        Assert.InRange(VerticesOf(source, join: true), few, few * 11 / 10);
+    }
+
+    // A garment's levels of detail, and the copy a top has for under others, come out byte for byte the same whether each is
+    // fitted anew or all from one fitting, in any order; the source is then fitted once, and not kept where the part replaced decides.
+    [Gta6GameFact]
+    public void LevelsFromOneFittingAreAsFittedAnew()
+    {
+        var (data, flags, kind) = LoadTShirt();
+        var replaced = Gta6DrawableFile.Load(data, flags, kind).Drawables[0];
+        var body = Gta6PedAssembly.LoadBodySkeleton(Gta6Folder, Keys, Gta6ClipMatch.DefaultMaleBody);
+        var surfaces = Gta6PedAssembly.LoadBodySkin(Gta6Folder, Keys, female: false);
+        var skin = Gta6BodySkin.Of(Gta6PedAssembly.LoadBodySkinDrawables(Gta6Folder, Keys, female: false));
+        var skeleton = GtavSkeleton();
+        var source = GtavTorso(skeleton, ownCorners: true);
+        string legacy = Gta6PedAssembly.LegacyPedPart(female: false);
+        var templates = ((string[])["", "+hi", "+lo"]).Select(level => Gta6PedAssembly.ExtractPart(Gta6Folder, Keys, legacy + level)!.Value).ToArray();
+        Gta6PedPartConversion Convert((byte[] Data, ulong Flags, uint Kind) template, bool under, Gta6PedPartConverter.Fitting? fitting, bool ownWeights = true) =>
+            Gta6PedPartConverter.Convert(template.Data, template.Flags, template.Kind, source, skeleton, body, new Gta6PedPartOptions
+            {
+                KeepToTemplateRegion = false, FitOverTemplate = true, Top = true, FitOverSkinOnly = true, BodySurfaces = surfaces, TransferWeights = !ownWeights,
+                SkinToFollow = skin, Under = under, GameFrames = true, JoinVertices = true, UniformTemplateElements = true, Replaced = replaced, Fitting = fitting,
+            });
+
+        foreach (bool underFirst in (bool[])[false, true])
+        {
+            var fitting = new Gta6PedPartConverter.Fitting(source);
+            foreach (bool under in (bool[])[underFirst, !underFirst])
+                foreach (var template in templates)
+                {
+                    Gta6PedPartConversion anew = Convert(template, under, null), kept = Convert(template, under, fitting);
+                    Assert.Equal(anew.Data, kept.Data);
+                    Assert.Equal(anew.ResourceFlags, kept.ResourceFlags);
+                    Assert.Equal((anew.Vertices, anew.Triangles), (kept.Vertices, kept.Triangles));
+                    Assert.Equal(anew.Notes, kept.Notes);
+                }
+            Assert.Equal(1, fitting.Fits);
+        }
+        Assert.NotEqual(Convert(templates[0], false, null).Data, Convert(templates[0], true, null).Data);
+
+        var unused = new Gta6PedPartConverter.Fitting(source);
+        Assert.Equal(Convert(templates[0], false, null, ownWeights: false).Data, Convert(templates[0], false, unused, ownWeights: false).Data);
+        Assert.Equal(0, unused.Fits);
+        Assert.Throws<ArgumentException>(() => Convert(templates[0], false, new Gta6PedPartConverter.Fitting(GtavTorso(skeleton))));
+    }
+
+    // Told of the steps, a conversion makes the same part; every step has the vertices of the one before. A copy for under others is none of them.
+    [Gta6GameFact]
+    public void TheStepsOfAFittingAreTold()
+    {
+        var (data, flags, kind) = LoadTShirt();
+        var skeleton = GtavSkeleton();
+        var source = GtavTorso(skeleton);
+        var body = Gta6PedAssembly.LoadBodySkeleton(Gta6Folder, Keys, Gta6ClipMatch.DefaultMaleBody);
+        var surfaces = Gta6PedAssembly.LoadBodySkin(Gta6Folder, Keys, female: false);
+        var skin = Gta6BodySkin.Of(Gta6PedAssembly.LoadBodySkinDrawables(Gta6Folder, Keys, female: false));
+        var steps = new List<(Gta6PortStep Step, Vector3[] Positions)>();
+        byte[] Convert(bool under, bool told) => Gta6PedPartConverter.Convert(data, flags, kind, source, skeleton, body, new Gta6PedPartOptions
+        {
+            KeepToTemplateRegion = false, FitOverTemplate = true, Top = true, FitOverSkinOnly = true, BodySurfaces = surfaces, TransferWeights = false,
+            SkinToFollow = skin, Under = under, GameFrames = true, JoinVertices = true, UniformTemplateElements = true,
+            Reached = told ? (step, mesh) => steps.Add((step, [.. mesh.Positions])) : null,
+        }).Data;
+        Assert.Equal(Convert(false, false), Convert(false, true));
+        Assert.Equal([Gta6PortStep.Placed, Gta6PortStep.Fitted, Gta6PortStep.Settled], steps.Select(step => step.Step));
+        Assert.Single(steps.Select(step => step.Positions.Length).Distinct());
+        Assert.NotEqual(steps[0].Positions, steps[1].Positions);
+        steps.Clear();
+        Assert.Equal(Convert(true, false), Convert(true, true));
+        Assert.DoesNotContain(steps, step => step.Step == Gta6PortStep.Settled);
     }
 
     // Tiling a texture into the Xbox's 4 KB standard swizzle and reading it back gives every mip back as it was: block

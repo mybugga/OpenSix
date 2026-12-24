@@ -85,6 +85,7 @@ struct AddonVehicle
     LONG spawnLogged = 0;
     LONG donorLogged = 0;
     LONG linkLogged = 0;
+    LONG createsLogged = 0;
     std::vector<std::pair<uint32_t, uint32_t>> dependencies;   // donor's metadata file joaat -> the addon's own
 };
 
@@ -485,8 +486,37 @@ DWORD WINAPI LookWatch(LPVOID parameter)
     return 0;
 }
 
+// The game loads some addons nobody has spawned (flatbed3, seadoo, r6: 2026-12-21). An addon's first creates go to the log
+// with the code that asked for them, so one the game places itself can be told from one of the console's or a script's.
+constexpr LONG kCreatesLogged = 8;
+constexpr size_t kImageCode = 0x05F41000;   // where the game's code ends (930.048.020); other callers show as "-"
+
+__declspec(noinline) void LogCreate(uint64_t model, uint32_t presetKey)
+{
+    for (auto& v : *g_vehicles)
+    {
+        if (model != v.nameHash)
+            continue;
+        if (v.createsLogged >= kCreatesLogged || InterlockedIncrement(&v.createsLogged) > kCreatesLogged)
+            return;
+        void* frames[12] = {};
+        USHORT n = RtlCaptureStackBackTrace(2, ARRAYSIZE(frames), frames, nullptr);
+        std::wstring callers;
+        for (USHORT i = 0; i < n; i++)
+        {
+            wchar_t text[24];
+            size_t rva = static_cast<uint8_t*>(frames[i]) - g_image;
+            swprintf_s(text, rva < kImageCode ? L" %zX" : L" -", rva);
+            callers += text;
+        }
+        ModsLogLine(L"Vehicles: %S is being created (preset %08X), asked for by%s", v.name.c_str(), presetKey, callers.c_str());
+        return;
+    }
+}
+
 uint8_t __fastcall PresetCheckDetour(uint32_t flag, uint32_t presetKey, uint32_t configKey, uint64_t model)
 {
+    LogCreate(model, presetKey);
     uint8_t result = g_presetCheck(flag, presetKey, configKey, model);
     // Research (2026-12-13, with the research switch): the first stock vehicle spawned while its model isn't loaded gets a
     // write watch on its model info's loaded model (+0x140), to find what loads a vehicle's model (an addon's never loads).

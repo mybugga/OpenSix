@@ -13,6 +13,8 @@ public sealed class DrawableShader
 
     public uint NameHash { get; init; }
     public uint PresetHash { get; init; }
+    /// <summary>The pass a GTA V Legacy shader is drawn in: 0 opaque, 1 alpha, 2 decal, 3 cutout (0 for other games' shaders).</summary>
+    public byte DrawBucket { get; init; }
     public Dictionary<uint, string> Textures { get; } = [];
 
     /// <summary>The diffuse texture name, falling back to the first texture parameter.</summary>
@@ -223,6 +225,8 @@ public sealed class Drawable
 
     /// <summary>Geometries per level of detail: 0 high, 1 medium, 2 low, 3 very low.</summary>
     public List<DrawableGeometry>[] Lods { get; } = [[], [], [], []];
+    /// <summary>How far each level of detail is drawn, in metres (a GTA V drawable's; zero when not read).</summary>
+    public float[] LodDistances { get; init; } = new float[4];
     public List<DrawableShader> Shaders { get; } = [];
     public TextureDictionary? EmbeddedTextures { get; init; }
 
@@ -254,6 +258,14 @@ public sealed class Drawable
             default:
                 return [Read(r, root)];
         }
+    }
+
+    /// <summary>How many lights a .ydr or .yft resource has.</summary>
+    public static int LoadLightCount(byte[] rsc7File, string fileName)
+    {
+        ulong lights = Path.GetExtension(fileName).Equals(".yft", StringComparison.OrdinalIgnoreCase) ? 0x110u : 0xB0u;
+        var list = Rsc7Resource.Load(rsc7File).Resolve(0x50000000 + lights, 0x10);
+        return BinaryPrimitives.ReadUInt64LittleEndian(list) == 0 ? 0 : BinaryPrimitives.ReadUInt16LittleEndian(list[8..]);
     }
 
     static ulong ReadU64(Rsc7Resource r, ulong pointer) => BinaryPrimitives.ReadUInt64LittleEndian(r.Resolve(pointer, 8));
@@ -414,6 +426,7 @@ public sealed class Drawable
             Name = name ?? ((namePointer >> 28) == 5 ? r.ReadString(namePointer) : ""),
             BoundsMin = ReadVector3(d[0x30..]),
             BoundsMax = ReadVector3(d[0x40..]),
+            LodDistances = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(d.Slice(0x70, 16)).ToArray(),
             EmbeddedTextures = embedded,
             Skeleton = skeleton != 0 ? Skeleton.Read(r, skeleton) : null,
         };
@@ -485,6 +498,7 @@ public sealed class Drawable
         {
             NameHash = BinaryPrimitives.ReadUInt32LittleEndian(s[0x08..]),
             PresetHash = BinaryPrimitives.ReadUInt32LittleEndian(s[0x18..]),
+            DrawBucket = s[0x11],
         };
         if (count == 0 || parameters == 0)
             return shader;
