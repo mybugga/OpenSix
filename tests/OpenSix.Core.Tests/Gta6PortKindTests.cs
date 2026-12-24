@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpenSix.Core.Formats.Gta6.Port;
@@ -8,11 +7,9 @@ namespace OpenSix.Core.Tests;
 /// <summary>The port windows' options and texts, against the command line's and the porters' own.</summary>
 public sealed class Gta6PortKindTests
 {
-    static readonly string Source = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", "src"));
+    static readonly string Source = Path.Combine(Repository.Folder, "src");
     static readonly Dictionary<string, string> Texts =
         JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(Source, "OpenSix.App", "Localization", "en.json")))!;
-
-    static string Here([CallerFilePath] string file = "") => file;
 
     static string? Text(Gta6PortKind kind, string key) => Texts.GetValueOrDefault($"Ui.Port.{kind.Id}.{key}") ?? Texts.GetValueOrDefault($"Ui.Port.{key}");
 

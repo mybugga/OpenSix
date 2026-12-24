@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -7,10 +6,7 @@ namespace OpenSix.Core.Tests;
 /// <summary>opensix.exe's options: each command knows its own, and refuses others before it does anything.</summary>
 public sealed partial class CommandLineTests
 {
-    static readonly string Repository = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", ".."));
-    static readonly string Cli = Path.Combine(Repository, "src", "OpenSix.Cli");
-
-    static string Here([CallerFilePath] string file = "") => file;
+    static readonly string Cli = Path.Combine(Repository.Folder, "src", "OpenSix.Cli");
 
     // Where a member of a class starts, and its name.
     [GeneratedRegex(@"^    (?:(?:public|internal|private) )?(?:const|static) .*?(?:\b(?<name>[A-Z]\w*)(?:<\w+>)?\(|\b(?<name>[A-Z]\w*) =)", RegexOptions.Multiline)]
@@ -146,7 +142,7 @@ public sealed partial class CommandLineTests
     [Fact]
     public void EveryCommandInTheGuideIsTaken()
     {
-        var lines = Directory.GetFiles(Path.Combine(Repository, "docs", "user-guide"), "*.md").SelectMany(File.ReadLines)
+        var lines = Directory.GetFiles(Path.Combine(Repository.Folder, "docs", "user-guide"), "*.md").SelectMany(File.ReadLines)
             .SelectMany(line => Regex.Matches(line, @"(?:^|`)(?:\.\\)?opensix(?:\.exe)? (?<command>[^`#]+)").Select(m => m.Groups["command"].Value.Trim())).ToList();
         Assert.True(lines.Count > 30, $"only {lines.Count} commands found");
         foreach (string line in lines)
