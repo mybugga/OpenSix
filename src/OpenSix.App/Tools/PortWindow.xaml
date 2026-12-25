@@ -13,6 +13,8 @@
         <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
                 Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
             <DockPanel Margin="8,0,8,0">
+                <Button x:Name="AddToPackageButton" DockPanel.Dock="Left" Content="{DynamicResource Ui.Port.AddToPackage}" ToolTip="{DynamicResource Ui.Port.AddToPackageTip}"
+                        Height="25" Padding="10,0" Margin="0,0,6,0" IsEnabled="False" Click="AddToPackage_Click"/>
                 <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.Port.Close}" Width="76" Height="28" Margin="6,0,0,0" IsCancel="True" Click="Close_Click"/>
                 <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="{DynamicResource Ui.Port.Install}" Height="28" Padding="16,0" Margin="6,0,0,0"
                         FontWeight="Bold" IsEnabled="False" Click="Install_Click"/>

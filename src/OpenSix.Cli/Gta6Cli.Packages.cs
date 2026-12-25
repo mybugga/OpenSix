@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6.Packages;
 
@@ -19,6 +20,8 @@ static partial class Gta6Cli
                                                           build a package from a project folder laid out as the package
                                                           is (package.json, icon.png, licence.txt, content/...)
         """;
+
+    static bool IsPackage([NotNullWhen(true)] string? file) => Path.GetExtension(file) is { } extension && extension.Equals(Gta6ModPackage.Extension, StringComparison.OrdinalIgnoreCase);
 
     static int PackageInfo(string file)
     {

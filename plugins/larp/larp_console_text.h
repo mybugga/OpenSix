@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +11,8 @@
 
 // A typed line split into commands at each ';' outside double quotes, each trimmed; empty ones dropped.
 std::vector<std::wstring> SplitCommands(std::wstring_view line);
+// A text's lines, without their line ends.
+std::vector<std::wstring> SplitLines(std::wstring_view text);
 // A command split into words at spaces; "double quotes" keep spaces in a word and are removed.
 std::vector<std::wstring> SplitWords(std::wstring_view command);
 // A word quoted when it needs to be (spaces, ';' or quotes inside), to write it back as SplitWords reads it.
@@ -30,6 +33,11 @@ UINT ConsoleKeyFromSettings(std::string_view utf8);
 std::vector<std::wstring> Matches(std::wstring_view typed, const std::vector<std::wstring>& candidates);
 // The longest start all of `words` share, any case (spelled as the first).
 std::wstring CommonStart(const std::vector<std::wstring>& words);
+
+// Reads a word that is a number and nothing else.
+bool ParseFloat(const std::wstring& word, float& value);
+// The same for a whole number, decimal or hex after 0x.
+bool ParseBits(const std::wstring& word, uint64_t& value);
 
 std::wstring Lower(std::wstring_view text);
 bool SameText(std::wstring_view a, std::wstring_view b);

@@ -54,7 +54,13 @@ sealed class ViewportCameraControls
 
     public event Action<bool>? ModeChanged;
     public event Action? HelpChanged;
+
+    /// <summary>The user moved the view.</summary>
+    public event Action? Moved;
     public bool FreeCamera { get; private set; }
+
+    /// <summary>How far ahead what the view goes round is.</summary>
+    public double Distance => distance;
 
     public const string Shortcuts = "C switches camera mode. Shift moves faster and Ctrl moves slowly.";
 
@@ -93,12 +99,14 @@ sealed class ViewportCameraControls
         UpdateCamera();
     }
 
-    internal void AdoptView(PerspectiveCamera source)
+    /// <param name="ahead">How far ahead of the source what the view then goes round is; as far as before when not given.</param>
+    internal void AdoptView(PerspectiveCamera source, double? ahead = null)
     {
         var back = -source.LookDirection;
         if (!double.IsFinite(back.LengthSquared) || back.LengthSquared <= 0)
             return;
         back.Normalize();
+        distance = ahead ?? distance;
         StopInput();
         yaw = Math.Atan2(back.Y, back.X) * 180 / Math.PI;
         pitch = Math.Asin(Math.Clamp(back.Z, -1, 1)) * 180 / Math.PI;
@@ -211,6 +219,7 @@ sealed class ViewportCameraControls
                 target += pan;
         }
         UpdateCamera();
+        Moved?.Invoke();
     }
 
     void MouseWheel(object sender, MouseWheelEventArgs e)
@@ -223,6 +232,7 @@ sealed class ViewportCameraControls
         else
             distance = Math.Clamp(distance * Math.Pow(0.85, steps), 0.01, 1e8);
         UpdateCamera();
+        Moved?.Invoke();
         e.Handled = true;
     }
 
@@ -307,6 +317,7 @@ sealed class ViewportCameraControls
             pitch = Math.Clamp(pitch + vertical * angle, -89, 89);
         }
         UpdateCamera();
+        Moved?.Invoke();
     }
 
     static double SpeedFactor()

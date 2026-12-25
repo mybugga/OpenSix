@@ -130,18 +130,21 @@ public static class Gta6ItemCatalog
         ?? throw new InvalidDataException($"The catalog's items have no 0x{name:X8}.")).Offset;
 
     /// <summary>The parts (item hashes) the catalog gives <paramref name="spec"/> with, its base set first; none without a bundle.</summary>
-    internal static List<uint> PartsOf(byte[] catalog, uint spec)
+    internal static List<uint> PartsOf(byte[] catalog, uint spec) => PartsOf(catalog, new HashSet<uint> { spec })[spec];
+
+    /// <summary>The same for several specs at once, by the spec; those the catalog doesn't have are left out.</summary>
+    internal static Dictionary<uint, List<uint>> PartsOf(byte[] catalog, IReadOnlySet<uint> specs)
     {
         var pso = Gta6Pso.Load(catalog);
-        uint bundle = Bundles(pso, new HashSet<uint> { spec })[spec];
+        var bundles = Bundles(pso, specs);
+        var parts = bundles.Values.Distinct().ToDictionary(bundle => bundle, _ => new List<uint>());
         var (_, pairs, count, size) = Gta6ItemMaps.Map(pso, BundlesAt);
-        var parts = new List<uint>();
         for (int i = 0; i < count; i++)
-            if (BinaryPrimitives.ReadUInt32LittleEndian(pairs.AsSpan(i * size)) == bundle)
-                Nodes(pairs.AsSpan(i * size + 8 + BundleNodesAt), false);
-        return parts;
+            if (parts.TryGetValue(BinaryPrimitives.ReadUInt32LittleEndian(pairs.AsSpan(i * size)), out var given))
+                Nodes(pairs.AsSpan(i * size + 8 + BundleNodesAt), false, given);
+        return bundles.ToDictionary(item => item.Key, item => parts[item.Value]);
 
-        void Nodes(ReadOnlySpan<byte> list, bool pointers)
+        void Nodes(ReadOnlySpan<byte> list, bool pointers, List<uint> given)
         {
             int nodes = BinaryPrimitives.ReadInt32LittleEndian(list);
             if (nodes == 0 || pso.Resolve(BinaryPrimitives.ReadUInt64LittleEndian(list[8..])) is not { } at)
@@ -150,8 +153,8 @@ public static class Gta6ItemCatalog
             {
                 var node = pointers ? pso.Resolve(BinaryPrimitives.ReadUInt64LittleEndian(pso.Block(at.Block)[(at.Offset + i * 8)..]))!.Value
                     : (at.Block, Offset: at.Offset + i * pso.Struct(pso.Blocks[at.Block - 1].TypeHash)!.Size);
-                parts.Add(BinaryPrimitives.ReadUInt32LittleEndian(pso.Block(node.Block)[node.Offset..]));
-                Nodes(pso.Block(node.Block)[(node.Offset + NodeChildrenAt)..], true);
+                given.Add(BinaryPrimitives.ReadUInt32LittleEndian(pso.Block(node.Block)[node.Offset..]));
+                Nodes(pso.Block(node.Block)[(node.Offset + NodeChildrenAt)..], true, given);
             }
         }
     }

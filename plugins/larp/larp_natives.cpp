@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "larp_image.h"
+#include "larp_threads.h"
 
 namespace
 {
@@ -41,6 +42,7 @@ uint32_t g_tlsHolder;
 uint32_t g_tlsSlot;
 const uint32_t* g_threadCount;
 void* const* g_threadTable;
+uint32_t g_runsAs;      // the C++ script thread that natives ran as last. Script thread only.
 using NewObject = void* (*)(const void* classRecord, int flags);
 NewObject g_newObject;
 
@@ -51,13 +53,6 @@ constexpr uint32_t kNativeModuleName = Joaat("native");
 constexpr uint64_t kModuleFormatHash = 0x5936CAB2EADBCE67ull;
 constexpr size_t kContextProgram = 0x20, kContextFrameTop = 0x48, kContextFrameCurrent = 0x50, kContextFrameLimit = 0x58,
     kContextDepth = 0x60, kContextLocals = 0x70, kContextStack = 0x90, kFrameSize = 0x38, kProgramCode = 0xE8;
-
-struct ThreadEntry
-{
-    uint32_t id;
-    uint32_t pad;
-    void* thread;
-};
 
 struct ScriptContext
 {
@@ -246,6 +241,18 @@ bool InImage(const void* address)
     return at >= g_base && at < g_base + g_size;
 }
 
+// Whether a script thread is one natives can build things as.
+bool IsCppThread(const ThreadEntry& entry)
+{
+    if (!entry.id || !entry.thread || At<uint8_t>(entry.thread, 0x344) == 7)
+        return false;
+    auto* vtable = *static_cast<const uint8_t* const* const*>(entry.thread);
+    if (!InImage(vtable) || !InImage(vtable[0x58 / 8]))
+        return false;
+    const uint8_t* canCreate = vtable[0x58 / 8];
+    return canCreate[0] == 0xB0 && canCreate[1] == 0x01 && canCreate[2] == 0xC3;
+}
+
 void* FindCppThread()
 {
     if (!g_threadCount || !g_threadTable)
@@ -256,18 +263,9 @@ void* FindCppThread()
         auto* entries = static_cast<const ThreadEntry*>(*g_threadTable);
         if (!entries || count == 0 || count > 4096)
             return nullptr;
-        for (uint32_t i = 0; i < count; i++)
-        {
-            const ThreadEntry& entry = entries[i];
-            if (!entry.id || !entry.thread || At<uint8_t>(entry.thread, 0x344) == 7)
-                continue;
-            auto* vtable = *static_cast<const uint8_t* const* const*>(entry.thread);
-            if (!InImage(vtable) || !InImage(vtable[0x58 / 8]))
-                continue;
-            const uint8_t* canCreate = vtable[0x58 / 8];
-            if (canCreate[0] == 0xB0 && canCreate[1] == 0x01 && canCreate[2] == 0xC3)
-                return entry.thread;
-        }
+        const ThreadEntry* found = ThreadToRunAs(entries, count, g_runsAs, IsCppThread);
+        g_runsAs = found ? found->id : 0;
+        return found ? found->thread : nullptr;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {

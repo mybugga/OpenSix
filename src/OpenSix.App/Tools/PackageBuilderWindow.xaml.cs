@@ -162,12 +162,17 @@ public partial class PackageBuilderWindow : Window
 
     // ------------------------------------------------------------------ items
 
-    /// <summary>Adds a ped or vehicle pack (as the vehicle porter's Add to package does).</summary>
+    /// <summary>Adds a ped, clothing, vehicle, prop or weapon pack (as the porters' Add to package does).</summary>
     internal void AddPack(string file)
     {
         string path = PackagePath(file, new Dictionary<string, string>(), null);
-        Gta6ModPackageItem item = file.EndsWith(Gta6ModelPack.Extension, StringComparison.OrdinalIgnoreCase)
-            ? new Gta6PackagePedItem(path) : new Gta6PackageVehicleItem(path);
+        Gta6ModPackageItem item = Path.GetExtension(file).ToLowerInvariant() switch
+        {
+            Gta6ModelPack.Extension => new Gta6PackagePedItem(path, Gta6PackageItemLabels.IsClothes(file) ? true : null),
+            Gta6ObjectPack.Extension => new Gta6PackagePropItem(path),
+            Gta6WeaponPack.Extension => new Gta6PackageWeaponItem(path),
+            _ => new Gta6PackageVehicleItem(path),
+        };
         items.Add(new PackageBuilderItem(item, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [path] = file }));
         Items.SelectedIndex = items.Count - 1;
         Status.Text = Localized("Ui.PackageBuilder.Added", Path.GetFileName(file));
@@ -190,9 +195,9 @@ public partial class PackageBuilderWindow : Window
 
     void Edit_Click(object sender, RoutedEventArgs e)
     {
-        if (Items.SelectedItem is not PackageBuilderItem old || !PackageItemDialog.Types.Contains(old.Item.Type))
+        if (Items.SelectedItem is not PackageBuilderItem old || !PackageItemDialog.Types.Contains(old.Kind))
             return;
-        if (PackageItemDialog.Edit(this, old.Item.Type, old, (file, taken) => PackagePath(file, taken, old)) is not { } item)
+        if (PackageItemDialog.Edit(this, old.Kind, old, (file, taken) => PackagePath(file, taken, old)) is not { } item)
             return;
         int at = items.IndexOf(old);
         items[at] = item;

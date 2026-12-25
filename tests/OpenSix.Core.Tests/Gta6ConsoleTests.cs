@@ -36,6 +36,22 @@ public class Gta6ConsoleTests
     }
 
     [Fact]
+    public void ItsNamesAreWrittenAKindAtATime()
+    {
+        var mods = Directory.CreateTempSubdirectory("opensix-mods-").FullName;
+        Assert.False(Gta6Console.HasNames(mods, "object"));
+        Gta6Console.WriteNames(mods, "object", ["prop_b", "prop_a"]);
+        string names = Path.Combine(mods, "opensix", "console", "names.txt");
+        Assert.Equal(["object prop_a", "object prop_b"], File.ReadAllLines(names));
+
+        File.AppendAllLines(names, ["# mine", "Particle old_fx old_effect"]);
+        Assert.True(Gta6Console.HasNames(mods, "particle"));
+        Assert.False(Gta6Console.HasNames(mods, "vehicle"));
+        Gta6Console.WriteNames(mods, "particle", ["core spark"]);
+        Assert.Equal(["object prop_a", "object prop_b", "# mine", "particle core spark"], File.ReadAllLines(names));
+    }
+
+    [Fact]
     public void KeysVodkaUsesAreFlagged()
     {
         var runner = Directory.CreateTempSubdirectory("opensix-vodka-").FullName;

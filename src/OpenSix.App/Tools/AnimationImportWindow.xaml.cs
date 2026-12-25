@@ -183,7 +183,7 @@ public partial class AnimationImportWindow : Window
         var model = MainViewModel.Gta6AnimationModel(Ped(result.Female), result.Female ? "Lucia" : "Jason", null);
         Preview.ShowModel(model);
         PreviewPlaceholder.Visibility = Visibility.Collapsed;
-        var (name, data, _, clips) = result.Dictionary;
+        var (name, data, _, clips, _) = result.Dictionary;
         Clips.ItemsSource = clips;
         Clips.SelectedIndex = clips.Count > 0 ? 0 : -1;
         InstallButton.IsEnabled = SaveButton.IsEnabled = true;

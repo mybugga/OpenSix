@@ -61,7 +61,7 @@ public sealed record Gta6WeaponStats(float? Damage = null, int? ClipSize = null,
 /// names are not known (the archive lists them by hashes no tried name gives), which is why the copies go into the
 /// donor's file rather than a file of their own.
 /// </summary>
-public static class Gta6WeaponMetadata
+public static partial class Gta6WeaponMetadata
 {
     public const string NestedPath = "packs/base/data/weapons/weapon_metadata";
     public const uint InfoType = 0x454C2E3B, SpecType = 0xBC92474A, SlotType = 0x308ADC12;
@@ -134,11 +134,17 @@ public static class Gta6WeaponMetadata
 
     internal static IReadOnlyDictionary<uint, ulong> ElementModels(IEnumerable<ItemFile> itemFiles) => Elements(itemFiles, ElementModel);
 
-    /// <summary>The surface (a name of <c>data/weapon_surface_presets.psin</c>: its finish and wear) of every model element, by the element's name.</summary>
-    public static IReadOnlyDictionary<uint, uint> ElementSurfaces(string packsPath, Rpf9Keys keys) => ElementSurfaces(ItemFiles(packsPath, keys));
+    /// <summary>What a model element shows.</summary>
+    /// <param name="Model">Its model's Murmur64.</param>
+    /// <param name="ModelJoaat">Its model's joaat.</param>
+    /// <param name="Surface">A name of <c>data/weapon_surface_presets.psin</c>: the model's finish and wear.</param>
+    public readonly record struct ElementLook(ulong Model, uint ModelJoaat, uint Surface);
 
-    internal static IReadOnlyDictionary<uint, uint> ElementSurfaces(IEnumerable<ItemFile> itemFiles) =>
-        Elements(itemFiles, (pso, element) => U32(pso, element, ElementSurfaceAt));
+    /// <summary>What every model element the files of <c>weapon_metadata.rpf</c> define shows, by the element's name.</summary>
+    public static IReadOnlyDictionary<uint, ElementLook> ElementLooks(string packsPath, Rpf9Keys keys) => ElementLooks(ItemFiles(packsPath, keys));
+
+    internal static IReadOnlyDictionary<uint, ElementLook> ElementLooks(IEnumerable<ItemFile> itemFiles) =>
+        Elements(itemFiles, (pso, element) => new ElementLook(ElementModel(pso, element), U32(pso, element, ElementJoaatAt), U32(pso, element, ElementSurfaceAt)));
 
     static Dictionary<uint, T> Elements<T>(IEnumerable<ItemFile> itemFiles, Func<Gta6Pso, Item, T> read)
     {
@@ -452,13 +458,13 @@ public static class Gta6WeaponMetadata
     /// spec and slot for each of <paramref name="clones"/>: the copies at the ends of their types' blocks
     /// (<see cref="Gta6PsoGrowth"/>), their pointers inserted after the stock items in the root list, where it is (the data
     /// after it in its block moves, and every pointer to it with it), so the file grows by little more than the copies.
-    /// A magazine of a clone's own has the surface of the donor's, looked up in <paramref name="surfaces"/>
-    /// (<see cref="ElementSurfaces"/>) where a file of shared parts defines that (the micro SMG's). A clone with a rate of fire
+    /// A magazine of a clone's own has the look of the donor's but for its model, looked up in <paramref name="looks"/>
+    /// (<see cref="ElementLooks"/>) where a file of shared parts defines that (the micro SMG's). A clone with a rate of fire
     /// of its own names its own timing when the donor's is one of <paramref name="timings"/>; the file of those gets it
     /// (<see cref="AddTimings"/>). One with a spread of its own names its own accuracy in the same way (<paramref name="accuracies"/>,
     /// <see cref="AddAccuracies"/>).
     /// </summary>
-    public static byte[] AddWeapons(byte[] file, uint donor, IReadOnlyList<Gta6WeaponClone> clones, IReadOnlyDictionary<uint, uint>? surfaces = null,
+    public static byte[] AddWeapons(byte[] file, uint donor, IReadOnlyList<Gta6WeaponClone> clones, IReadOnlyDictionary<uint, ElementLook>? looks = null,
         IReadOnlySet<uint>? timings = null, IReadOnlySet<uint>? accuracies = null)
     {
         var pso = Gta6Pso.Load(file);
@@ -496,7 +502,7 @@ public static class Gta6WeaponMetadata
             }
             var magazine = clone is { Model: not null, Magazine: not null } ? StandardMagazine(pso, items, info, spec) : null;
             if (clone.Model is { } model)
-                added.AddRange(OwnLayout(pso, growth, items, info, infoCopy, clone.Weapon, model, magazine, clone.Magazine, surfaces));
+                added.AddRange(OwnLayout(pso, growth, items, info, infoCopy, clone.Weapon, model, magazine, clone.Magazine, looks));
             if (clone.Stats is { } stats)
                 added.AddRange(OwnStats(pso, growth, items, info, infoCopy, clone.Weapon, stats));
             var specCopy = Copy(pso, spec);
@@ -555,7 +561,11 @@ public static class Gta6WeaponMetadata
     static bool HasFlag(byte[] file, uint weapon, uint flag)
     {
         var pso = Gta6Pso.Load(file);
-        var info = Items(pso).First(item => item.Type == InfoType && Name(pso, item) == weapon);
+        return HasFlag(pso, Items(pso).First(item => item.Type == InfoType && Name(pso, item) == weapon), flag);
+    }
+
+    static bool HasFlag(Gta6Pso pso, Item info, uint flag)
+    {
         var (at, mask) = FlagAt(pso, flag);
         return (pso.Block(info.Block)[info.Offset + at] & mask) != 0;
     }
@@ -699,7 +709,7 @@ public static class Gta6WeaponMetadata
     // With a magazine of its own, the slot of the donor's `standard` one shows that only.
     // Gives the root items added.
     static IEnumerable<ulong> OwnLayout(Gta6Pso pso, Gta6PsoGrowth growth, List<Item> items, Item info, byte[] infoCopy, string weapon, string model,
-        StandardPart? standard, Gta6WeaponMagazine? magazine, IReadOnlyDictionary<uint, uint>? surfaces)
+        StandardPart? standard, Gta6WeaponMagazine? magazine, IReadOnlyDictionary<uint, ElementLook>? looks)
     {
         uint layoutName = U32(pso, info, InfoLayoutAt);
         var layout = items.FirstOrDefault(item => item.Type == LayoutType && Name(pso, item) == layoutName)
@@ -736,8 +746,8 @@ public static class Gta6WeaponMetadata
         }
 
         // Makes the option of the donor's standard magazine the own one's: shown when that is fitted, at no size without a model. Its
-        // element is made from the donor's, or from the held part's with the donor's surface where a file of shared parts defines
-        // it (the micro SMG's).
+        // element is made from the donor's, or from the held part's with the donor's look where a file of shared parts defines
+        // it (the micro SMG's): with the held part's own look, a hidden one showed a second receiver in the place of the weapon.
         void ShowMagazine(byte[] option)
         {
             string name = MagazineOf(weapon);
@@ -748,8 +758,8 @@ public static class Gta6WeaponMetadata
             BinaryPrimitives.WriteUInt64LittleEndian(option.AsSpan(OptionConditionAt), growth.Append(at.Block, condition, like: pointer));
             uint stock = BinaryPrimitives.ReadUInt32LittleEndian(option), own = GtaHash.Joaat(name + "_MODEL");
             var element = items.FirstOrDefault(item => item.Type == ElementType && Name(pso, item) == stock);
-            uint? surface = element == null && surfaces != null && surfaces.TryGetValue(stock, out uint shared) ? shared : null;
-            added.Add(OwnElement(pso, growth, element ?? held, own, magazine!.Model, surface));
+            ElementLook? look = element == null && looks != null && looks.TryGetValue(stock, out var shared) ? shared : null;
+            added.Add(OwnElement(pso, growth, element ?? held, own, magazine!.Model, look));
             Write(option, 0, own);
         }
 
@@ -784,20 +794,19 @@ public static class Gta6WeaponMetadata
         return added;
     }
 
-    // A copy of the model element `element` named `name`, showing `model` at its full size, or nothing; with `surface` when
-    // given. Gives the root item added.
-    static ulong OwnElement(Gta6Pso pso, Gta6PsoGrowth growth, Item element, uint name, string? model, uint? surface = null)
+    // A copy of the model element `element` named `name`, showing `model` at its full size, or nothing (its own model at no
+    // size); with `look` in the place of its own when given. Gives the root item added.
+    static ulong OwnElement(Gta6Pso pso, Gta6PsoGrowth growth, Item element, uint name, string? model, ElementLook? look = null)
     {
         var copy = Copy(pso, element);
         Write(copy, NameAt, name);
-        if (surface is uint finish)
-            Write(copy, ElementSurfaceAt, finish);
-        BinaryPrimitives.WriteSingleLittleEndian(copy.AsSpan(ElementScaleAt), model == null ? HiddenScale : 1f);
+        var shown = look ?? new ElementLook(ElementModel(pso, element), U32(pso, element, ElementJoaatAt), U32(pso, element, ElementSurfaceAt));
         if (model != null)
-        {
-            BinaryPrimitives.WriteUInt64LittleEndian(copy.AsSpan(ElementModelAt), Rpf9Names.Hash(model.ToLowerInvariant()));
-            Write(copy, ElementJoaatAt, GtaHash.Joaat(model));
-        }
+            shown = shown with { Model = Rpf9Names.Hash(model.ToLowerInvariant()), ModelJoaat = GtaHash.Joaat(model) };
+        BinaryPrimitives.WriteUInt64LittleEndian(copy.AsSpan(ElementModelAt), shown.Model);
+        Write(copy, ElementJoaatAt, shown.ModelJoaat);
+        Write(copy, ElementSurfaceAt, shown.Surface);
+        BinaryPrimitives.WriteSingleLittleEndian(copy.AsSpan(ElementScaleAt), model == null ? HiddenScale : 1f);
         return growth.Append(element.Block, copy, like: element.Pointer);
     }
 

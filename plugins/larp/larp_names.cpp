@@ -4,6 +4,7 @@
 
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 #include "larp_console.h"
 #include "larp_console_text.h"
@@ -13,6 +14,7 @@ namespace
 {
 std::once_flag g_loaded;
 std::vector<Name> g_names;
+std::unordered_map<uint64_t, const Name*> g_models;
 
 // The flat objects of a JSON array ({"a": "b", ...} with string values), as OpenSix writes its addon lists; other
 // values are skipped.
@@ -57,13 +59,8 @@ std::vector<std::map<std::wstring, std::wstring>> JsonObjects(const std::wstring
 
 void LoadNamesFile()
 {
-    std::wstring text = ReadText(ConsoleFolder() + L"\\names.txt");
-    size_t start = 0;
-    while (start < text.size())
+    for (const std::wstring& line : SplitLines(ReadText(ConsoleFolder() + L"\\names.txt")))
     {
-        size_t end = text.find(L'\n', start);
-        std::wstring line = text.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
-        start = end == std::wstring::npos ? text.size() : end + 1;
         std::vector<std::wstring> words = SplitWords(line);
         if (words.size() < 2 || words[0][0] == L'#')
             continue;
@@ -107,6 +104,15 @@ void LoadAddons()
     std::erase_if(g_names, [](const Name& name) { return name.name.empty(); });
 }
 
+// An addon's name comes before the game's own of the same model.
+void IndexModels()
+{
+    for (const Name& name : g_names)
+        if (name.kind == NameKind::Vehicle || name.kind == NameKind::Ped || name.kind == NameKind::Object)
+            if (const Name*& known = g_models[ModelHash(ToUtf8(name.name))]; !known || known->source.empty())
+                known = &name;
+}
+
 std::wstring WeaponKey(const std::wstring& name)
 {
     std::wstring key;
@@ -144,6 +150,7 @@ const std::vector<Name>& KnownNames()
     {
         LoadNamesFile();
         LoadAddons();
+        IndexModels();
     });
     return g_names;
 }
@@ -159,12 +166,9 @@ std::vector<std::wstring> NamesOf(NameKind kind)
 
 const Name* FindModel(uint64_t modelHash)
 {
-    const Name* found = nullptr;
-    for (const Name& name : KnownNames())
-        if ((name.kind == NameKind::Vehicle || name.kind == NameKind::Ped || name.kind == NameKind::Object) &&
-            ModelHash(ToUtf8(name.name)) == modelHash && (!found || found->source.empty()))
-            found = &name;
-    return found;
+    KnownNames();
+    auto found = g_models.find(modelHash);
+    return found == g_models.end() ? nullptr : found->second;
 }
 
 const Name* FindWeapon(const std::wstring& typed)

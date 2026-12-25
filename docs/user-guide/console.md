@@ -34,8 +34,8 @@ off (or no `console.ini`), the plugin adds nothing to the game and hooks nothing
 | Player | `weapon <name>`, `setmodel <ped>` (alone: back to yourself), `wear <clothes>` (addon clothes, or a kit as `0x...`; `wear off`: what you wore before; `wear list`: which clothes you have on; loading a save takes them off, so put them on again then), `god [on/off]`, `heal`, `noclip [on/off]`, `tp <x> <y> <z>`, `tp wp` (to the waypoint), `pos` (prints and copies where you are) |
 | Vehicle | `fix`, `lights <on/off/game>`, `extra <number> <on/off>`, `door <number>` (opens one, from 0; `door all`, `door shut`) |
 | World | `time <hour> [minute]`, `freezetime [on/off]`, `weather <name>`, `freezeweather [on/off]` |
-| Models | `model <name>` (is it in the game, what kind, which addon), `info` (what you aim at, or the vehicle you're in), `hash <name>` |
-| Testing | `anim <dictionary> <clip> [loop]`, `stopanim`, `sound <event> <soundset>`, `particle <dictionary> <effect> [scale]` (on the ground in front of you; `particle loop <dictionary> <effect>` keeps one going until `particle stop`; `particle list [text]` finds names): try out what you installed; `seat` (where you, the seat and the wheel are in a vehicle) |
+| Models | `model <name>` (is it in the game, what kind, which addon), `info` (what you aim at, or the vehicle you're in), `near [text]` (what is around you, the nearest first, and copies its name), `hash <name>` |
+| Testing | `animscene <name>`, `animwalk <walk>` and `anim <dictionary> <clip>` ([below](#animations)), `stopanim`, `sound <event> <soundset>`, `particle <dictionary> <effect> [scale]` (on the ground in front of you; `particle loop <dictionary> <effect>` keeps one going until `particle stop`; `particle list [text]` finds names): try out what you installed; `seat` (where you, the seat and the wheel are in a vehicle) |
 | Loader | `mods` (what the mods folder adds), `status` (what the plugin reported, and whether game commands can run now), `log [filter]`, `openlog` |
 | Console | `bind <key> "<commands>"`, `unbind <key>`, `binds`, `alias <name> "<commands>"`, `exec <file>`, `history`, `echo`, `clear` |
 
@@ -45,6 +45,26 @@ fog, drizzle, shower, rain, thunder, thunderstorm, hurricane, sandstorm.
 Every command answers with one line: what it did, or why it couldn't ("isn't a model in the game", "didn't load within
 5 seconds", "get in a vehicle first"). Commands that use the game wait until the game's scripts run (not on loading
 screens); `status` says why when they can't.
+
+## Animations
+
+Animations made in the [Scene Builder](animations.md) are played by their names:
+
+- `animscene my_scene` plays it with every ped, vehicle and object in it, and `animscene stop` ends it. `with <ped>` takes another ped
+  as the second one. A scene that was made before a wall plays at the wall you face. It also ends when you die, are arrested or use `tp`.
+- `animwalk my_walk run my_run idle my_idle` has you walk, run and stand with your own; `run` and `idle` can be left out.
+  `animwalk off` ends it.
+
+`anim <dictionary> <clip>` plays any single clip, the game's too, on you. Words after it say how:
+
+| Words | |
+|---|---|
+| `loop`, `keep` | over and over; stay in the last pose |
+| `walk`, `arms`, `rightarm`, `leftarm`, `head` | only these play, and you can walk meanwhile |
+| `untilmove` | ends when you move |
+| `speed 1.5`, `blend 0.5` | how fast, and how many seconds it takes to come in and go out |
+| `on last`, `on aimed` | what you spawned last, or aim at, plays it: a ped, an object or a vehicle |
+| `mask`, `flags` | bits of the game's own settings, for who knows them |
 
 ## Binds and command files
 

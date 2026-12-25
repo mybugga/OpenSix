@@ -41,12 +41,24 @@ void ConsoleRun(const std::wstring& line);
 // Runs the commands in a file of the console folder, one line each ('#' starts a comment). False when it can't be read.
 bool ConsoleExec(const std::wstring& name);
 
+// Puts a text on the clipboard.
+void CopyText(const std::wstring& text);
+
 std::wstring ConsoleFolder();
 std::wstring ConsoleGameFolder();
 std::wstring ConsoleLogsFolder();
 
 // Whether commands that use the game can run now; `why` says what isn't ready.
 bool GameReady(std::wstring& why);
+// The same for a command, which prints why not.
+inline bool GameNow()
+{
+    std::wstring why;
+    if (GameReady(why))
+        return true;
+    ConsolePrint(Tone::Error, L"That needs the game, which isn't ready: %s.", why.c_str());
+    return false;
+}
 
 // Binds (a key runs a command line while the console is closed) and aliases (a name runs a command line). An empty
 // line removes one. Binds are saved to binds.cfg.

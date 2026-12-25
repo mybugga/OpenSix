@@ -36,7 +36,7 @@ public sealed partial class MainViewModel
         new Tools.AnimationImportWindow(game.Folder, keys, settings) { Owner = Application.Current.MainWindow }.Show();
     }
 
-    /// <summary>Tools > Animation Builder: an animation posed by hand on Jason or Lucia, then installed.</summary>
+    /// <summary>Tools > Scene Builder: an animation of peds, vehicles and objects posed by hand, then installed.</summary>
     void ShowAnimationBuilder()
     {
         if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
@@ -65,7 +65,7 @@ public sealed partial class MainViewModel
     {
         if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)
             return;
-        new Tools.PortWindow(game.Folder, keys, settings, (Core.Formats.Gta6.Port.Gta6PortKind)kind!) { Owner = Application.Current.MainWindow }.Show();
+        new Tools.PortWindow(game.Folder, keys, settings, (Core.Formats.Gta6.Port.Gta6PortKind)kind!, pack => ShowPackageBuilder(pack)) { Owner = Application.Current.MainWindow }.Show();
     }
 
     /// <summary>Tools > Addon Sounds: new wave banks registered and the Sounds REL naming them made playable.</summary>

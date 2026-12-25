@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <map>
 
@@ -52,6 +53,7 @@ std::map<UINT, std::wstring> g_binds;
 std::map<std::wstring, std::wstring> g_aliases;
 std::wstring g_gameProblem;
 Hints g_hints;
+HANDLE g_hintsWanted;       // an event
 std::wstring g_summary;
 
 std::wstring g_game, g_logs, g_folder;
@@ -105,18 +107,7 @@ std::vector<std::wstring> FileLines(const std::wstring& path)
     std::wstring text = FromUtf8(ReadFileText(path));
     if (!text.empty() && text[0] == 0xFEFF)
         text.erase(0, 1);
-    std::vector<std::wstring> lines;
-    size_t start = 0;
-    while (start < text.size())
-    {
-        size_t end = text.find(L'\n', start);
-        std::wstring line = text.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
-        if (!line.empty() && line.back() == L'\r')
-            line.pop_back();
-        lines.push_back(line);
-        start = end == std::wstring::npos ? text.size() : end + 1;
-    }
-    return lines;
+    return SplitLines(text);
 }
 
 void AddLine(Tone tone, std::wstring text)
@@ -273,12 +264,28 @@ AtCaret ReadAtCaret()
     return at;
 }
 
-void UpdateHints()
+void WantHints()
 {
-    AtCaret at = ReadAtCaret();
-    Hints hints = HintsFor(at.words, at.typed);
-    Lock lock;
-    g_hints = std::move(hints);
+    {
+        Lock lock;
+        g_hints.rest.clear();   // it belongs to the word as it was
+    }
+    SetEvent(g_hintsWanted);
+}
+
+// Works the hints out on a thread of its own: a long list of names takes a moment, and the keys pressed in it would be missed.
+DWORD WINAPI HintsWorker(LPVOID)
+{
+    while (WaitForSingleObject(g_hintsWanted, INFINITE) == WAIT_OBJECT_0)
+    {
+        AtCaret at = ReadAtCaret();
+        Hints hints = HintsFor(at.words, at.typed);
+        Lock lock;
+        // (Else more was typed, and they are wanted anew already.)
+        if (g_input.compare(0, g_caret, at.before) == 0)
+            g_hints = std::move(hints);
+    }
+    return 0;
 }
 
 // Tab: completes the word before the caret (a command name first, then what that command takes), and lists the
@@ -441,7 +448,7 @@ void OnKey(UINT vk, const std::wstring& text, bool repeat)
         Complete();
     else
         Edit(vk, text);
-    UpdateHints();
+    WantHints();
 }
 
 // --- drawing (render thread) ---
@@ -776,6 +783,9 @@ DWORD WINAPI ConsoleWorker(LPVOID)
     LoadBinds();
     LoadHistory();
     MakeSummary();
+    g_hintsWanted = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (HANDLE hints = g_hintsWanted ? CreateThread(nullptr, 0, HintsWorker, nullptr, 0, nullptr) : nullptr)
+        CloseHandle(hints);
     SetKeyHandler(&OnKey);
     ConsolePrint(Tone::Dim, L"OpenSix console %d.%d.%d. Type help for the commands; %s or Esc closes it.", OPENSIX_VERSION_MAJOR,
         OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH, KeyLabel().c_str());
@@ -876,6 +886,21 @@ bool ConsoleExec(const std::wstring& name)
             RunLine(line, 0);
     }
     return true;
+}
+
+void CopyText(const std::wstring& text)
+{
+    if (!OpenClipboard(nullptr))
+        return;
+    EmptyClipboard();
+    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t)))
+    {
+        std::memcpy(GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(memory);
+        if (!SetClipboardData(CF_UNICODETEXT, memory))
+            GlobalFree(memory);
+    }
+    CloseClipboard();
 }
 
 std::wstring ConsoleFolder()

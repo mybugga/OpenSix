@@ -69,7 +69,7 @@ public static class Gta6FootSteps
                 if (rotations[i] is { } track)
                     rotation[i] = Quaternion.Normalize(new Quaternion(track[f].X, track[f].Y, track[f].Z, track[f].W));
             if (positions != null)
-                translation[skeleton.Root] = new Vector3(positions[f].X, positions[f].Y, positions[f].Z);
+                translation[skeleton.Root] = new Vector3(positions[f].X, positions[f].Y, positions[f].Z) * skeleton.Size;
             var (_, position) = Gta6AnimationRetarget.Forward(skeleton.Parents, rotation, translation);
             result[f] = [.. indexes.Select(i => position[i].Z)];
         }

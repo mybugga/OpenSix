@@ -91,11 +91,12 @@ public static partial class Gta6ObjectPort
     /// <paramref name="movable"/>, which those without an archetype need. Without <paramref name="name"/> an object gets its model's, or one
     /// like it that is free (<see cref="NewNames"/>).
     /// With <paramref name="colours"/> every other colour a tint palette gives an object is installed too, as an object of its own.
-    /// With <paramref name="buildOnly"/> the models are only made, in that folder.
+    /// With <paramref name="buildOnly"/> the models are only made, in that folder; with <paramref name="pack"/> only a pack of them to
+    /// share (<see cref="Gta6ObjectPack"/>), without the textures that are GTA V's own.
     /// </summary>
     public static IReadOnlyList<string> Install(string source, string gameFolder, string modsFolder, Rpf9Keys keys, GtaVKeys? gtavKeys = null,
         string? only = null, string? name = null, string? replaces = null, string? gtavFolder = null, bool movable = false, bool colours = false,
-        string? buildOnly = null, Action<Gta6PortStage>? watch = null)
+        string? buildOnly = null, Action<Gta6PortStage>? watch = null, string? pack = null)
     {
         if (movable && replaces != null)
             throw new InvalidOperationException("A replaced prop moves or stays as the game's own does; --movable is for new objects.");
@@ -103,20 +104,21 @@ public static partial class Gta6ObjectPort
             throw new InvalidOperationException("A replaced prop has one look; --colours is for new objects.");
         // Held for the whole run: every archive opened in it reads its names from here.
         var paths = Rpf9Names.Shared();
-        if (buildOnly == null)
+        bool installs = buildOnly == null && pack == null;
+        if (installs)
         {
             Gta6ModsLayout.Prepare(modsFolder);
             Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, Levels);
         }
         var log = new List<string>();
-        var state = Load(modsFolder);
+        var state = pack == null ? Load(modsFolder) : new();
         replaces = replaces?.ToLowerInvariant();
         name = name?.ToLowerInvariant() ?? (replaces == null ? null : replaces + ReplacementSuffix);
-        IReadOnlySet<string> Defined(IEnumerable<string> names) => Gta6ObjectDefinitions.Find(gameFolder, keys, names).SelectMany(d => d.Names).ToHashSet();
+        IReadOnlySet<string> Defined(IEnumerable<string> names) => GamesOwn(gameFolder, keys, names);
         if (name != null && replaces == null && Defined([name]).Count > 0)
             throw new InvalidOperationException($"The game has a prop {name}: give the object another name (--name), or replace the game's (--replace {name}).");
         var built = Convert(source, gameFolder, keys, gtavKeys, only, name, log, gtavFolder, replaces == null ? null : Floor(gameFolder, keys, replaces), colours,
-            replaces == null ? movable ? true : null : false, Defined, watch);
+            replaces == null ? movable ? true : null : false, Defined, watch, stockTextured: pack == null);
         if (colours)
         {
             // The other colours' names are only known now.
@@ -138,10 +140,16 @@ public static partial class Gta6ObjectPort
         }
         // Refused before anything in the mods folder changes.
         var places = Places(gameFolder, keys, state, log);
+        if (pack != null)
+        {
+            Gta6ObjectPack.Write(pack, built);
+            GC.KeepAlive(paths);
+            return [.. log, Gta6ModsWriter.Plan(gameFolder, modsFolder, Levels)];
+        }
         Directory.CreateDirectory(Path.Combine(buildOnly ?? modsFolder, Gta6ModsPaths.ObjectModels));
         foreach (var (addon, data) in built)
             File.WriteAllBytes(ModelFile(buildOnly ?? modsFolder, addon.Name), data);
-        if (buildOnly == null)
+        if (installs)
             log.AddRange(Rebuild(gameFolder, modsFolder, keys, state, places));
         else
             log.Add(Gta6ModsWriter.Plan(gameFolder, modsFolder, Levels));
@@ -157,6 +165,11 @@ public static partial class Gta6ObjectPort
         var gone = state.Objects.Where(o => new[] { o.Name, o.Replaces, o.Source }.Contains(name, StringComparer.OrdinalIgnoreCase)).ToList();
         if (gone.Count == 0)
             throw new InvalidOperationException($"{name} is not an installed addon object, nor a mod with any.");
+        return Uninstall(gone, state, gameFolder, modsFolder, keys);
+    }
+
+    static IReadOnlyList<string> Uninstall(List<Gta6ObjectAddon> gone, Gta6ObjectAddonState state, string gameFolder, string modsFolder, Rpf9Keys keys)
+    {
         state.Objects.RemoveAll(gone.Contains);
         var log = Rebuild(gameFolder, modsFolder, keys, state, Places(gameFolder, keys, state, []));
         foreach (var addon in gone)
@@ -164,12 +177,16 @@ public static partial class Gta6ObjectPort
         return [.. log, .. gone.Select(addon => $"Removed {addon.Name}.")];
     }
 
+    // Those of the names that are props of the game.
+    static HashSet<string> GamesOwn(string gameFolder, Rpf9Keys keys, IEnumerable<string> names) =>
+        Gta6ObjectDefinitions.Find(gameFolder, keys, names).SelectMany(d => d.Names).ToHashSet();
+
     // A moving object rests on its boxes, hulls and round parts: triangles have no volume, and the ground is triangles too.
     static bool HasSolidParts(byte[] data, ulong flags) =>
         Gta6DrawableFile.Load(data, flags, Gta6DrawableFile.DrawableKind).Drawables[0].Bound is { } bound &&
         bound.Children.Any(child => child.Bound.Type != CollisionBoundType.Bvh);
 
-    static string ModelFile(string modsFolder, string name) => Path.Combine(modsFolder, Gta6ModsPaths.ObjectModels, name + ".zdr");
+    internal static string ModelFile(string modsFolder, string name) => Path.Combine(modsFolder, Gta6ModsPaths.ObjectModels, name + ".zdr");
 
     /// <summary>
     /// Builds the objects of <paramref name="source"/> without installing them, their lowest point at <paramref name="floor"/> if given,
@@ -178,11 +195,11 @@ public static partial class Gta6ObjectPort
     /// </summary>
     public static IReadOnlyList<(Gta6ObjectAddon Addon, byte[] Data)> Convert(string source, string gameFolder, Rpf9Keys keys, GtaVKeys? gtavKeys,
         string? only, string? name, List<string> log, string? gtavFolder = null, float? floor = null, bool colours = false, bool? moves = null,
-        Func<IEnumerable<string>, IReadOnlySet<string>>? defined = null, Action<Gta6PortStage>? watch = null)
+        Func<IEnumerable<string>, IReadOnlySet<string>>? defined = null, Action<Gta6PortStage>? watch = null, bool stockTextured = true)
     {
         if (name != null && !ValidName().IsMatch(name))
             throw new InvalidDataException($"'{name}' can't be a model's name (letters, digits and _ only); give another with --name.");
-        var mod = new Gta6ObjectSource(source, gtavKeys, log, gtavFolder);
+        var mod = new Gta6ObjectSource(source, gtavKeys, log, gtavFolder, stockTextured);
         var models = mod.Models.Where(model => only == null || string.Equals(model, only, StringComparison.OrdinalIgnoreCase)).ToList();
         if (models.Count == 0)
             throw new InvalidDataException(only == null ? $"{Path.GetFileName(source)} has no .ydr or .yft model." : $"{Path.GetFileName(source)} has no model {only}.");

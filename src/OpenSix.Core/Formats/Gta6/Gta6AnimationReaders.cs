@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenSix.Core.Archives.Rpf7;
 using OpenSix.Core.Crypto;
@@ -24,21 +25,47 @@ public static class Gta6AnimationReaders
 
     /// <summary>
     /// Every animation in a file (a glTF, FBX or YCD can hold several), named after the file, its takes or its clips. A
-    /// GTA V clip dictionary needs the GTA V skeleton its clips drive (<see cref="LoadGtavSkeleton"/>).
+    /// GTA V clip dictionary needs the GTA V skeleton its clips drive (<see cref="LoadGtavSkeleton"/>). A damaged file is an
+    /// <see cref="InvalidDataException"/> that says so.
     /// </summary>
     public static IReadOnlyList<Gta6AnimationSource> Read(string path, string? blender = null, Func<Skeleton>? gtavSkeleton = null)
     {
         string extension = Path.GetExtension(path).ToLowerInvariant();
         return extension switch
         {
-            ".glb" or ".gltf" => ReadGltf(path),
-            ".bvh" => [ReadBvh(path)],
-            ".psa" => [ReadPsa(path)],
-            ".ycd" => ReadYcd(path, gtavSkeleton?.Invoke() ?? throw new InvalidOperationException(
+            ".glb" or ".gltf" => Whole(path, ReadGltf),
+            ".bvh" => [Whole(path, ReadBvh)],
+            ".psa" => [Whole(path, ReadPsa)],
+            ".ycd" => Clips(gtavSkeleton?.Invoke() ?? throw new InvalidOperationException(
                 "A GTA V .ycd needs the GTA V skeleton its clips drive: give the GTA V game folder or a ped .ydd / .yft with --gtav.")),
             _ when BlenderExtensions.Contains(extension) => ReadThroughBlender(path, blender),
             _ => throw new InvalidDataException($"'{Path.GetFileName(path)}' is not an animation format OpenSix reads (glTF, GLB, BVH, PSA, or FBX / DAE through Blender)."),
         };
+
+        IReadOnlyList<Gta6AnimationSource> Clips(Skeleton skeleton) => Whole(path, file => ReadYcd(file, skeleton));
+    }
+
+    // Reading a damaged file goes wrong anywhere in it, in the way of what is being read there.
+    static T Whole<T>(string path, Func<string, T> read)
+    {
+        try
+        {
+            return read(path);
+        }
+        catch (Exception error) when (error is JsonException or FormatException or InvalidOperationException or KeyNotFoundException or ArgumentException or IndexOutOfRangeException
+            or NullReferenceException or OverflowException)
+        {
+            string what = error is JsonException or FormatException ? error.Message : "something in it is missing, cut off or not what it should be.";
+            throw new InvalidDataException($"'{Path.GetFileName(path)}' is damaged, or not what its name says: {what}", error);
+        }
+    }
+
+    // Room for the poses. A damaged file may have none, or ask for more than there is memory for; no animation has this many.
+    static Gta6SourcePose[][] Poses(double frames, int bones)
+    {
+        const int Most = 50_000_000;
+        return frames >= 1 && bones > 0 && frames * bones <= Most ? new Gta6SourcePose[(int)frames][]
+            : throw new InvalidDataException($"The file says that it has {frames:N0} frames of {bones:N0} bones, which can't be.");
     }
 
     // glTF 2.0: nodes (TRS or matrix) and their animation channels. Each animation is one clip, sampled at its keys' rate.
@@ -75,9 +102,11 @@ public static class Gta6AnimationReaders
             int size = componentType switch { 5126 => 4, 5122 or 5123 => 2, 5120 or 5121 => 1, _ => throw new InvalidDataException($"Unsupported glTF component type {componentType}.") };
             bool normalized = accessor["normalized"]?.GetValue<bool>() ?? false;
             int count = accessor["count"]!.GetValue<int>();
-            int stride = view["byteStride"]?.GetValue<int>() ?? components * size;
+            int stride = view["byteStride"]?.GetValue<int>() is { } given and > 0 ? given : components * size;
             int start = (view["byteOffset"]?.GetValue<int>() ?? 0) + (accessor["byteOffset"]?.GetValue<int>() ?? 0);
             var data = buffers[view["buffer"]!.GetValue<int>()];
+            if (count < 0 || stride < components * size || count > 0 && start + (count - 1L) * stride + components * size > data.Length)
+                throw new InvalidDataException("The glTF file has less data than it says.");
             var result = new float[count][];
             for (int i = 0; i < count; i++)
             {
@@ -104,16 +133,18 @@ public static class Gta6AnimationReaders
         for (int i = 0; i < nodes.Count; i++)
             foreach (var child in nodes[i]?["children"]?.AsArray() ?? [])
                 parentOf[child!.GetValue<int>()] = i;
+        // Each before its children.
         var order = new List<int>();
-        void Visit(int node)
+        var next = new Stack<int>(Enumerable.Range(0, nodes.Count).Where(i => parentOf[i] < 0).Reverse());
+        while (next.TryPop(out int node))
         {
+            // It would go on for ever where they are in a ring.
+            if (order.Count == nodes.Count)
+                throw new InvalidDataException("The glTF file has a node that is under more than one other.");
             order.Add(node);
-            foreach (var child in nodes[node]?["children"]?.AsArray() ?? [])
-                Visit(child!.GetValue<int>());
+            foreach (var child in (nodes[node]?["children"]?.AsArray() ?? []).Reverse())
+                next.Push(child!.GetValue<int>());
         }
-        for (int i = 0; i < nodes.Count; i++)
-            if (parentOf[i] < 0)
-                Visit(i);
         var position = new int[nodes.Count];
         for (int i = 0; i < order.Count; i++)
             position[order[i]] = i;
@@ -150,8 +181,8 @@ public static class Gta6AnimationReaders
             float rate = step == float.MaxValue ? 30 : Math.Clamp(MathF.Round(1 / step), 1, 240);
             if (start > end)
                 start = end = 0;
-            int frames = Math.Max(2, (int)MathF.Round((end - start) * rate) + 1);
-            var poses = new Gta6SourcePose[frames][];
+            var poses = Poses(Math.Max(2, Math.Round((end - start) * rate) + 1), rest.Length);
+            int frames = poses.Length;
             for (int f = 0; f < frames; f++)
                 poses[f] = (Gta6SourcePose[])rest.Clone();
             foreach (var (node, kind, times, values, interpolation) in channels)
@@ -264,7 +295,10 @@ public static class Gta6AnimationReaders
             else if (upper == "OFFSET")
                 offsets[^1] = new Vector3(Number(), Number(), Number());
             else if (upper == "CHANNELS")
-                channels[^1] = Enumerable.Range(0, int.Parse(Next(), CultureInfo.InvariantCulture)).Select(_ => Next().ToLowerInvariant()).ToArray();
+            {
+                int count = int.Parse(Next(), CultureInfo.InvariantCulture);
+                channels[^1] = count <= tokens.Count ? [.. Enumerable.Range(0, count).Select(_ => Next().ToLowerInvariant())] : throw new InvalidDataException("The BVH file ends early.");
+            }
             else if (upper == "MOTION")
                 break;
         }
@@ -275,8 +309,10 @@ public static class Gta6AnimationReaders
             throw new InvalidDataException("Expected 'Frame Time:' in the BVH motion.");
         Next();
         float frameTime = Number();
+        if ((long)frames * channels.Sum(axes => axes.Length) > tokens.Count)
+            throw new InvalidDataException("The BVH file ends early.");
         var rest = offsets.Select(o => new Gta6SourcePose(Quaternion.Identity, o, Vector3.One)).ToArray();
-        var poses = new Gta6SourcePose[frames][];
+        var poses = Poses(frames, names.Count);
         for (int f = 0; f < frames; f++)
         {
             poses[f] = new Gta6SourcePose[names.Count];
@@ -317,10 +353,14 @@ public static class Gta6AnimationReaders
             string id = Encoding.ASCII.GetString(d, p, 20).Split('\0')[0];
             int size = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(p + 24)), count = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(p + 28));
             p += 32;
+            // What isn't all there, or no chunk at all, is the end of them.
+            if (size < 0 || count < 0 || (long)size * count > d.Length - p)
+                break;
             chunks[id] = (p, size, count);
             p += size * count;
         }
-        if (!chunks.TryGetValue("BONENAMES", out var bones) || !chunks.TryGetValue("ANIMINFO", out var info) || !chunks.TryGetValue("ANIMKEYS", out var keys))
+        if (!chunks.TryGetValue("BONENAMES", out var bones) || !chunks.TryGetValue("ANIMINFO", out var info) || !chunks.TryGetValue("ANIMKEYS", out var keys) ||
+            bones.Size < 104 || info is not { Size: >= 168, Count: > 0 } || keys.Size < 28)
             throw new InvalidDataException("Expected an Unreal PSA file (BONENAMES, ANIMINFO, ANIMKEYS).");
         float F(int at) => BinaryPrimitives.ReadSingleLittleEndian(d.AsSpan(at));
         var names = new string[bones.Count];
@@ -337,7 +377,9 @@ public static class Gta6AnimationReaders
         float rate = F(info.At + 152);
         int frames = BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(info.At + 164));
         int stride = keys.Size;
-        var poses = new Gta6SourcePose[frames][];
+        if ((long)frames * bones.Count * stride > d.Length - keys.At)
+            throw new InvalidDataException("The PSA file ends early.");
+        var poses = Poses(frames, bones.Count);
         for (int f = 0; f < frames; f++)
         {
             poses[f] = new Gta6SourcePose[bones.Count];
@@ -491,7 +533,7 @@ public static class Gta6AnimationReaders
             if (!File.Exists(glb) || !output.Result.Contains("OPENSIX-OK", StringComparison.Ordinal))
                 throw new InvalidDataException($"Blender could not convert {Path.GetFileName(path)}: " +
                     string.Join(" ", (output.Result + error.Result).Split('\n').Where(l => l.Contains("rror") || l.Contains("no animation")).Take(4)));
-            var sources = ReadGltf(glb);
+            var sources = Whole(glb, ReadGltf);
             return sources.Count == 1 ? [sources[0] with { Name = Path.GetFileNameWithoutExtension(path) }] : sources;
         }
         finally

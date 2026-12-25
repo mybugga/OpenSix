@@ -6,6 +6,7 @@ OpenIV does. This guide is for people using it; the rest of `docs/` describes fi
 - [Getting started](getting-started.md): download, choose a game, import keys, where OpenSix keeps its files.
 - [Put a GTA V mod into GTA VI](porting.md): from a downloaded `.rar` to the game, step by step.
 - [Mods](mods.md): the "mods" folder, the ASI Manager, and GTA VI's mods support through larp.
+- [Make your own animation or scene](animations.md): the Scene Builder, with peds, cars, objects and your own walk.
 - [Make your own particle effect](particles.md): the Particle Builder, step by step.
 - [In-game console](console.md): GTA VI's console for spawning, weapons, teleports and model checks.
 - [Troubleshooting](troubleshooting.md): logs, the messages OpenSix and its plugins show, and what to do after a game update.

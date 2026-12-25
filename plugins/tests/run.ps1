@@ -229,6 +229,20 @@ $output = & $objectsTest 2>&1 | Out-String
 Write-Host $output.Trim()
 Check "script objects are held" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
 
+# When the plugin's work gets its turn, also with other mods' hooks on top of its own.
+$scriptTest = Join-Path $repo "artifacts\plugins-build\test\script_test.exe"
+Write-Host "--- scripts"
+$output = & $scriptTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "the plugin's turn in the game's scripts" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The lists of the game's entities, on made-up pools.
+$poolsTest = Join-Path $repo "artifacts\plugins-build\test\pools_test.exe"
+Write-Host "--- entities"
+$output = & $poolsTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "entity lists leave the game its handles" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
 # The mark on the console's vehicles, on a made-up game.
 $marksTest = Join-Path $repo "artifacts\plugins-build\test\marks_test.exe"
 Write-Host "--- marks"
@@ -249,6 +263,13 @@ Write-Host "--- particles"
 $output = & $particlesTest 2>&1 | Out-String
 Write-Host $output.Trim()
 Check "console particle command" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# The console's animation commands, on a made-up game.
+$animTest = Join-Path $repo "artifacts\plugins-build\test\anim_test.exe"
+Write-Host "--- animations"
+$output = & $animTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "console animation commands" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
 
 # The note about known crashes, once for each of the two ways they show.
 $crashTest = Join-Path $repo "artifacts\plugins-build\test\crash_test.exe"

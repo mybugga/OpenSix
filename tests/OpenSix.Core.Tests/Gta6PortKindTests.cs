@@ -41,7 +41,7 @@ public sealed class Gta6PortKindTests
         {
             var needed = keys.Concat(OptionsOf(kind)).Concat(kind.Fields.Select(field => field.Option)).Concat(kind.Fields.SelectMany(field => field.Input switch
             {
-                Gta6PortInput.Text or Gta6PortInput.Suggestion or Gta6PortInput.Folder => [field.Option + ".Hint"],
+                Gta6PortInput.Text or Gta6PortInput.Suggestion or Gta6PortInput.Folder or Gta6PortInput.File => [field.Option + ".Hint"],
                 Gta6PortInput.Choice or Gta6PortInput.OneFlag => new[] { field.Option + ".Auto" },
                 _ => [],
             }));

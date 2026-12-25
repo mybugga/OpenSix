@@ -1,0 +1,23 @@
+<UserControl x:Class="OpenSix.App.Tools.ParticleEffectList"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:tools="clr-namespace:OpenSix.App.Tools">
+    <UserControl.Resources>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
+    </UserControl.Resources>
+    <DockPanel>
+        <TextBox x:Name="Words" DockPanel.Dock="Top" tools:FieldHint.Text="Search, e.g. smoke, fire, water" Style="{StaticResource Field}" Margin="0,2,0,4"
+                 VerticalContentAlignment="Center" TextChanged="Words_Changed"/>
+        <TextBlock x:Name="Found" DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+        <ListBox x:Name="Effects" SelectionChanged="Effects_SelectionChanged" MouseDoubleClick="Effects_MouseDoubleClick" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel ToolTip="{Binding Effect}">
+                        <TextBlock Text="{Binding Effect}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Dictionary}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource AppMutedTextBrush}" FontSize="10"/>
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</UserControl>

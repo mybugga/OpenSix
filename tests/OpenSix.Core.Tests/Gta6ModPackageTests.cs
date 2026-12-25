@@ -69,7 +69,7 @@ public class Gta6ModPackageTests : IDisposable
         var manifest = Manifest(
             new Gta6PackagePedItem("content/cj.o6ped"),
             new Gta6PackageVehicleItem("content/kim4.o6veh", DonorRedirect: false),
-            new Gta6PackageAnimationItem("my_dances", "content/my_dances.zcd", 0x9000000090UL, [new Gta6PackageClip("spin", "Spin")]),
+            new Gta6PackageAnimationItem("my_dances", "content/my_dances.zcd", 0x9000000090UL, [new Gta6PackageClip("spin", "Spin")], Scene: "content/my_dances.txt"),
             new Gta6PackageParticlesItem("my_smash", "content/my_smash.zpt", 0x00001F1A0000BDF6UL, "Smash"),
             new Gta6PackageReplaceItem("data.rpf", "models/weapons.rpf/w_me_baton_01.zft", "content/baton.zft", 0x00001942000025E6UL),
             new Gta6PackageTextureItem("data/ttdb/props.ttpf", "0x00000000DEADBEEF", "content/sign.png"),
@@ -79,6 +79,7 @@ public class Gta6ModPackageTests : IDisposable
             ["content/cj.o6ped"] = File("cj.o6ped", [1, 2, 3]),
             ["content/kim4.o6veh"] = File("kim4.o6veh", [4, 5]),
             ["content/my_dances.zcd"] = File("my_dances.zcd", new byte[300]),
+            ["content/my_dances.txt"] = File("my_dances.txt", [12]),
             ["content/my_smash.zpt"] = File("my_smash.zpt", [10, 11]),
             ["content/baton.zft"] = File("baton.zft", [6]),
             ["content/sign.png"] = File("sign.png", [7, 8]),
@@ -217,6 +218,23 @@ public class Gta6ModPackageTests : IDisposable
         Assert.Contains("newer OpenSix", error.Message, StringComparison.Ordinal);
         string untyped = Zip((Gta6ModPackage.ManifestEntry, ManifestJson("""[{ "file": "content/h.bin" }]""")));
         Assert.Contains("without a type", Assert.Throws<NotSupportedException>(() => Gta6ModPackage.Open(untyped)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WhatANewerOpenSixAddsToAnItemIsLeftOut()
+    {
+        string path = Zip((Gta6ModPackage.ManifestEntry, ManifestJson("""[{ "type": "asi", "file": "content/a.asi", "hologram": "content/h.bin" }]""")), ("content/a.asi", [1]));
+        using var package = Gta6ModPackage.Open(path);
+        Assert.Equal(new Gta6PackageAsiItem("content/a.asi"), Assert.Single(package.Manifest.Items));
+        Assert.Empty(package.Manifest.Validate(package.Has));
+    }
+
+    [Fact]
+    public void AScenesFileHasToBeInThePackage()
+    {
+        var item = new Gta6PackageAnimationItem("my_dances", "content/my_dances.zcd", 1, Scene: "content/my_dances.txt");
+        Assert.Contains(Manifest(item).Validate(file => file == item.File), problem => problem.Contains("the package has no content/my_dances.txt", StringComparison.Ordinal));
+        Assert.Contains(Manifest(item with { Scene = "content/my_dances.zcd" }).Validate(), problem => problem.Contains("is not a .txt file", StringComparison.Ordinal));
     }
 
     [Fact]

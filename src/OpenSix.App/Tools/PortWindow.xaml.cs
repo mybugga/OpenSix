@@ -30,6 +30,7 @@ public partial class PortWindow : Window
     readonly Gta6PortKind kind;
     readonly Gta6PortPlace place;
     readonly ToolJob job;
+    readonly Action<string> addToPackage;
     readonly List<Func<(string Option, string Value)?>> chosen = [];
     readonly TextBox? nameBox;
     List<FoundRow> found = [];
@@ -71,9 +72,11 @@ public partial class PortWindow : Window
         public override string ToString() => Text;
     }
 
-    public PortWindow(string gameFolder, Rpf9Keys keys, AppSettings settings, Gta6PortKind kind)
+    /// <param name="addToPackage">Puts a finished pack into the package builder.</param>
+    public PortWindow(string gameFolder, Rpf9Keys keys, AppSettings settings, Gta6PortKind kind, Action<string> addToPackage)
     {
         InitializeComponent();
+        this.addToPackage = addToPackage;
         this.kind = kind;
         // The GTA V keys open in the app, else the ones saved for GTA V.
         var gtavKeys = KeyStore.Current ?? (GtaVKeys.TryLoadFromDirectory(GtaVKeys.DefaultDirectory, out var saved) ? saved : null);
@@ -127,13 +130,13 @@ public partial class PortWindow : Window
         Grid.SetRow(label, row);
         form.Children.Add(label);
         Grid.SetColumn(control, 1);
-        if (field.Input != Gta6PortInput.Folder)
+        if (field.Input is not (Gta6PortInput.Folder or Gta6PortInput.File))
         {
             Grid.SetColumnSpan(control, 2);
             return control;
         }
-        var browse = new Button { Content = Text("Folder"), Height = 22, Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(4, 6, 0, 0) };
-        browse.Click += (_, _) => BrowseInto((TextBox)control);
+        var browse = new Button { Content = Text(field.Input == Gta6PortInput.File ? "File" : "Folder"), Height = 22, Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(4, 6, 0, 0) };
+        browse.Click += (_, _) => BrowseInto((TextBox)control, field);
         Grid.SetRow(browse, row);
         Grid.SetColumn(browse, 2);
         form.Children.Add(browse);
@@ -276,8 +279,16 @@ public partial class PortWindow : Window
             SetSource(dialog.FolderName);
     }
 
-    void BrowseInto(TextBox box)
+    void BrowseInto(TextBox box, Gta6PortField field)
     {
+        if (field.Input == Gta6PortInput.File)
+        {
+            string files = string.Join(";", field.Values.Select(extension => "*" + extension));
+            var chooser = new OpenFileDialog { Title = Text(field.Option), Filter = $"{files}|{files}" };
+            if (chooser.ShowDialog(this) == true)
+                box.Text = chooser.FileName;
+            return;
+        }
         var dialog = new OpenFolderDialog { Title = Text("ChooseFolder"), InitialDirectory = Directory.Exists(box.Text) ? box.Text : "" };
         if (dialog.ShowDialog(this) == true)
             box.Text = dialog.FolderName;
@@ -338,7 +349,7 @@ public partial class PortWindow : Window
         job.WriteAll([.. result.Lines, result.Plan]);
         Result.Text = Report(result);
         ported = (setup, files, result);
-        InstallButton.IsEnabled = true;
+        InstallButton.IsEnabled = AddToPackageButton.IsEnabled = true;
         Status.Text = Text("Ported");
         CheckCurrent();
     }
@@ -404,7 +415,7 @@ public partial class PortWindow : Window
     void Forget(string? why = null)
     {
         ported = null;
-        InstallButton.IsEnabled = false;
+        InstallButton.IsEnabled = AddToPackageButton.IsEnabled = false;
         if (why != null)
             Status.Text = why;
     }
@@ -414,6 +425,36 @@ public partial class PortWindow : Window
         GameOpen.Visibility = ModsFolder.FindRunningRunner() == null ? Visibility.Collapsed : Visibility.Visible;
         if (!job.IsRunning)
             CheckCurrent();
+    }
+
+    // ------------------------------------------------------------------ package
+
+    // In a folder of its own, so the next port doesn't change what the package holds.
+    async void AddToPackage_Click(object sender, RoutedEventArgs e)
+    {
+        CheckCurrent();
+        if (ported is not { } last)
+            return;
+        string folder = Path.Combine(Path.GetTempPath(), "OpenSix", "PackageBuilder", "packs", Guid.NewGuid().ToString("N"));
+        string file = Path.Combine(folder, (last.Setup["name"] is { } name ? Gta6PortSource.ModelName(name) : Gta6ClothingPort.PackName(last.Setup.Source)) + kind.PackExtension);
+        cancellable = true;
+        bool done = await job.Run(Text("MakingPack"), async (_, cancellation) =>
+        {
+            var lines = await Task.Run(() => InPlainWords(() =>
+            {
+                Directory.CreateDirectory(folder);
+                return kind.MakePack(last.Setup, last.Result, place, file, _ => cancellation.ThrowIfCancellationRequested());
+            }));
+            cancellation.ThrowIfCancellationRequested();
+            job.WriteAll(lines);
+            if (lines.Where(kind.Matters).ToList() is { Count: > 0 } telling)
+                Result.Text = Paragraphs([Text("InPack"), .. telling]);
+        });
+        cancellable = false;
+        if (!done)
+            return;
+        Status.Text = Text("PackAdded");
+        addToPackage(file);
     }
 
     // ------------------------------------------------------------------ install
@@ -523,7 +564,7 @@ public partial class PortWindow : Window
         CancelButton.IsEnabled = busy && cancellable;
         PortButton.IsEnabled = Form.IsEnabled = Found.IsEnabled = Installed.IsEnabled = !busy;
         AllButton.IsEnabled = !busy && found.Count > 1;
-        InstallButton.IsEnabled = !busy && ported != null;
+        InstallButton.IsEnabled = AddToPackageButton.IsEnabled = !busy && ported != null;
         UninstallButton.IsEnabled = !busy && Installed.SelectedItem != null;
     }
 

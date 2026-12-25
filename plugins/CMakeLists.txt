@@ -60,7 +60,7 @@ opensix_plugin(opensix_asi OpenSix .asi)
 # GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
 add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def larp/larp.rc
     larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_image.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp
-    larp/larp_clothes.cpp larp/larp_commands.cpp larp/larp_console.cpp larp/larp_console_text.cpp larp/larp_crash.cpp larp/larp_game_commands.cpp larp/larp_input.cpp larp/larp_marks.cpp larp/larp_names.cpp larp/larp_natives.cpp larp/larp_objects.cpp larp/larp_overlay.cpp larp/larp_particles.cpp larp/larp_script.cpp larp/larp_seat.cpp larp/larp_weapon.cpp
+    larp/larp_animations.cpp larp/larp_camera.cpp larp/larp_clothes.cpp larp/larp_commands.cpp larp/larp_console.cpp larp/larp_console_text.cpp larp/larp_crash.cpp larp/larp_entities.cpp larp/larp_game_commands.cpp larp/larp_give.cpp larp/larp_guns.cpp larp/larp_input.cpp larp/larp_marks.cpp larp/larp_names.cpp larp/larp_natives.cpp larp/larp_objects.cpp larp/larp_overlay.cpp larp/larp_particles.cpp larp/larp_pools.cpp larp/larp_scene.cpp larp/larp_scene_file.cpp larp/larp_script.cpp larp/larp_seat.cpp larp/larp_walk.cpp larp/larp_weapon.cpp
     larp/larp_shv.cpp larp/larp_shv_ui.cpp larp/larp_shv_world.cpp)
 # It also runs ScriptHookVI scripts, exporting ScriptHookVI's functions (larp/larp_shv.cpp).
 target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll" SHVI_BUILD_DLL)
@@ -100,7 +100,7 @@ target_link_libraries(scripthookvi_example PRIVATE larp_scripthookvi)
 set_target_properties(scripthookvi_example PROPERTIES OUTPUT_NAME MyScript SUFFIX .asi RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
 # Test host for the console's text handling (command lines, key names, console.ini, Tab completion).
-add_executable(console_test tests/console_test.cpp larp/larp_console_text.cpp)
+add_executable(console_test tests/console_test.cpp larp/larp_console_text.cpp larp/larp_names.cpp)
 set_target_properties(console_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 set_target_properties(larp_xinput PROPERTIES
     OUTPUT_NAME xinput1_4
@@ -153,17 +153,35 @@ set_target_properties(seat_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${C
 add_executable(objects_test tests/objects_test.cpp larp/larp_objects.cpp)
 set_target_properties(objects_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
+# Test host for when the plugin's work gets its turn among the game's scripts, with other mods (other_mod.dll) on top.
+add_executable(script_test tests/script_test.cpp larp/larp_script.cpp)
+target_link_libraries(script_test PRIVATE minhook)
+add_library(other_mod SHARED tests/other_mod.cpp)
+set_target_properties(script_test other_mod PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
+
+# Test host for the lists of the game's entities, on made-up pools.
+add_executable(pools_test tests/pools_test.cpp larp/larp_pools.cpp)
+target_include_directories(pools_test PRIVATE third_party/scripthookvi)
+set_target_properties(pools_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
+
 # Test host for the mark on the console's vehicles, on a made-up game.
 add_executable(marks_test tests/marks_test.cpp larp/larp_marks.cpp)
 set_target_properties(marks_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
 # Test host for the console's weapon command, on a made-up game.
-add_executable(weapon_test tests/weapon_test.cpp larp/larp_weapon.cpp larp/larp_console_text.cpp)
+add_executable(weapon_test tests/weapon_test.cpp larp/larp_weapon.cpp larp/larp_give.cpp larp/larp_console_text.cpp)
 set_target_properties(weapon_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
 # Test host for the console's particle command, on a made-up game.
 add_executable(particles_test tests/particles_test.cpp larp/larp_particles.cpp larp/larp_console_text.cpp)
 set_target_properties(particles_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
+
+# Test host for the console's animation commands, on a made-up game.
+add_executable(anim_test tests/anim_test.cpp tests/scene_test.cpp tests/walk_test.cpp tests/made_up_game.cpp larp/larp_animations.cpp larp/larp_scene.cpp larp/larp_scene_file.cpp
+    larp/larp_walk.cpp larp/larp_game_commands.cpp larp/larp_entities.cpp larp/larp_particles.cpp larp/larp_camera.cpp larp/larp_guns.cpp larp/larp_give.cpp
+    larp/larp_console_text.cpp)
+target_include_directories(anim_test PRIVATE third_party/scripthookvi)
+set_target_properties(anim_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
 # Test plugin for the larp ASI loader: says when it loads and whether the game image was there.
 add_library(test_asi SHARED tests/test_asi.cpp)

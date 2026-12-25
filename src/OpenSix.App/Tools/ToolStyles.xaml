@@ -18,6 +18,12 @@
     <Style x:Key="FieldEditCombo" TargetType="ComboBox">
         <Setter Property="Margin" Value="0,6,0,0"/>
         <Setter Property="Height" Value="22"/>
+        <Style.Triggers>
+            <!-- That box stays white by itself, among fields that are grey. -->
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.6"/>
+            </Trigger>
+        </Style.Triggers>
         <Style.Resources>
             <Style TargetType="ComboBoxItem">
                 <Setter Property="Foreground" Value="Black"/>
@@ -38,5 +44,10 @@
         <Setter Property="Margin" Value="0,8,0,0"/>
         <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="Command" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Height" Value="25"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="Margin" Value="0,0,4,0"/>
     </Style>
 </ResourceDictionary>

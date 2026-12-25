@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <utility>
 
 namespace
 {
@@ -49,6 +50,19 @@ std::vector<std::wstring> SplitCommands(std::wstring_view line)
     if (std::wstring command = Trim(current); !command.empty())
         commands.push_back(command);
     return commands;
+}
+
+std::vector<std::wstring> SplitLines(std::wstring_view text)
+{
+    std::vector<std::wstring> lines;
+    while (!text.empty())
+    {
+        size_t end = std::min(text.find(L'\n'), text.size());
+        std::wstring_view line = text.substr(0, end);
+        lines.emplace_back(line.substr(0, line.size() - line.ends_with(L'\r')));
+        text.remove_prefix(std::min(end + 1, text.size()));
+    }
+    return lines;
 }
 
 std::vector<std::wstring> SplitWords(std::wstring_view command)
@@ -132,12 +146,9 @@ UINT ConsoleKeyFromSettings(std::string_view utf8)
     if (!text.empty() && text[0] == 0xFEFF)
         text.erase(0, 1);
     UINT key = 0;
-    size_t start = 0;
-    while (start <= text.size())
+    for (const std::wstring& written : SplitLines(text))
     {
-        size_t end = text.find(L'\n', start);
-        std::wstring line = Trim(std::wstring_view(text).substr(start, end == std::wstring::npos ? std::wstring::npos : end - start));
-        start = end == std::wstring::npos ? text.size() + 1 : end + 1;
+        std::wstring line = Trim(written);
         size_t equals = line.find(L'=');
         if (line.empty() || line[0] == L';' || line[0] == L'#' || equals == std::wstring::npos || !SameText(Trim(line.substr(0, equals)), L"key"))
             continue;
@@ -149,13 +160,17 @@ UINT ConsoleKeyFromSettings(std::string_view utf8)
 std::vector<std::wstring> Matches(std::wstring_view typed, const std::vector<std::wstring>& candidates)
 {
     std::wstring start = Lower(typed);
-    std::vector<std::wstring> found;
+    // Each in small letters only once: there can be some ten thousand.
+    std::vector<std::pair<std::wstring, const std::wstring*>> found;
     for (const std::wstring& candidate : candidates)
-        if (candidate.size() >= start.size() && Lower(candidate).compare(0, start.size(), start) == 0)
-            found.push_back(candidate);
-    std::sort(found.begin(), found.end(), [](const std::wstring& a, const std::wstring& b) { return Lower(a) < Lower(b); });
-    found.erase(std::unique(found.begin(), found.end(), [](const std::wstring& a, const std::wstring& b) { return SameText(a, b); }), found.end());
-    return found;
+        if (std::wstring lower = Lower(candidate); lower.starts_with(start))
+            found.emplace_back(std::move(lower), &candidate);
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), found.end());
+    std::vector<std::wstring> names;
+    for (const auto& [lower, name] : found)
+        names.push_back(*name);
+    return names;
 }
 
 std::wstring CommonStart(const std::vector<std::wstring>& words)
@@ -171,6 +186,20 @@ std::wstring CommonStart(const std::vector<std::wstring>& words)
         length = same;
     }
     return words[0].substr(0, length);
+}
+
+bool ParseFloat(const std::wstring& word, float& value)
+{
+    wchar_t* end = nullptr;
+    value = wcstof(word.c_str(), &end);
+    return end != word.c_str() && *end == 0;
+}
+
+bool ParseBits(const std::wstring& word, uint64_t& value)
+{
+    wchar_t* end = nullptr;
+    value = wcstoull(word.c_str(), &end, 0);
+    return !word.empty() && std::iswdigit(word[0]) && *end == 0;
 }
 
 std::wstring Lower(std::wstring_view text)

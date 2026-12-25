@@ -37,6 +37,11 @@ opensix gta6 particle-uninstall blue_smash
 
 An effect that came in a `.o6mod` goes when you uninstall the package.
 
+## In a scene
+
+The [Scene Builder](animations.md#smoke-fire-sparks) plays effects together with an animation: on a hand, a car or at a place, from the
+frame you choose.
+
 ## With an AI
 
 Press **Work with an AI** and paste the copied text to an AI that can run commands on your PC, such as Claude Code. Its changes show in

@@ -50,12 +50,13 @@ texture database copies under `data\`. Everything else of OpenSix's is in `mods\
 |---|---|
 | `redirects\` | one file per installed thing (`10-peds.txt`, `20-vehicle~my_car.txt`, `30-anim+my_moves.txt`, `80-edits.txt`, ...): the entries the plugin swaps or adds at run time. The plugin reads them in name order, so your own Edit mode changes (`80-edits.txt`) win. |
 | `state\` | what is installed: `peds.json`, `vehicles.json`, `weapons.json`, `objects.json`, `edits.json`, `ped-import.json`, `loader.txt` (where the mods support plugin last ran from, so OpenSix finds a plugin you copied in by hand), and `animations.json`, `clothing.json` and `assets.json` (the animations, clothes, props, particles and sounds the in-game menu lists) |
-| `packs\` | the installed ped, clothing and vehicle packs (`.o6ped`, `.o6veh`) |
+| `scenes\` | how the animations of the [Scene Builder](animations.md) are played, for the console |
+| `packs\` | the installed ped, clothing and vehicle packs (`.o6ped`, `.o6veh`); weapons and props are kept in `weapons\` and `objects\` |
 | `weapons\`, `objects\` | the models of the installed addon weapons and objects |
 | `edits\` | the contents of your Edit mode replacements |
 | `vehicles.txt` | addon vehicle names the plugin registers on their donors; only there when a vehicle needs it (vehicles ported with their own metadata, the usual case, do not) |
 | `backups\` | old files OpenSix replaced, such as the single `opensix-redirects.txt` older versions wrote, and in `ttdb\` the texture databases as they were before the textures of addon peds, clothes and weapons went in. OpenSix goes back to these files when you add or remove one. If those of the peds and clothes are gone, it makes them again from the game's own files; without the weapons' one, some unused pictures stay behind after the last weapon is taken out |
-| `console\` | the [in-game console](console.md): `console.ini` (its key, set when mods support is installed or in the ASI Manager), and the `binds.cfg`, `history.txt` and `autoexec.cfg` it keeps and reads |
+| `console\` | the [in-game console](console.md): `console.ini` (its key, set when mods support is installed or in the ASI Manager), the `binds.cfg`, `history.txt` and `autoexec.cfg` it keeps and reads, and `names.txt`: names of the game's vehicles, props and effects it knows |
 | `dev\` | research switches for developers; leave empty |
 
 **Don't edit or delete these by hand**: uninstall a pack, a vehicle or an edit with the tool that installed it. Each tool

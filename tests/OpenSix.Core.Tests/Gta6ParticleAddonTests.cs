@@ -243,14 +243,4 @@ public class Gta6ParticleAddonTests : IDisposable
         long start = data.Entries.Single(entry => entry.IsArchive && entry.NameHash == Rpf9Names.Hash(Gta6ParticleInstaller.ArchivePath)).Offset;
         return data.ReadStored(start + range.Offset, (int)range.Length)[16..];
     }
-
-    [Fact]
-    public void TheConsolesNamesKeepWhatElseIsInThem()
-    {
-        string names = Path.Combine(mods, Gta6ModsPaths.Console, "names.txt");
-        Directory.CreateDirectory(Path.GetDirectoryName(names)!);
-        File.WriteAllLines(names, ["# mine", "vehicle contender", "particle old_fx old_effect"]);
-        Gta6ParticleInstaller.WriteConsoleNames(mods, []);
-        Assert.Equal(["# mine", "vehicle contender"], File.ReadAllLines(names));
-    }
 }

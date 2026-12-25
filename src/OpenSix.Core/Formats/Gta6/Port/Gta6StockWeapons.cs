@@ -14,7 +14,7 @@ internal sealed class Gta6StockWeapons
     readonly Lazy<IReadOnlyList<Gta6WeaponMetadata.ItemFile>> items;
     readonly Lazy<IReadOnlyList<Gta6WeaponMetadata.WeaponFile>> files;
     readonly Lazy<IReadOnlyDictionary<uint, ulong>> elements;
-    readonly Lazy<IReadOnlyDictionary<uint, uint>> surfaces;
+    readonly Lazy<IReadOnlyDictionary<uint, Gta6WeaponMetadata.ElementLook>> looks;
     readonly Lazy<IReadOnlyList<Gta6WeaponMetadata.TimingFile>> timings;
     readonly Lazy<Gta6WeaponMetadata.AccuracyFile?> accuracies;
     readonly Lazy<byte[]> archetypes;
@@ -24,7 +24,7 @@ internal sealed class Gta6StockWeapons
         items = new(() => [.. Gta6WeaponMetadata.ItemFiles(Path.Combine(gameFolder, "packs.rpf"), keys)]);
         files = new(() => Gta6WeaponMetadata.Files(items.Value));
         elements = new(() => Gta6WeaponMetadata.ElementModels(items.Value));
-        surfaces = new(() => Gta6WeaponMetadata.ElementSurfaces(items.Value));
+        looks = new(() => Gta6WeaponMetadata.ElementLooks(items.Value));
         timings = new(() => Gta6WeaponMetadata.TimingFiles(items.Value));
         accuracies = new(() => Gta6WeaponMetadata.Accuracies(items.Value));
         archetypes = new(() => Gta6WeaponModels.Archetypes(gameFolder, keys));
@@ -32,7 +32,7 @@ internal sealed class Gta6StockWeapons
 
     public IReadOnlyList<Gta6WeaponMetadata.WeaponFile> Files => files.Value;
     public IReadOnlyDictionary<uint, ulong> Elements => elements.Value;
-    public IReadOnlyDictionary<uint, uint> Surfaces => surfaces.Value;
+    public IReadOnlyDictionary<uint, Gta6WeaponMetadata.ElementLook> Looks => looks.Value;
     public IReadOnlyList<Gta6WeaponMetadata.TimingFile> Timings => timings.Value;
     public Gta6WeaponMetadata.AccuracyFile? Accuracies => accuracies.Value;
     /// <summary>The game's file of weapon archetypes (<see cref="Gta6WeaponModels.ArchetypeFile"/>).</summary>

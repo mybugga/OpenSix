@@ -28,12 +28,14 @@ public sealed class Gta6PackageException(string message, IReadOnlyList<string> l
 
 /// <summary>
 /// Installs mod packages (<see cref="Gta6ModPackage"/>) into a GTA VI mods folder through the tools each item belongs to, and
-/// takes them out again. Items go in a fixed order (peds, vehicles, animations, particles, replacements, textures, ASI plugins), each
+/// takes them out again. Items go in a fixed order (peds and clothes, vehicles, props, weapons, animations, particles, replacements, textures, ASI plugins), each
 /// recorded in <see cref="Gta6ModsPaths.PackageState"/> as it is made; when an item fails or the install is cancelled, the
 /// ones made are taken out in reverse, so a failed install leaves nothing behind. A package whose id is installed already is
 /// an update: the installed version comes out first. The package itself is kept in <see cref="Gta6ModsPaths.PackageFiles"/>.
 /// <list type="bullet">
 /// <item>ped, vehicle: <see cref="Gta6AddonInstaller"/>, <see cref="Gta6VehicleInstaller"/> (uninstalled by name);</item>
+/// <item>prop, weapon: <see cref="Gta6ObjectPort.InstallPacks"/>, <see cref="Gta6WeaponPort.InstallPacks"/>, never over an
+/// installed one of the same name (all of a package's are uninstalled at once);</item>
 /// <item>animation: <see cref="Gta6AnimationImporter.Install"/> / <see cref="Gta6AnimationImporter.Uninstall"/>;</item>
 /// <item>replace: <see cref="Gta6ModsEdits"/> under the package's own owner (<see cref="Owner"/>, layer
 /// <see cref="Rpf9ManifestLayer.Packages"/>), all taken back at once by <see cref="Gta6ModsEdits.RemoveOwner"/>;</item>
@@ -215,6 +217,12 @@ public static class Gta6PackageInstaller
                 foreach (var item in items.Cast<Gta6PackageVehicleItem>())
                     InstallVehicle(context, item);
                 break;
+            case "prop":
+                InstallProps(context, [.. items.Cast<Gta6PackagePropItem>().Select(item => context.Package.Extract(item.File))]);
+                break;
+            case "weapon":
+                InstallWeapons(context, [.. items.Cast<Gta6PackageWeaponItem>().Select(item => context.Package.Extract(item.File))]);
+                break;
             case "animation":
                 foreach (var item in items.Cast<Gta6PackageAnimationItem>())
                     InstallAnimation(context, item);
@@ -250,7 +258,7 @@ public static class Gta6PackageInstaller
         {
             using var pack = Gta6ModelPack.Open(file);
             context.Record(new Gta6PackageRecord("ped", pack.Manifest.Name));
-            context.Say($"Ped {pack.Manifest.Name} (on {pack.Manifest.Donor}).");
+            context.Say(pack.Manifest.Garments.Count > 0 ? $"Clothes {pack.Manifest.Name}." : $"Ped {pack.Manifest.Name} (on {pack.Manifest.Donor}).");
         }
         context.SayAll(Gta6AddonInstaller.Install(files, context.Game, context.Mods, context.RequiredKeys, new ForwardProgress(context.Progress), context.Cancellation));
     }
@@ -264,17 +272,54 @@ public static class Gta6PackageInstaller
         context.SayAll(Gta6VehicleInstaller.Install(file, context.Game, context.Mods, context.RequiredKeys, item.DonorRedirect));
     }
 
+    // Recorded first, as the peds are: taking out one that didn't get installed does nothing.
+    static void InstallProps(Context context, List<string> files)
+    {
+        var props = files.SelectMany(Gta6ObjectPack.List).ToList();
+        if (PropProblems(context.Mods, props, []) is [var problem, ..])
+            throw new InvalidOperationException(problem);
+        foreach (var prop in props)
+            context.Record(new Gta6PackageRecord("prop", prop.Name));
+        context.SayAll(Gta6ObjectPort.InstallPacks(files, context.Game, context.Mods, context.RequiredKeys));
+    }
+
+    static void InstallWeapons(Context context, List<string> files)
+    {
+        var weapons = files.SelectMany(Gta6WeaponPack.List).ToList();
+        if (WeaponProblems(context.Mods, weapons, []) is [var problem, ..])
+            throw new InvalidOperationException(problem);
+        foreach (var weapon in weapons)
+            context.Record(new Gta6PackageRecord("weapon", weapon.Name));
+        context.SayAll(Gta6WeaponPort.InstallPacks(files, context.Game, context.Mods, context.RequiredKeys));
+    }
+
+    // Installed props (besides `own`) that a package's would take the place of: uninstalling it would then take them out.
+    static List<string> PropProblems(string mods, IReadOnlyList<Gta6ObjectAddon> props, IReadOnlyCollection<string> own) =>
+        [.. Gta6ObjectPort.InTheWay(mods, props).Where(o => !own.Contains(o.Name)).Select(o => props.Any(p => p.Name == o.Name)
+            ? $"A prop named {o.Name} is installed already (from {o.Source}): uninstall it first."
+            : $"{o.Replaces} is replaced already, by {o.Name} (from {o.Source}): uninstall it first.")];
+
+    static List<string> WeaponProblems(string mods, IReadOnlyList<Gta6WeaponAddon> weapons, IReadOnlyCollection<string> own) =>
+        [.. Gta6WeaponPort.Load(mods).Weapons.Where(w => !own.Contains(w.Name, StringComparer.OrdinalIgnoreCase)
+                && weapons.Any(p => string.Equals(p.Name, w.Name, StringComparison.OrdinalIgnoreCase)))
+            .Select(w => $"A weapon named {w.Name} (\"{w.DisplayName}\") is installed already (from {w.Source}): uninstall it first.")];
+
     static void InstallAnimation(Context context, Gta6PackageAnimationItem item)
     {
         context.Say($"Animation dictionary {item.Dictionary}.");
         var copying = new List<string>();
         Gta6VehicleInstaller.ModsCopy(context.Game, context.Mods, "anim.rpf", copying);
         context.SayAll(copying);
+        string? scene = SceneOf(context.Package, item);
         var log = Gta6AnimationImporter.Install(context.Mods, context.RequiredKeys, item.Dictionary, context.Package.Read(item.File), item.Flags,
-            [.. (item.Clips ?? []).Select(clip => (clip.Clip, clip.Label))], item.Archive);
+            [.. (item.Clips ?? []).Select(clip => (clip.Clip, clip.Label))], item.Archive, scene);
         context.Record(new Gta6PackageRecord("animation", item.Dictionary));
         context.SayAll(log);
+        if (scene != null)
+            context.Say($"In the game's console, animscene {item.Dictionary} plays its clips together.");
     }
+
+    static string? SceneOf(Gta6ModPackage package, Gta6PackageAnimationItem item) => item.Scene == null ? null : Gta6SceneFile.Read(package.Read(item.Scene), item.Dictionary);
 
     static void InstallParticles(Context context, Gta6PackageParticlesItem item)
     {
@@ -422,6 +467,15 @@ public static class Gta6PackageInstaller
                 foreach (string line in Gta6VehicleInstaller.Uninstall(record.Name, gameFolder, modsFolder, Keys()))
                     say(line);
                 break;
+            // All of the package's at once: each time rebuilds the rest.
+            case "prop" when StillThere("prop", Gta6ObjectPort.Load(modsFolder).Objects.Select(o => o.Name)) is { Count: > 0 } props:
+                foreach (string line in Gta6ObjectPort.Uninstall(props, gameFolder, modsFolder, Keys()))
+                    say(line);
+                break;
+            case "weapon" when StillThere("weapon", Gta6WeaponPort.Load(modsFolder).Weapons.Select(w => w.Name)) is { Count: > 0 } weapons:
+                foreach (string line in Gta6WeaponPort.Uninstall(weapons, gameFolder, modsFolder, Keys()))
+                    say(line);
+                break;
             case "animation":
                 foreach (string line in Gta6AnimationImporter.Uninstall(modsFolder, Keys(), record.Name))
                     say(line);
@@ -440,6 +494,13 @@ public static class Gta6PackageInstaller
             case "asi":
                 UndoAsi(record, gameFolder, say);
                 break;
+        }
+
+        List<string> StillThere(string type, IEnumerable<string> installed)
+        {
+            var made = Gta6PackageState.Load(modsFolder).Packages.First(p => p.Id == id).Records.Where(r => r.Type == type).Select(r => r.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return [.. installed.Where(made.Contains)];
         }
     }
 
@@ -540,20 +601,22 @@ public static class Gta6PackageInstaller
         public void Run()
         {
             var items = package.Manifest.Items;
-            var peds = Gta6AddonInstaller.Load(mods).Packs;
-            foreach (var item in items.OfType<Gta6PackagePedItem>())
-            {
-                string file = package.Extract(item.File);
-                using var pack = Gta6ModelPack.Open(file);
-                if (peds.Any(p => p.Name == pack.Manifest.Name) && !OldMade("ped", pack.Manifest.Name))
-                    warnings.Add($"A ped named {pack.Manifest.Name} is installed already: the package's takes its place, and uninstalling the package takes it out.");
-                pedFiles.Add(file);
-            }
+            CheckPeds(items.OfType<Gta6PackagePedItem>());
             CheckVehicles(items.OfType<Gta6PackageVehicleItem>());
+            CheckProps([.. items.OfType<Gta6PackagePropItem>().Select(item => package.Extract(item.File))]);
+            CheckWeapons([.. items.OfType<Gta6PackageWeaponItem>().Select(item => package.Extract(item.File))]);
             foreach (var item in items.OfType<Gta6PackageAnimationItem>())
             {
                 if (Rpf9Manifest.Find(mods, Gta6AnimationImporter.GroupPrefix + item.Dictionary) != null && !OldMade("animation", item.Dictionary))
                     warnings.Add($"An animation dictionary named {item.Dictionary} is installed already: the package's takes its place.");
+                try
+                {
+                    SceneOf(package, item);
+                }
+                catch (Exception error) when (error is InvalidDataException or NotSupportedException)
+                {
+                    problems.Add(error.Message);
+                }
                 Copy("anim.rpf");
             }
             foreach (var item in items.OfType<Gta6PackageParticlesItem>())
@@ -576,6 +639,58 @@ public static class Gta6PackageInstaller
                     problems.Add($"asi\\{name} is there already (from another mod?): take it out first.");
             CheckSpace();
         }
+
+        void CheckPeds(IEnumerable<Gta6PackagePedItem> items)
+        {
+            var installed = Gta6AddonInstaller.Load(mods).Packs.Where(p => !OldMade("ped", p.Name)).ToList();
+            var replaced = installed.Select(p => Path.Combine(mods, p.File)).Where(File.Exists).SelectMany(file =>
+            {
+                using var pack = Gta6ModelPack.Open(file);
+                return pack.Manifest.Garments.Where(g => g.Replaces != null).Select(g => (Part: g.Replaces!, By: pack.Manifest.Name)).ToList();
+            }).ToList();
+            foreach (var item in items)
+            {
+                string file = package.Extract(item.File);
+                using var pack = Gta6ModelPack.Open(file);
+                string name = pack.Manifest.Name;
+                if (installed.Any(p => p.Name == name))
+                    warnings.Add($"{(pack.Manifest.Garments.Count > 0 ? "Clothes" : "A ped")} named {name} {(pack.Manifest.Garments.Count > 0 ? "are" : "is")} installed already: " +
+                        "what the package has takes that place, and uninstalling the package takes it out.");
+                foreach (var same in replaced.Where(r => r.By != name && pack.Manifest.Garments.Any(g => string.Equals(g.Replaces, r.Part, StringComparison.OrdinalIgnoreCase))))
+                    warnings.Add($"{name} and {same.By}, which is installed, are both worn in place of the game's {same.Part}: the one installed last shows.");
+                pedFiles.Add(file);
+            }
+            if (pedFiles.Count > 0 && Gta6AddonInstaller.Refusal(mods, pedFiles) is { } refusal)
+                problems.Add(refusal);
+        }
+
+        void CheckProps(List<string> files)
+        {
+            if (files.Count == 0 || keys == null)
+                return;
+            var own = OldNames("prop");
+            var found = PropProblems(mods, [.. files.SelectMany(Gta6ObjectPack.List)], own);
+            problems.AddRange(found);
+            if (found.Count == 0 && Gta6ObjectPort.Refusal(files, game, mods, keys, own) is { } refusal)
+                problems.Add(refusal);
+            Copy("levels.rpf");
+        }
+
+        void CheckWeapons(List<string> files)
+        {
+            if (files.Count == 0 || keys == null)
+                return;
+            var own = OldNames("weapon");
+            var weapons = files.SelectMany(Gta6WeaponPack.List).ToList();
+            var found = WeaponProblems(mods, weapons, own);
+            problems.AddRange(found);
+            if (found.Count == 0 && Gta6WeaponPort.Refusal(files, game, mods, keys, own) is { } refusal)
+                problems.Add(refusal);
+            foreach (string archive in Gta6WeaponPort.Archives(weapons.Any(w => w.OwnShot)))
+                Copy(archive);
+        }
+
+        List<string> OldNames(string type) => [.. (old?.Records ?? []).Where(r => r.Type == type).Select(r => r.Name)];
 
         void CheckVehicles(IEnumerable<Gta6PackageVehicleItem> items)
         {

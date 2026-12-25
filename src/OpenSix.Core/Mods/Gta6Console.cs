@@ -74,6 +74,23 @@ public static class Gta6Console
             $"key = {(key == null ? "off" : key.ToUpperInvariant())}\r\n");
     }
 
+    /// <summary>Whether the console was given names of a kind.</summary>
+    public static bool HasNames(string modsFolder, string kind) => Gta6ModsPaths.In(modsFolder, Gta6ModsPaths.ConsoleNames) is var file && File.Exists(file) && File.ReadLines(file).Any(line => IsOf(line, kind));
+
+    /// <summary>
+    /// Has the console know names of the game's own, for Tab and to say what something is, from the game's next start: those of a kind the
+    /// plugin knows (<c>vehicle</c>, <c>object</c>, <c>particle</c> ..., plugins/larp/larp_names.cpp) in place of the ones it had. Other kinds stay.
+    /// </summary>
+    public static void WriteNames(string modsFolder, string kind, IEnumerable<string> names)
+    {
+        string file = Gta6ModsPaths.In(modsFolder, Gta6ModsPaths.ConsoleNames);
+        var others = File.Exists(file) ? File.ReadAllLines(file).Where(line => !IsOf(line, kind)) : [];
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllLines(file, [.. others, .. names.Order(StringComparer.Ordinal).Select(name => $"{kind} {name}")]);
+    }
+
+    static bool IsOf(string line, string kind) => line.StartsWith(kind + " ", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>What else acts on <paramref name="key"/> in the game larp runs from <paramref name="runnerFolder"/>, or null when nothing OpenSix knows of.</summary>
     public static string? Clash(string key, string? runnerFolder)
     {

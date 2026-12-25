@@ -9,7 +9,6 @@
 #include <cmath>
 #include <memory>
 #include <set>
-#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -281,10 +280,8 @@ std::vector<Kit> KitsToAsk()
     };
     for (const std::wstring& name : NamesOf(NameKind::Clothes))
         add(Joaat(ToUtf8(name)), name);
-    std::wistringstream lines(ReadText(ConsoleFolder() + L"\\kits.txt"));
-    for (std::wstring line; std::getline(lines, line);)
+    for (const std::wstring& line : SplitLines(ReadText(ConsoleFolder() + L"\\kits.txt")))
     {
-        line.erase(line.find_last_not_of(L"\r ") + 1);
         std::vector<std::wstring> words = SplitWords(line);
         if (!words.empty())
             add(static_cast<uint32_t>(wcstoul(words[0].c_str(), nullptr, 16)), words.size() > 1 ? words[1] : L"");
@@ -414,12 +411,8 @@ void OutfitFrame()
 
 void WearCommand(const Args& args)
 {
-    std::wstring why;
-    if (!GameReady(why))
-    {
-        ConsolePrint(Tone::Error, L"That needs the game, which isn't ready: %s.", why.c_str());
+    if (!GameNow())
         return;
-    }
     const std::wstring& word = args[0];
     if (SameText(word, L"off"))
         Wear(0, word);

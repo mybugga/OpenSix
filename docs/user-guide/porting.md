@@ -60,8 +60,21 @@ give its folder.
 
 A mod that replaces a GTA V weapon comes over as a new weapon beside the game's own. That needs GTA V on this PC.
 
-Every kind is installed at once. With `--pack-only` behind the line OpenSix only makes the pack (for weapons and objects the
-converted files), says where it is, and changes neither the game nor the mods folder.
+Every kind is installed at once. With `--pack-only` behind the line OpenSix only makes the pack, says where it is, and changes
+neither the game nor the mods folder.
+
+## Share what you ported
+
+Ask the mod's maker first. Then put the pack into a mod package (`.o6mod`), which others open with OpenSix to install it and can
+take out again:
+
+- In the app: port the mod (Tools > Port Outfit, Port Weapon, Port Prop or Port Vehicle to GTA VI) and click **Add to package...**.
+  The package builder opens with it; fill in the name, the author and a picture, and save the package.
+- Weapons and props are ported once more for that, without what is GTA V's own, as that can't be shared: a shared weapon sounds
+  like the GTA VI weapon it is made from unless you give it a gunshot of your own (**Own gunshot**, a WAV file), and lacks the parts its mod leaves to GTA V (some mods bring no magazine); a texture of
+  GTA V's own stays plain. The window says what was left out.
+- Packages with weapons or props need OpenSix 0.8.0. Peds, clothes and vehicles install with 0.7.0 too.
+- A weapon or prop doesn't install over another mod's of the same name: take that one out first.
 
 ## Take it out again
 

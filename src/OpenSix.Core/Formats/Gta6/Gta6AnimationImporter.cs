@@ -6,7 +6,8 @@ using OpenSix.Core.Hashing;
 namespace OpenSix.Core.Formats.Gta6;
 
 /// <summary>One imported clip: where it came from and how much of its skeleton was matched.</summary>
-public sealed record Gta6ImportedClip(string Name, string Source, int Frames, float Seconds, int Mapped, IReadOnlyList<string> Unmapped);
+/// <param name="ForPed">Whether a ped can play it; an object's clip moves that object alone.</param>
+public sealed record Gta6ImportedClip(string Name, string Source, int Frames, float Seconds, int Mapped, IReadOnlyList<string> Unmapped, bool ForPed = true);
 
 /// <summary>
 /// Imports animations from outside files (see <see cref="Gta6AnimationReaders"/>) into a GTA VI clip dictionary: each
@@ -21,11 +22,11 @@ public static class Gta6AnimationImporter
     public const string GroupPrefix = "anim ";
 
     /// <summary>
-    /// The menu labels of the clips: each clip name without <paramref name="clipPrefix"/>, its words capitalised
+    /// The menu labels of the clips peds can play: each clip name without <paramref name="clipPrefix"/>, its words capitalised
     /// (<c>my_dance_loop</c> is "My Dance Loop"), after <paramref name="labelPrefix"/>.
     /// </summary>
     public static IReadOnlyList<(string Clip, string Label)> Catalog(IEnumerable<Gta6ImportedClip> clips, string labelPrefix, string clipPrefix) =>
-        [.. clips.Select(clip => (clip.Name, labelPrefix + string.Join(' ', clip.Name[(clipPrefix.Length > 0 && clip.Name.StartsWith(clipPrefix, StringComparison.Ordinal) ? clipPrefix.Length : 0)..]
+        [.. clips.Where(clip => clip.ForPed).Select(clip => (clip.Name, labelPrefix + string.Join(' ', clip.Name[(clipPrefix.Length > 0 && clip.Name.StartsWith(clipPrefix, StringComparison.Ordinal) ? clipPrefix.Length : 0)..]
             .Split('_', StringSplitOptions.RemoveEmptyEntries).Select(word => char.ToUpperInvariant(word[0]) + word[1..]))))];
 
     /// <summary>The supported input files: the files given, and those inside the folders given.</summary>
@@ -69,12 +70,12 @@ public static class Gta6AnimationImporter
         return (data, flags, report);
     }
 
-    /// <summary>The dictionary of one clip made in the animation builder.</summary>
-    public static (byte[] Data, ulong Flags, Gta6ImportedClip Clip) Build(string dictionary, Gta6AnimationProject project, Gta6TargetSkeleton target)
+    /// <summary>The dictionary of an animation made in the Scene Builder: a clip for each of its peds, and for each object whose parts move.</summary>
+    public static (byte[] Data, ulong Flags, IReadOnlyList<Gta6ImportedClip> Clips) Build(string dictionary, Gta6AnimationProject project, Gta6SceneAssets assets)
     {
-        var clip = project.ToClip(target);
-        var (data, flags) = Write(dictionary, [clip]);
-        return (data, flags, new Gta6ImportedClip(clip.Name, "animation builder", clip.FrameCount, project.Duration, project.Keys.Count, []));
+        var clips = new Gta6Scene(project, assets).ToClips();
+        var (data, flags) = Write(dictionary, [.. clips.Select(made => made.Clip)]);
+        return (data, flags, [.. clips.Select(made => new Gta6ImportedClip(made.Clip.Name, "Scene Builder", made.Clip.FrameCount, project.Duration, made.Part.Keys.Count, [], made.Part is Gta6ScenePed))]);
     }
 
     static (byte[] Data, ulong Flags) Write(string dictionary, IReadOnlyList<Gta6ClipSource> clips)
@@ -110,7 +111,7 @@ public static class Gta6AnimationImporter
     /// clips in the menu's animation catalog with their labels.
     /// </summary>
     public static IReadOnlyList<string> Install(string modsFolder, Rpf9Keys keys, string dictionary, byte[] data, ulong flags,
-        IReadOnlyList<(string Clip, string Label)> catalog, string? nestedArchive = null)
+        IReadOnlyList<(string Clip, string Label)> catalog, string? nestedArchive = null, string? scene = null)
     {
         var log = new List<string>(Port.Gta6ModsLayout.Prepare(modsFolder));
         string anim = Path.Combine(modsFolder, "anim.rpf");
@@ -147,7 +148,8 @@ public static class Gta6AnimationImporter
         Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Animations, owner, [], [addition]);
         rewind.Finish();
         WriteCatalog(modsFolder, dictionary, catalog);
-        log.Add($"Added {dictionary} ({catalog.Count} clips, {data.Length} bytes, {payload.Length} stored) to anim.rpf archive {archiveId:X16} at {at}.");
+        Gta6SceneFile.Install(modsFolder, dictionary, scene);
+        log.Add($"Added {dictionary} ({(catalog.Count == 0 ? "" : $"{catalog.Count} clips for peds, ")}{data.Length} bytes, {payload.Length} stored) to anim.rpf archive {archiveId:X16} at {at}.");
         log.Add(replacing ? $"Replaced the earlier {dictionary} entry." : $"Registered {dictionary} as a new entry.");
         log.Add($"Wrote its manifest file (owner '{owner}') and {CatalogName}.");
         return log;
@@ -176,6 +178,7 @@ public static class Gta6AnimationImporter
         else
             Rpf9Manifest.Remove(modsFolder, owner);
         WriteCatalog(modsFolder, dictionary, []);
+        Gta6SceneFile.Install(modsFolder, dictionary, null);
         log.Add($"Took {dictionary} out of anim.rpf and {CatalogName}.");
         return log;
     }

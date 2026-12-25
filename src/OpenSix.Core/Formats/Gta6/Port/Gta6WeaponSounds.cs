@@ -38,6 +38,8 @@ public static class Gta6WeaponSounds
     /// <summary>The Core.Resident bank of one sound new banks are copies of, and its sound as simple sounds name it.</summary>
     public const string TemplateBank = "horn_electric";
     const uint TemplateWave = 0x882C2B9F;
+    /// <summary>The gunshot a pack brings (<see cref="Gta6WeaponAddon.OwnShot"/>), in its weapon's folder.</summary>
+    public const string ShotFile = "shot.wav";
     /// <summary>The stock bank whose category fields a new bank's registration copies.</summary>
     public const string LikeBank = "alarms";
     const uint GunLayerEvent = 0xE391E9E5;
@@ -101,12 +103,33 @@ public static class Gta6WeaponSounds
         if (renderer.Missing.Count > 0)
             log.Add($"{weapon}: {renderer.Missing.Count} wave(s) of its gunshot not found (" + string.Join(", ", renderer.Missing.Take(4)
                 .Select(m => $"{gtav.ContainerName(m.Container) ?? $"0x{m.Container:X8}"} 0x{m.Wave:X8}")) + ").");
-        float peak = mix.Length == 0 ? 0 : mix.Max(Math.Abs);
-        if (peak < 1e-4f)
+        if (Levelled(mix) is not { } shot)
         {
             log.Add($"{weapon}: its gunshot ({audioItem}) plays nothing OpenSix can render; it keeps its donor's.");
             return null;
         }
+        log.Add($"{weapon}: its gunshot is {audioItem}'s, {shot.Frames / (double)Rate:0.00} s from {renderer.Waves} GTA V wave(s).");
+        return shot;
+    }
+
+    /// <summary>The gunshot of the WAV file <paramref name="wave"/>, as <see cref="RenderShot"/> gives GTA V's.</summary>
+    public static Gta6Sound OwnShot(byte[] wave) =>
+        Levelled([.. Gta6Sound.ReadWave(wave).Convert(Rate, 1).Samples.Select(sample => sample / 32768f)]) ?? throw new InvalidDataException("The gunshot's WAV file is silent.");
+
+    /// <summary><paramref name="shot"/> as a WAV file, which <see cref="OwnShot"/> reads.</summary>
+    public static byte[] Wave(Gta6Sound shot)
+    {
+        using var file = new MemoryStream();
+        AwcWaveWriter.Write(file, shot.Rate, [shot.Samples], AwcPlaybackMode.Mono);
+        return file.ToArray();
+    }
+
+    // A mono sound at -1 dB peak, its trailing silence and what is over the longest length cut; null when it is silent.
+    static Gta6Sound? Levelled(float[] mix)
+    {
+        float peak = mix.Length == 0 ? 0 : mix.Max(Math.Abs);
+        if (peak < 1e-4f)
+            return null;
         int end = Array.FindLastIndex(mix, sample => Math.Abs(sample) > peak / 1000) + 1;
         int frames = Math.Min(end, MaxFrames);
         float gain = 0.89f / peak;
@@ -116,7 +139,6 @@ public static class Gta6WeaponSounds
             float fade = end > MaxFrames && i > frames - FadeFrames ? (float)(frames - i) / FadeFrames : 1;
             samples[i] = (short)Math.Clamp(mix[i] * gain * fade * 32767, -32768, 32767);
         }
-        log.Add($"{weapon}: its gunshot is {audioItem}'s, {frames / (double)Rate:0.00} s from {renderer.Waves} GTA V wave(s).");
         return new Gta6Sound(samples, Rate, 1);
     }
 

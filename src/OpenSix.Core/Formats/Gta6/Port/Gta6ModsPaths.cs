@@ -23,6 +23,8 @@ public static class Gta6ModsPaths
     public const string PedImport = @"opensix\state\ped-import.json";
     /// <summary>The installed animations by dictionary and clip, with their menu labels, for the in-game menu.</summary>
     public const string AnimationCatalog = @"opensix\state\animations.json";
+    /// <summary>How the Scene Builder's installed animations stand together, for the in-game console: <c>&lt;dictionary&gt;.txt</c> (<see cref="Gta6SceneFile"/>).</summary>
+    public const string Scenes = @"opensix\scenes";
     /// <summary>The installed clothes by kit, with their menu labels, for the in-game menu and console.</summary>
     public const string ClothingCatalog = @"opensix\state\clothing.json";
     /// <summary>The installed props, particle effects and sounds, with their menu labels, for the in-game menu.</summary>
@@ -50,6 +52,8 @@ public static class Gta6ModsPaths
     /// </summary>
     public const string Console = @"opensix\console";
     public const string ConsoleSettings = @"opensix\console\console.ini";
+    /// <summary>Names of the game's own that the console knows (<see cref="Mods.Gta6Console.WriteNames"/>).</summary>
+    public const string ConsoleNames = @"opensix\console\names.txt";
     /// <summary>An unfinished move of other tools' data (<see cref="Gta6ModsRewind"/>), finished the next time the folder is used.</summary>
     public const string Rewind = @"opensix\state\rewind";
 

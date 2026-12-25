@@ -22,6 +22,8 @@ public enum Gta6PortInput
     OneFlag,
     /// <summary>A folder.</summary>
     Folder,
+    /// <summary>A file of one of its values, which are extensions.</summary>
+    File,
 }
 
 /// <summary>An option of a port, by the name the command line has for it (without the dashes).</summary>
@@ -129,6 +131,14 @@ public abstract partial class Gta6PortKind
     public abstract IReadOnlyList<string> Install(Gta6PortSetup setup, Gta6PortResult ported, Gta6PortPlace place,
         IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default);
 
+    /// <summary>
+    /// Makes the pack of what was ported, to share or to put into a mod package: <paramref name="file"/>. One with something of
+    /// GTA V's own in it is ported again without that. Gives what the porter said, when it did.
+    /// </summary>
+    public abstract IReadOnlyList<string> MakePack(Gta6PortSetup setup, Gta6PortResult ported, Gta6PortPlace place, string file, Action<Gta6PortStage>? watch = null);
+
+    public abstract string PackExtension { get; }
+
     public abstract IReadOnlyList<Gta6PortedItem> Installed(string modsFolder);
 
     /// <summary>What is installed from the setup's mod.</summary>
@@ -158,7 +168,7 @@ public abstract partial class Gta6PortKind
     public bool Matters(string line) => OptionName().Matches(line).Any(option => !Fields.Any(field => field.More && field.Sets(option.Groups["option"].Value)))
         || Telling.Any(words => line.Contains(words, StringComparison.OrdinalIgnoreCase));
 
-    static readonly string[] Telling = ["look at this", "left out", "not ported", "not carried over", "warning", "keeps its donor's look", "no model", "stays where it is", "replace mod", "taken for"];
+    static readonly string[] Telling = ["look at this", "left out", "not ported", "not carried over", "warning", "keeps its donor's look", "no model", "stays where it is", "replace mod", "taken for", "can't share"];
 
     static T InScratch<T>(Func<string, T> work)
     {
@@ -233,6 +243,14 @@ public abstract partial class Gta6PortKind
         public override IReadOnlyList<string> Install(Gta6PortSetup setup, Gta6PortResult ported, Gta6PortPlace place, IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation) =>
             Gta6AddonInstaller.Install(ported.Pack!, place.Game, place.Mods, place.Keys, progress, cancellation);
 
+        public override string PackExtension => Gta6ModelPack.Extension;
+
+        public override IReadOnlyList<string> MakePack(Gta6PortSetup setup, Gta6PortResult ported, Gta6PortPlace place, string file, Action<Gta6PortStage>? watch)
+        {
+            File.Copy(ported.Pack!, file, overwrite: true);
+            return [];
+        }
+
         // The packs of peds are the model porter's.
         public override IReadOnlyList<Gta6PortedItem> Installed(string modsFolder) =>
             [.. Gta6AddonInstaller.Load(modsFolder).Packs.Where(pack => pack.Donor.Length == 0).Select(pack => Describe(pack.Name, Path.Combine(modsFolder, pack.File)))];
@@ -269,6 +287,7 @@ public abstract partial class Gta6PortKind
         [
             new("donor", Gta6PortInput.Suggestion, [.. Gta6WeaponPort.Donors.Values.SelectMany(donors => donors)]),
             new("gtav", Gta6PortInput.Folder),
+            new("shot", Gta6PortInput.File, ".wav"),
         ];
 
         public override IReadOnlyList<Gta6PortItem> Find(Gta6PortSetup setup, Gta6PortPlace place, List<string> notes) =>
@@ -276,8 +295,13 @@ public abstract partial class Gta6PortKind
                 .DistinctBy(weapon => weapon.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(weapon => new Gta6PortItem(weapon.Name, $"{weapon.DisplayName} ({weapon.Group.Replace("GROUP_", "", StringComparison.OrdinalIgnoreCase).ToLowerInvariant()})"))];
 
-        static IReadOnlyList<string> Run(Gta6PortSetup setup, Gta6PortPlace place, string? buildOnly, Action<Gta6PortStage>? watch = null) =>
-            Gta6WeaponPort.Install([setup.Source], place.Game, place.Mods, place.Keys, place.GtavKeys, setup["donor"], setup["weapon"], setup["gtav"], buildOnly, watch);
+        static IReadOnlyList<string> Run(Gta6PortSetup setup, Gta6PortPlace place, string? buildOnly, Action<Gta6PortStage>? watch = null, string? pack = null) =>
+            Gta6WeaponPort.Install([setup.Source], place.Game, place.Mods, place.Keys, place.GtavKeys, setup["donor"], setup["weapon"], setup["gtav"], buildOnly, watch, pack, setup["shot"]);
+
+        public override string PackExtension => Gta6WeaponPack.Extension;
+
+        public override IReadOnlyList<string> MakePack(Gta6PortSetup setup, Gta6PortResult ported, Gta6PortPlace place, string file, Action<Gta6PortStage>? watch) =>
+            [.. Run(setup, place, null, watch, file).SkipLast(1)];
 
         public override Gta6PortResult Port(Gta6PortSetup setup, Gta6PortPlace place, Action<Gta6PortStage>? watch) => Trial(folder => Run(setup, place, folder, watch));
 
@@ -313,9 +337,14 @@ public abstract partial class Gta6PortKind
             return [.. mod.Models.Select(model => new Gta6PortItem(model, !mod.Describes(model) ? "" : mod.Moves(model) ? "falls and is pushed" : "stays where it is put"))];
         }
 
-        static IReadOnlyList<string> Run(Gta6PortSetup setup, Gta6PortPlace place, string? buildOnly, Action<Gta6PortStage>? watch = null) =>
+        static IReadOnlyList<string> Run(Gta6PortSetup setup, Gta6PortPlace place, string? buildOnly, Action<Gta6PortStage>? watch = null, string? pack = null) =>
             Gta6ObjectPort.Install(setup.Source, place.Game, place.Mods, place.Keys, place.GtavKeys, setup["object"], setup["name"], setup["replace"], setup["gtav"],
-                setup.Has("movable"), setup.Has("colours"), buildOnly, watch);
+                setup.Has("movable"), setup.Has("colours"), buildOnly, watch, pack);
+
+        public override string PackExtension => Gta6ObjectPack.Extension;
+
+        public override IReadOnlyList<string> MakePack(Gta6PortSetup setup, Gta6PortResult ported, Gta6PortPlace place, string file, Action<Gta6PortStage>? watch) =>
+            [.. Run(setup, place, null, watch, file).SkipLast(1)];
 
         public override Gta6PortResult Port(Gta6PortSetup setup, Gta6PortPlace place, Action<Gta6PortStage>? watch) => Trial(folder => Run(setup, place, folder, watch));
 

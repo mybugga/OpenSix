@@ -8,6 +8,8 @@ static class CliOptions
         : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value
         : throw new ArgumentException($"--{name} must be a whole number, not \"{text}\".");
 
+    public static int? IntOrNull(Dictionary<string, string> options, string name) => options.ContainsKey(name) ? Int(options, name, 0) : null;
+
     public static float Float(Dictionary<string, string> options, string name, float fallback) =>
         !options.TryGetValue(name, out var text) ? fallback
         : float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value

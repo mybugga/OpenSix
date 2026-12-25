@@ -258,6 +258,48 @@ public class Gta6PackageInstallerTests : IDisposable
         Assert.DoesNotContain(check.Warnings, w => w.Contains("changed by", StringComparison.Ordinal));
     }
 
+    // An animation dictionary, with what is given as its scene file.
+    string Dance(string? scene, string version = "1.0")
+    {
+        const ulong Flags = 0x0000010000000200;
+        string nested = Gta6PackageUndoTests.MakeAnim(Path.Combine(Game, "anim.rpf"));
+        var item = new Gta6PackageAnimationItem("my_dance", "content/my_dance.zcd", Flags, [new("dance", "Dance")], nested, scene == null ? null : "content/my_dance.txt");
+        return Package("dance" + version, Version(Gta6ModPackageTests.Manifest(item), version),
+            [("content/my_dance.zcd", Data(0x300, 4)), .. scene == null ? [] : new[] { ("content/my_dance.txt", Encoding.UTF8.GetBytes(scene)) }]);
+    }
+
+    [Fact]
+    public void AScenesFileIsPutInPlaceAndGoesWithThePackage()
+    {
+        const string Scene = "scene 2 my_dance 30 61\nped ped1 dance player_story000_01 stands 0 0 0 0\n";
+        string path = Gta6SceneFile.PathOf(Mods, "my_dance");
+
+        Install(Dance(Scene));
+        Assert.Equal(Scene, File.ReadAllText(path));
+
+        // A package from before scenes has none, and leaves none of an earlier one.
+        Install(Dance(null, "1.1"));
+        Assert.False(File.Exists(path));
+        Assert.Equal(["my_dance"], Gta6AnimationImporter.Installed(Mods));
+
+        Install(Dance(Scene, "1.2"));
+        Gta6PackageInstaller.Uninstall("Test package", Game, Mods, Keys);
+        Assert.False(File.Exists(path));
+        Assert.Empty(Gta6AnimationImporter.Installed(Mods));
+    }
+
+    [Theory]
+    [InlineData("scene 2 other_dance 30 61\n", "is not made for it")]
+    [InlineData("hello", "is not made for it")]
+    [InlineData("scene 3 my_dance 30 61\n", "newer OpenSix")]
+    public void ASceneThatIsNotTheDictionarysIsRefused(string scene, string says)
+    {
+        using var package = Gta6ModPackage.Open(Dance(scene));
+        Assert.Contains(Gta6PackageInstaller.Check(package, Game, Mods, Keys).Problems, problem => problem.Contains(says, StringComparison.Ordinal));
+        Assert.Contains(says, Assert.Throws<Gta6PackageException>(() => Gta6PackageInstaller.Install(package, Game, Mods, Keys)).Message, StringComparison.Ordinal);
+        Assert.Empty(Gta6AnimationImporter.Installed(Mods));
+    }
+
     [Gta6GameFact]
     public void ATextureItemIsPutBackOnUninstall()
     {
@@ -301,7 +343,7 @@ public class Gta6PackageInstallerTests : IDisposable
     }
 
     // The real game is only read: the mods folder is a scratch one (packs.rpf, the ped texture databases and data.rpf are
-    // copied into it, about 10 GB; with a vehicle, levels.rpf too, about 75 GB more).
+    // copied into it, about 10 GB; with a vehicle or props, levels.rpf too, about 75 GB more; with a weapon, story000.rpf, 20 GB).
     [Gta6PackageGameFact]
     public void APedVehicleAndReplacementPackageGoesInAndOutOfTheRealGame()
     {
@@ -330,6 +372,16 @@ public class Gta6PackageInstallerTests : IDisposable
             items.Add(new Gta6PackageVehicleItem("content/vehicle.o6veh"));
             files.Add(("content/vehicle.o6veh", File.ReadAllBytes(vehicle)));
         }
+        if (Gta6PackageGameFactAttribute.Prop is { } prop)
+        {
+            items.Add(new Gta6PackagePropItem("content/prop.o6prop"));
+            files.Add(("content/prop.o6prop", File.ReadAllBytes(prop)));
+        }
+        if (Gta6PackageGameFactAttribute.Weapon is { } weapon)
+        {
+            items.Add(new Gta6PackageWeaponItem("content/weapon.o6weapon"));
+            files.Add(("content/weapon.o6weapon", File.ReadAllBytes(weapon)));
+        }
         using var package = Gta6ModPackage.Open(Package("real", Gta6ModPackageTests.Manifest([.. items]), [.. files]));
 
         var check = Gta6PackageInstaller.Check(package, game, mods, keys);
@@ -338,8 +390,8 @@ public class Gta6PackageInstallerTests : IDisposable
 
         var installed = Assert.Single(Gta6PackageInstaller.List(mods), p => !before.Contains("package " + p.Id));
         Assert.True(installed.Complete);
-        var models = installed.Records.Where(r => r.Type is "ped" or "vehicle").Select(r => $"{r.Type} {r.Name}").ToList();
-        Assert.Equal(items.Count - 1, models.Count);
+        var models = installed.Records.Where(r => r.Type is "ped" or "vehicle" or "prop" or "weapon").Select(r => $"{r.Type} {r.Name}").ToList();
+        Assert.Equal(items.Select(item => item.Type).Except(["replace"]), models.Select(model => model.Split(' ')[0]).Distinct());
         Assert.All(models, model => Assert.DoesNotContain(model, before));
         Assert.Subset(Installed(mods), models.ToHashSet());
         Assert.Equal(batonFlags, Gta6ModsEdits.Load(mods).Single(e => e.Owner == Gta6PackageInstaller.Owner(installed.Id)).Flags);
@@ -359,6 +411,10 @@ public class Gta6PackageInstallerTests : IDisposable
         .. Gta6PackageInstaller.List(mods).Select(p => "package " + p.Id),
         .. Gta6AddonInstaller.Load(mods).Packs.Select(p => "ped " + p.Name),
         .. Gta6VehicleInstaller.Load(mods).Vehicles.Select(v => "vehicle " + v.Name),
+        .. Gta6ObjectPort.Load(mods).Objects.Select(o => "prop " + o.Name),
+        .. Gta6WeaponPort.Load(mods).Weapons.Select(w => "weapon " + w.Name),
+        .. new[] { Gta6ModsPaths.ObjectModels, Gta6ModsPaths.WeaponModels }.Select(kept => Path.Combine(mods, kept)).Where(Directory.Exists)
+            .SelectMany(kept => Directory.EnumerateFileSystemEntries(kept)).Select(kept => "kept " + Path.GetFileName(kept)),
         .. Gta6ModsEdits.Load(mods).Select(e => $"edit {e.Owner} {e.Archive}/{e.Name}"),
         .. Rpf9Manifest.Read(mods).Select(file => "redirects " + file.Owner),
     ], StringComparer.Ordinal);
@@ -390,6 +446,10 @@ sealed class Gta6PackageGameFactAttribute : FactAttribute
 
     public static string? Vehicle => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_VEHICLE") is { Length: > 0 } path ? path : null;
 
+    public static string? Prop => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_PROP") is { Length: > 0 } path ? path : null;
+
+    public static string? Weapon => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_WEAPON") is { Length: > 0 } path ? path : null;
+
     public static string? Mods => Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_MODS") is { Length: > 0 } path ? path : null;
 
     static string Packs => Path.Combine(Gta6GameFactAttribute.Folder, "mods", Gta6ModsPaths.Packs);
@@ -400,7 +460,7 @@ sealed class Gta6PackageGameFactAttribute : FactAttribute
             Skip = "Set OPENSIX_GTA6_PACKAGE_TEST=1 to run it: it copies some 10 GB of the game into a scratch mods folder.";
         else if (!File.Exists(Path.Combine(Gta6GameFactAttribute.Folder, "packs.rpf")) || !File.Exists(Rpf9Keys.DefaultFile))
             Skip = "The GTA VI Xbox Series files or OpenSix's GTA VI keys are not available.";
-        else if (Ped is { } ped ? !File.Exists(ped) : Vehicle == null)
+        else if (Ped is { } ped ? !File.Exists(ped) : (Vehicle ?? Prop ?? Weapon) == null)
             Skip = "No model pack (.o6ped) to install: set OPENSIX_GTA6_PACKAGE_PED.";
         else if (Mods is { } mods && Path.GetFullPath(mods).StartsWith(Path.GetFullPath(Gta6GameFactAttribute.Folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             Skip = "OPENSIX_GTA6_PACKAGE_MODS is inside the game's own folder: name a copy.";

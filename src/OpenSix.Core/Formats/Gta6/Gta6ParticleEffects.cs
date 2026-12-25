@@ -95,7 +95,7 @@ public sealed class Gta6ParticleEffects
     /// <summary>Every texture the particle rules sample, by texture database hash, in first-use order.</summary>
     public IReadOnlyList<ulong> TextureHashes => [.. ParticleRules.SelectMany(rule => rule.Textures).Distinct()];
 
-    Gta6ParticleEffects(string name, IReadOnlyList<Gta6ParticleEffectRule> effects, IReadOnlyList<Gta6ParticleEmitterRule> emitters,
+    internal Gta6ParticleEffects(string name, IReadOnlyList<Gta6ParticleEffectRule> effects, IReadOnlyList<Gta6ParticleEmitterRule> emitters,
         IReadOnlyList<Gta6ParticleRule> particles, IReadOnlyList<uint> models, IReadOnlyList<uint> samplers, IReadOnlyList<string> issues)
     {
         Name = name;

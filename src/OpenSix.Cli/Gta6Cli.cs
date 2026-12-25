@@ -102,8 +102,8 @@ static partial class Gta6Cli
                                                           load too).
 
         The porters install what they make: port, port-auto, clothing-port, vehicle-port, weapon-port and object-port. With
-        --pack-only they just make the pack (weapons and objects: the converted files) and change neither the game nor the
-        mods folder. --dry-run (or --dry) says what would come out and which of the game's files would be copied, and
+        --pack-only they just make the pack, a file to share or to put into a mod package, and change neither the game nor the
+        mods folder. (Packs of weapons and objects leave out what is GTA V's own: gunshots, parts and textures.) --dry-run (or --dry) says what would come out and which of the game's files would be copied, and
         changes neither as well; port-auto then only prints the settings, the others port to find out, which takes as long
         as usual. --install, needed before, is still taken.
         opensix gta6 rig-model <model file> [--out <dir>] [--rig auto|always|never] [--stiff]
@@ -156,13 +156,15 @@ static partial class Gta6Cli
                                                           Spray. Needed once, and not when an addon weapon is
                                                           installed: copies a 19 GB game archive into the mods folder.
         opensix gta6 weapon-port <dlc.rpf|.zip|.rar|.7z|folder>... [--donor <WEAPON_*>] [--weapon <WEAPON_*>] [--gtav <GTA V folder>]
-                                [--pack-only] [--dry-run]
+                                [--shot <file.wav>] [--pack-only] [--dry-run]
                                                           Install the weapons of GTA V add-on weapon mods as GTA VI addon
                                                           weapons, each on a GTA VI weapon of its kind (or --donor): its
                                                           own name, slot, range, stats and model, and from your GTA V
                                                           its own gunshot and the parts its mod leaves to GTA V (a
                                                           magazine). GTA V is looked for in the usual places; --gtav
-                                                          names another folder.
+                                                          names another folder. --shot gives a gunshot of your
+                                                          own instead, which --pack-only can share.
+        opensix gta6 weapon-install <file.o6weapon>...    Install weapon packs (the game must be closed).
         opensix gta6 weapon-uninstall <WEAPON_*>          Take an addon weapon out.
         opensix gta6 weapon-list                          List the addon weapons.
         opensix gta6 weapon-sounds                        Rebuild the addon weapons' gunshots after addon sounds were
@@ -179,6 +181,7 @@ static partial class Gta6Cli
                                                           mods that don't say (no .ytyp). --colours
                                                           adds each other colour a sign or the like can have in
                                                           GTA V as an object of its own (<name>_tint<number>).
+        opensix gta6 object-install <file.o6prop>...      Install prop packs (the game must be closed).
         opensix gta6 object-uninstall <name>              Take an addon object out, or all those of a mod (as object-list
                                                           names it).
         opensix gta6 object-list                          List the addon objects.
@@ -242,37 +245,95 @@ static partial class Gta6Cli
             case "anim-windows" when args.Count == 2:
                 return PrintWindows();
             case "anim-new" when args.Count == 3:
-                return NewAnimation(args[2], options);
+                return NewAnimation(args[2], options, keys);
             case "anim-set" when args.Count == 3:
-                return EditAnimation(args[2], [AnimationSettings(options)], options, null!);
+                return EditAnimation(args[2], [AnimationSettings(options)], options, keys);
+            case "anim-add" when args.Count == 4:
+                return EditAnimation(args[2], [AddEdit(args[3], options)], options, keys);
+            case "anim-cut" when args.Count == 5:
+                return EditAnimation(args[2], [new Gta6AnimationEdit { Op = Gta6EditKind.Cut, Frame = int.Parse(args[3], CultureInfo.InvariantCulture), Who = args[4] }], options, keys);
+            case "anim-place" when args.Count == 4:
+                return EditAnimation(args[2], [PartEdit(new Gta6AnimationEdit { Op = Gta6EditKind.Set, Who = args[3] }, options)], options, keys);
+            case "anim-remove" when args.Count == 4:
+                return EditAnimation(args[2], [new Gta6AnimationEdit { Op = Gta6EditKind.Remove, Who = args[3] }], options, keys);
+            case "anim-vehicles" when args.Count == 2:
+                return PrintModels(Gta6ObjectKind.Vehicle, options, keys.Value);
+            case "anim-props" when args.Count == 2 && options.ContainsKey("with-parts"):
+                return PrintMovingProps(options, keys.Value);
+            case "anim-props" when args.Count == 2:
+                return PrintModels(Gta6ObjectKind.Prop, options, keys.Value);
+            case "anim-weapons" when args.Count == 2:
+                return PrintModels(Gta6ObjectKind.Weapon, options, keys.Value);
+            case "anim-shoot" when args.Count == 5:
+                return EditAnimation(args[2], [ShootEdit(args[3], args[4], options)], options, keys);
+            case "anim-spots" when args.Count == 4:
+                return PrintSpots(args[2], args[3], options, keys);
+            case "anim-pose" when args.Count == 5:
+                return EditAnimation(args[2], [new Gta6AnimationEdit
+                {
+                    Op = Gta6EditKind.Pose, Who = options.GetValueOrDefault("who"), Pose = args[3], Bone = options.GetValueOrDefault("bone"), Frame = int.Parse(args[4], CultureInfo.InvariantCulture),
+                }], options, keys);
+            case "anim-poses" when args.Count == 2:
+                return PrintPoses();
+            case "anim-save-pose" when args.Count == 5:
+                return SavePose(args[2], args[3], int.Parse(args[4], CultureInfo.InvariantCulture), options, keys);
+            case "anim-delete-pose" when args.Count == 3:
+                Gta6OwnPoses.Delete(args[2]);
+                return PrintPoses();
+            case "anim-hold" when args.Count == 4:
+                return EditAnimation(args[2], [HoldEdit(options) with { Who = options.GetValueOrDefault("who"), Bone = args[3] }], options, keys);
+            case "anim-carry" when args.Count == 4:
+                return EditAnimation(args[2], [CarryEdit(args[3], options)], options, keys);
+            case "anim-clips":
+                return PrintClips(string.Join(' ', args.Skip(2)), options, keys);
+            case "anim-take" when args.Count >= 4:
+                return EditAnimation(args[2], [TakeEdit(args[3], [.. args.Skip(4)], options)], options, keys);
+            case "anim-release" when args.Count == 3:
+                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Release, options)], options, keys);
             case "anim-bones" when args.Count == 2:
-                return PrintBones(options, keys.Value);
+                return PrintBones(options, keys);
             case "anim-show" when args.Count == 3:
                 return ShowAnimation(args[2], options, keys);
             case "anim-key" when args.Count == 5:
-                return EditAnimation(args[2], [KeyEdit(args[3], args[4], options)], options, keys.Value);
+                return EditAnimation(args[2], [KeyEdit(args[3], args[4], options)], options, keys);
+            case "anim-spin" when args.Count == 4:
+                return EditAnimation(args[2], [new Gta6AnimationEdit
+                {
+                    Op = Gta6EditKind.Spin, Who = options.GetValueOrDefault("who"), Bone = args[3], Axis = options.GetValueOrDefault("axis"),
+                    Turns = options.ContainsKey("turns") ? CliOptions.Float(options, "turns", 1) : null,
+                    From = options.ContainsKey("from") ? CliOptions.Int(options, "from", 0) : null, To = options.ContainsKey("to") ? CliOptions.Int(options, "to", 0) : null,
+                }], options, keys);
             case "anim-delete" when args.Count == 3:
-                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Delete, options)], options, keys.Value);
+                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Delete, options)], options, keys);
             case "anim-move" when args.Count == 4:
-                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Move, options) with { By = int.Parse(args[3], CultureInfo.InvariantCulture) }], options, keys.Value);
+                return EditAnimation(args[2], [KeysEdit(Gta6EditKind.Move, options) with { By = int.Parse(args[3], CultureInfo.InvariantCulture) }], options, keys);
             case "anim-copy" when args.Count == 5:
                 return EditAnimation(args[2], [new Gta6AnimationEdit
                 {
-                    Op = Gta6EditKind.Copy, Bones = AnimationBones(options),
+                    Op = Gta6EditKind.Copy, Who = options.GetValueOrDefault("who"), Bones = AnimationBones(options),
                     From = int.Parse(args[3], CultureInfo.InvariantCulture), To = int.Parse(args[4], CultureInfo.InvariantCulture),
-                }], options, keys.Value);
+                }], options, keys);
+            case "anim-loop" when args.Count == 3:
+                return EditAnimation(args[2], [new Gta6AnimationEdit
+                {
+                    Op = Gta6EditKind.Loop, Who = options.GetValueOrDefault("who"), Frames = options.ContainsKey("frames") ? CliOptions.Int(options, "frames", 0) : null,
+                }], options, keys);
+            case "anim-mirror" when args.Count == 3:
+                return EditAnimation(args[2], [MirrorEdit(options)], options, keys);
+            case "anim-look" when args.Count == 4:
+                return EditAnimation(args[2], [LookEdit(args[3], options)], options, keys);
             case "anim-apply" when args.Count == 4:
-                return EditAnimation(args[2], ReadEdits(args[3]), options, keys.Value);
+                return EditAnimation(args[2], ReadEdits(args[3]), options, keys);
             case "anim-view" when args.Count == 4:
                 return ViewAnimation(args[2], args[3], options, keys);
             case "anim-build" when args.Count == 3:
-                return BuildAnimation(args[2], options, keys.Value);
+                return BuildAnimation(args[2], options, keys);
             case "anim-installed" when args.Count == 2:
                 return PrintJson(Gta6AnimationImporter.Installed(Folders(options).Mods));
             case "anim-uninstall" when args.Count == 3:
                 return UninstallAnimation(args[2], options, keys.Value);
             case "anim-goto" when args.Count == 4:
-                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.GoTo) { Frame = int.Parse(args[3], CultureInfo.InvariantCulture), Bone = options.GetValueOrDefault("bone") });
+                return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.GoTo) { Frame = int.Parse(args[3], CultureInfo.InvariantCulture), Who = options.GetValueOrDefault("who"), Bone = options.GetValueOrDefault("bone") });
             case "anim-play" when args.Count == 3:
                 return AskWindow(args[2], new Gta6LiveRequest(Gta6LiveCommand.Play));
             case "anim-pause" when args.Count == 3:
@@ -312,6 +373,8 @@ static partial class Gta6Cli
                 return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6ItemInstaller.Rebuild(Folders(options).Game, Folders(options).Mods, keys.Value, copyForVehicles: true));
             case "weapon-port" when args.Count >= 3:
                 return PortWeapons(args[2..], options, keys.Value);
+            case "weapon-install" when args.Count >= 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.InstallPacks(args[2..], Folders(options).Game, Folders(options).Mods, keys.Value));
             case "weapon-uninstall" when args.Count == 3:
                 return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys.Value));
             case "weapon-sounds" when args.Count == 2:
@@ -321,6 +384,8 @@ static partial class Gta6Cli
                     .Select(w => $"{w.Name}  \"{w.DisplayName}\"  on {w.Donor}  (from {w.Source})")]);
             case "object-port" when args.Count == 3:
                 return PortObject(args[2], options, keys.Value);
+            case "object-install" when args.Count >= 3:
+                return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.InstallPacks(args[2..], Folders(options).Game, Folders(options).Mods, keys.Value));
             case "object-uninstall" when args.Count == 3:
                 return PrintLog(OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Uninstall(args[2], Folders(options).Game, Folders(options).Mods, keys.Value));
             case "object-list" when args.Count == 2:
@@ -760,9 +825,9 @@ static partial class Gta6Cli
     {
         var (game, mods) = Folders(options);
         var (gtav, gtavKeys) = Gtav(options, "The weapons sound like their donors and lack the parts their mods leave to GTA V.");
-        return PortFiles(options, "weapons", OpenSix.Core.Formats.Gta6.Port.Gta6ModsPaths.WeaponModels, output =>
-            OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.Install(sources, game, mods, keys, gtavKeys, options.GetValueOrDefault("donor"),
-                options.GetValueOrDefault("weapon"), gtav, output));
+        return PortFiles(options, "weapon-install", OpenSix.Core.Formats.Gta6.Port.Gta6ClothingPort.PackName(sources[0]) + OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPack.Extension,
+            (output, pack) => OpenSix.Core.Formats.Gta6.Port.Gta6WeaponPort.Install(sources, game, mods, keys, gtavKeys, options.GetValueOrDefault("donor"),
+                options.GetValueOrDefault("weapon"), gtav, output, pack: pack, shot: options.GetValueOrDefault("shot")));
     }
 
     // The porters install what they make, unless told only to make it or to try.
@@ -773,21 +838,22 @@ static partial class Gta6Cli
         return !options.ContainsKey("pack-only") && !options.ContainsKey("dry-run");
     }
 
-    // Ports a kind that has no pack: into the mods folder (null), or its files alone into a folder, which a dry run deletes again.
-    static int PortFiles(Dictionary<string, string> options, string kind, string files, Func<string?, IReadOnlyList<string>> port)
+    // Ports weapons or objects: into the mods folder, into a pack (its path, given second), or on trial into a folder (given
+    // first) that is deleted again.
+    static int PortFiles(Dictionary<string, string> options, string installer, string packName, Func<string?, string?, IReadOnlyList<string>> port)
     {
         if (Installs(options))
-            return PrintLog(port(null));
+            return PrintLog(port(null, null));
         if (!options.ContainsKey("dry-run"))
         {
-            string output = Path.Combine(OpenSix.Core.AppDataFolder.Path, "Porter", "_" + kind);
-            PrintLog(port(output));
-            return PrintLog([$"Not installed: the converted files are in {Path.Combine(output, files)}."]);
+            string pack = Path.Combine(OpenSix.Core.AppDataFolder.Path, "Porter", packName);
+            PrintLog(port(null, pack));
+            return NotInstalled(pack, installer);
         }
         string trial = Directory.CreateTempSubdirectory("opensix-dry-run-").FullName;
         try
         {
-            PrintLog(port(trial));
+            PrintLog(port(trial, null));
             return PrintLog(["Not installed: this was a dry run."]);
         }
         finally
@@ -820,9 +886,9 @@ static partial class Gta6Cli
     {
         var (game, mods) = Folders(options);
         var (gtav, gtavKeys) = Gtav(options, "Textures of its own that the mod uses stay plain.");
-        return PortFiles(options, "objects", OpenSix.Core.Formats.Gta6.Port.Gta6ModsPaths.ObjectModels, output =>
-            OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Install(source, game, mods, keys, gtavKeys, options.GetValueOrDefault("object"), options.GetValueOrDefault("name"),
-                options.GetValueOrDefault("replace"), gtav, options.ContainsKey("movable"), options.ContainsKey("colours"), output));
+        return PortFiles(options, "object-install", OpenSix.Core.Formats.Gta6.Port.Gta6ClothingPort.PackName(source) + OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPack.Extension,
+            (output, pack) => OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Install(source, game, mods, keys, gtavKeys, options.GetValueOrDefault("object"), options.GetValueOrDefault("name"),
+                options.GetValueOrDefault("replace"), gtav, options.ContainsKey("movable"), options.ContainsKey("colours"), output, pack: pack));
     }
 
     static int ImportPed(string sourcePath, Dictionary<string, string> options, Rpf9Keys keys)

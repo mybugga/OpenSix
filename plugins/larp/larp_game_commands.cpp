@@ -1,7 +1,5 @@
 // The console commands that use the game (larp_game_commands.h). Natives and their arguments as GTA VI's own scripts
-// call them (game_scarlett_master 930.048.020). Entities built by a native come back through the task object it
-// returns: the entity's handle appears at task +0x28 once the game has built it. The task has to be held until then
-// (larp_objects.h).
+// call them (game_scarlett_master 930.048.020).
 #include "larp_game_commands.h"
 
 #include <windows.h>
@@ -9,59 +7,43 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
 
-#include "../opensix_asi/mods_redirect.h"
+#include "larp_animations.h"
 #include "larp_console.h"
 #include "larp_console_text.h"
+#include "larp_entities.h"
 #include "larp_marks.h"
 #include "larp_names.h"
-#include "larp_natives.h"
-#include "larp_objects.h"
 #include "larp_overlay.h"
 #include "larp_script.h"
 
 namespace
 {
-constexpr uint64_t kIsModelInCdimage = 0x8E930071290C4928ull, kIsModelValid = 0xF848F103C6D37271ull,
-    kIsModelAPed = 0x292E82253C0F6216ull, kIsModelAVehicle = 0xD21824F5CAB09D98ull, kRequestModel = 0x9DB903CF05D701C5ull,
-    kHasModelLoaded = 0x622A2E49ED7C4747ull, kModelNoLongerNeeded = 0xD742B065B5269106ull;
-constexpr uint64_t kDoesEntityExist = 0xD1F0E9882BD42914ull, kGetEntityModel = 0x6DEF2C9A2589560Cull,
-    kIsEntityAPed = 0xD225B15A307E896Eull, kIsEntityAVehicle = 0xA03313B33C26950Bull, kGetEntityCoords = 0x6C660BB25792A0F9ull,
-    kGetEntityHeading = 0x91D0AAF83DCF226Aull, kGetForwardVector = 0xA44F6468DBED263Full, kSetEntityCoords = 0xF9F5FD94F97BC258ull,
-    kSetEntityHeading = 0xBA3B9AE430D463F9ull, kSetEntityRotation = 0x0121BBE16337CEB2ull, kSetEntityVelocity = 0x91692E90E3664484ull,
-    kSetCollision = 0xF6BAC47309907DF6ull, kFreezePosition = 0x294E68AB82610485ull, kSetVisible = 0x37B27ED0E86B4B03ull,
-    kActivatePhysics = 0x0F1DF8CF8EFCEE52ull, kSetMissionEntity = 0xF7D1A79123E63D77ull,
-    kSetEntityCoordsNoOffset = 0x53E25C7ADC65CCAEull, kGetModelDimensions = 0x2FAB58182347222Aull, kGetGroundZ = 0xE1CEBD1DD4CBAE05ull;
+constexpr uint64_t kGetEntityCoords = 0x6C660BB25792A0F9ull, kGetEntityHeading = 0x91D0AAF83DCF226Aull,
+    kGetForwardVector = 0xA44F6468DBED263Full, kSetEntityCoords = 0xF9F5FD94F97BC258ull, kSetEntityHeading = 0xBA3B9AE430D463F9ull,
+    kSetEntityRotation = 0x0121BBE16337CEB2ull, kSetEntityVelocity = 0x91692E90E3664484ull, kSetCollision = 0xF6BAC47309907DF6ull,
+    kFreezePosition = 0x294E68AB82610485ull, kSetVisible = 0x37B27ED0E86B4B03ull, kActivatePhysics = 0x0F1DF8CF8EFCEE52ull,
+    kSetEntityCoordsNoOffset = 0x53E25C7ADC65CCAEull;
 constexpr uint64_t kGetPlayersLastVehicle = 0xF4F4E615D069188Dull;
-constexpr uint64_t kDeletePed = 0x066C9A3A33F10EBFull, kDeleteObject = 0x78DD3D9C6CE6EBD9ull, kDeleteVehicle = 0x73B58F071DF56F62ull;
-constexpr uint64_t kGetPlayerPed = 0x2DFE46C8D8A0DAA1ull, kGetPlayerIndex = 0x26A8372BB81C7A4Full,
-    kChangePlayerPed = 0x0AB768C90340657Cull, kGetVehiclePedIsUsing = 0xE5D157829F6B52FEull,
-    kSetPedIntoVehicle = 0x61E3F9C208A4F29Dull, kSetPedGravity = 0x495269F5600BB849ull, kSetPedCanRagdoll = 0xA95AB1D54ED7C88Full,
-    kInFreeFall = 0xF0E3EDFF82317425ull, kSkyDive = 0x1AC94F5F9FE8C930ull, kClearPedTasks = 0xE9500D321E10C3EDull;
+constexpr uint64_t kChangePlayerPed = 0x0AB768C90340657Cull, kSetPedIntoVehicle = 0x61E3F9C208A4F29Dull,
+    kSetPedGravity = 0x495269F5600BB849ull, kSetPedCanRagdoll = 0xA95AB1D54ED7C88Full, kInFreeFall = 0xF0E3EDFF82317425ull,
+    kSkyDive = 0x1AC94F5F9FE8C930ull;
 constexpr uint64_t kSetInvincible = 0x3BD903475A3C78C9ull, kSetProofs = 0x9076F4470511F663ull, kSetHealth = 0x742054EA53D89812ull,
     kGetMaxHealth = 0x92E8F3C3EA28A89Full;
 constexpr uint64_t kSetVehicleFixed = 0x562E51A9867EED7Dull, kSetVehicleFixed2 = 0xE645C63385285F13ull,
     kSetVehicleLights = 0x6AD351829D60F5F1ull, kSetVehicleExtra = 0xADABD80B915ED8C2ull,
     kSetVehicleDoorOpen = 0x5B98DBEDAAF31C6Dull, kSetVehicleDoorsShut = 0xA4EE0DA55B00329Bull, kGetNumberOfVehicleDoors = 0x187C68171888220Cull;
-constexpr uint64_t kCreatePed = 0xC3A8018F37C83A00ull, kCreateObject = 0x62D7F2A8EC299D67ull, kCreateVehicle = 0xE964952958DEF7B3ull;
-constexpr uint64_t kRequestAnimDict = 0xCDE06B4B579D5D52ull, kHasAnimDictLoaded = 0xFF64BF35D8009017ull,
-    kTaskPlayAnim = 0xB818030E885E113Aull, kAimedAt = 0xF47CF152597E83EEull, kCamRotation = 0x7A22D9359FD97A42ull,
-    kGameTimer = 0x582C0998B0981713ull, kDisableControl = 0xF863094301664992ull;
+constexpr uint64_t kCamRotation = 0x7A22D9359FD97A42ull, kGameTimer = 0x582C0998B0981713ull, kDisableControl = 0xF863094301664992ull;
 constexpr uint64_t kStartTeleport = 0xA12259A42077DD3Aull, kUpdateTeleport = 0x8D34043E3C6231B9ull,
     kTeleportActive = 0x787C014AF7A11514ull, kStopTeleport = 0xB99FE417F7A7479Eull, kIsWaypointActive = 0x3954A11BDFD4E440ull,
     kWaypointCoords = 0x3C0878C4D64CF2F8ull;
 constexpr uint64_t kSetClock = 0x04D21127C5AD3A60ull, kPauseClock = 0x6D40C881B2E5A6F3ull, kSetWeather = 0x01F6A4A5A6E8B0E5ull,
     kClearWeatherPersist = 0xECE1B51627A201A3ull, kClearOverrideWeather = 0x9001C33C7F5C670Eull, kWeatherLock = 0x247EEB5028B53208ull;
-
-// The class of the task object each building native returns, a type id of the game's "native" script module.
-constexpr int kPedTask = 1303, kObjectTask = 1443, kVehicleTask = 2810, kAnimParams = 32;
 constexpr int kAllProofs = 0xBF;
-constexpr unsigned kLateSpawnMs = 600000;
 constexpr float kRadians = 3.14159265f / 180.0f, kPlayerHeight = 1.0f;
 // The game's frontend sound dispatcher, (event hash, sound set name, false), checked byte for byte.
 constexpr size_t kPlaySoundRva = 0x43DD870;
@@ -80,57 +62,7 @@ constexpr NamedWeather kWeathers[] = {{L"sunny", 0x614A1F91}, {L"clear", 0x36A83
     {L"drizzle", 0x995C7F44}, {L"shower", 0xE72679D5}, {L"rain", 0x54A69840}, {L"thunder", 0xB677829F},
     {L"thunderstorm", 0x7C1C4A13}, {L"hurricane", 0x320D0951}, {L"sandstorm", 0xB17F6111}};
 
-enum class Kind
-{
-    Ped,
-    Vehicle,
-    Object,
-};
-
-// The vehicle request VI_CREATE_VEHICLE_ASYNC takes, as six 16-byte arguments, with the values the game's story scripts
-// use for a scripted vehicle. +0x46 and +0x47 both 0: +0x00 is the 64-bit model hash itself (1 would make it a key
-// into a vehicle config table, and every model hash would be refused).
-struct alignas(16) VehicleRequest
-{
-    uint64_t model = 0;
-    uint64_t unknown08 = 0;
-    uint64_t unknown10 = 0;
-    int32_t unknown18 = 0;
-    int32_t unknown1C = -1;
-    Vec3 position;
-    float heading = 0;
-    int32_t unknown34 = 0;
-    uint8_t networked = 0;
-    uint8_t unknown39 = 0;
-    uint8_t unknown3A = 1;
-    uint8_t unknown3B = 0;
-    int32_t unknown3C = -1;
-    int32_t unknown40 = 0;
-    uint8_t unknown44 = 0;
-    uint8_t unknown45 = 1;
-    uint8_t modelIsKey = 0;
-    uint8_t keyTable = 0;
-    uint8_t unknown48 = 0;
-    uint8_t unknown49[5] = {};
-    uint8_t pad4E[2] = {};
-    int32_t unknown50 = 0;
-    float unknown54 = -1.0f;
-    int32_t unknown58 = 0;
-    int32_t pad5C = 0;
-};
-static_assert(sizeof(VehicleRequest) == 0x60 && offsetof(VehicleRequest, position) == 0x20 && offsetof(VehicleRequest, networked) == 0x38 &&
-    offsetof(VehicleRequest, modelIsKey) == 0x46 && offsetof(VehicleRequest, unknown54) == 0x54);
-
-struct Spawned
-{
-    Guid entity;
-    Kind kind;
-};
-
 // Script thread only.
-std::vector<Spawned> g_spawned;
-// Counts clearspawned: what was asked for before one and is built after it goes again.
-int g_clears = 0;
 Guid g_original;
 Guid g_standIn;
 Guid g_noclipEntity;
@@ -144,63 +76,6 @@ std::atomic<bool> g_godApplied;
 std::atomic<bool> g_noclip;
 std::atomic<bool> g_clockPaused;
 std::atomic<bool> g_weatherLocked;
-
-bool GameNow()
-{
-    std::wstring why;
-    if (GameReady(why))
-        return true;
-    ConsolePrint(Tone::Error, L"That needs the game, which isn't ready: %s.", why.c_str());
-    return false;
-}
-
-Guid Player()
-{
-    return Native<Guid>(kGetPlayerPed, false);
-}
-
-int PlayerIndex()
-{
-    return Native<int>(kGetPlayerIndex);
-}
-
-bool Exists(const Guid& entity)
-{
-    return entity.Valid() && Native<bool>(kDoesEntityExist, entity);
-}
-
-Guid VehicleOf(const Guid& ped)
-{
-    Guid vehicle = Native<Guid>(kGetVehiclePedIsUsing, ped, 0);
-    return Exists(vehicle) ? vehicle : Guid{};
-}
-
-uint64_t ModelOf(const Guid& entity)
-{
-    return Native<uint64_t>(kGetEntityModel, entity);
-}
-
-uint64_t ParseModel(const std::wstring& word)
-{
-    if (word.size() > 2 && word[0] == L'0' && (word[1] == L'x' || word[1] == L'X'))
-        return wcstoull(word.c_str() + 2, nullptr, 16);
-    return ModelHash(ToUtf8(word));
-}
-
-const wchar_t* KindName(Kind kind)
-{
-    return kind == Kind::Ped ? L"ped" : kind == Kind::Vehicle ? L"vehicle" : L"object";
-}
-
-Kind KindOfModel(uint64_t model)
-{
-    return Native<bool>(kIsModelAPed, model) ? Kind::Ped : Native<bool>(kIsModelAVehicle, model) ? Kind::Vehicle : Kind::Object;
-}
-
-Kind KindOfEntity(const Guid& entity)
-{
-    return Native<bool>(kIsEntityAPed, entity) ? Kind::Ped : Native<bool>(kIsEntityAVehicle, entity) ? Kind::Vehicle : Kind::Object;
-}
 
 bool OnOff(const Args& args, bool current, bool& value)
 {
@@ -218,80 +93,15 @@ bool OnOff(const Args& args, bool current, bool& value)
     return true;
 }
 
-bool ReadTaskEntity(uint64_t task, Guid& entity)
-{
-    __try
-    {
-        std::memcpy(&entity, reinterpret_cast<const void*>(task + 0x28), sizeof(entity));
-        return true;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return false;
-    }
-}
-
-bool Claimed(const Guid& entity)
-{
-    for (const Spawned& spawned : g_spawned)
-        if (spawned.entity == entity)
-            return true;
-    return false;
-}
-
-// Forgets what no longer exists: the game may give a new entity a gone one's handle, which then counted as claimed.
-void ForgetGone()
-{
-    std::erase_if(g_spawned, [](const Spawned& spawned) { return !Exists(spawned.entity); });
-}
-
-void Delete(const Guid& entity, Kind kind)
-{
-    if (!Exists(entity))
-        return;
-    if (kind == Kind::Vehicle)
-        MarkBeforeDelete(entity);
-    Native(kSetMissionEntity, entity, true, true);
-    alignas(16) Guid handle = entity;
-    uint64_t pointer = reinterpret_cast<uint64_t>(&handle);
-    Native(kind == Kind::Ped ? kDeletePed : kind == Kind::Vehicle ? kDeleteVehicle : kDeleteObject, pointer);
-}
-
-uint64_t Create(Kind kind, uint64_t model, const Vec3& at, float heading)
-{
-    if (kind == Kind::Ped)
-        return Native<uint64_t>(kCreatePed, model, at, heading, false, 0, uint64_t(0), uint64_t(0), 0, 0, Guid{}, kPedTask);
-    if (kind == Kind::Object)
-        return Native<uint64_t>(kCreateObject, model, at, false, false, 1, 0, 0, uint64_t(0), kObjectTask);
-    VehicleRequest request;
-    request.model = model;
-    request.position = at;
-    request.heading = heading;
-    Guid slots[6];
-    std::memcpy(slots, &request, sizeof(request));
-    return Native<uint64_t>(kCreateVehicle, slots[0], slots[1], slots[2], slots[3], slots[4], slots[5], uint64_t(0), kVehicleTask);
-}
-
-// How far the bottom of `model` is above its origin (negative when it reaches below).
-float BottomOf(uint64_t model)
-{
-    Vec3 low, high;
-    Native(kGetModelDimensions, model, reinterpret_cast<uint64_t>(&low), reinterpret_cast<uint64_t>(&high));
-    return low.z;
-}
-
 // Stands a new object on the ground at `at` (at the player's feet's height where no ground is found), turned as the
 // player, and holds it there: the steps Nenyoo takes, whose props stop the player (those left as the native built them
 // didn't).
-void PlaceObject(const Guid& object, uint64_t model, Vec3 at)
+void PlaceObject(const Guid& object, Vec3 at)
 {
     Guid player = Player();
-    alignas(16) float ground[4] = {};
     Vec3 above = at;
     above.z += 3.0f;
-    if (Native<int>(kGetGroundZ, above, 1, reinterpret_cast<uint64_t>(ground)) != 1)
-        ground[0] = at.z + BottomOf(ModelOf(player));
-    at.z = ground[0] - BottomOf(model);
+    at.z = GroundAt(above).value_or(at.z + BottomOf(ModelOf(player))) - BottomOf(ModelOf(object));
     Native(kFreezePosition, object, true);
     Native(kSetEntityHeading, object, Native<float>(kGetEntityHeading, player));
     Native(kSetEntityCoordsNoOffset, object, at, true, false, false, 0.0f);
@@ -304,129 +114,28 @@ float VehicleLift(uint64_t model)
     return std::clamp(-BottomOf(model) - kPlayerHeight, 0.0f, 20.0f);
 }
 
-// The entity a building task gave, when it is a new one of `model`; else `why` says what was wrong with it.
-Guid BuiltBy(uint64_t task, uint64_t model, const wchar_t*& why)
+// Spawns `name` in front of the player; an object stands there on the ground.
+void SpawnInFront(std::optional<Kind> wanted, const std::wstring& name, std::function<void(const Guid&, Kind)> then, bool keepLate = true)
 {
-    Guid entity;
-    why = !ReadTaskEntity(task, entity) ? L"its task is gone" : !entity.Valid() ? L"its task has no entity" :
-        Claimed(entity) ? L"its task gave an entity spawned before" : !Exists(entity) ? L"its task's entity doesn't exist" :
-        ModelOf(entity) != model ? L"its task's entity is of another model" : nullptr;
-    return why ? Guid{} : entity;
-}
-
-// Spawns `name` in front of the player, of `wanted` kind (any kind when there is none); `then` runs (script thread)
-// with the new entity and its kind. One built only after the wait stays where it is, or goes again without `keepLate`.
-void Spawn(std::optional<Kind> wanted, const std::wstring& name, std::function<void(const Guid&, Kind)> then, bool keepLate = true)
-{
-    struct State
+    auto at = std::make_shared<Vec3>();
+    Spawn(wanted, name, [at](Kind kind, uint64_t model)
     {
-        int stage = 0;
-        Kind kind = Kind::Object;
-        HeldObject task;
-        Vec3 at;
-        bool late = false;
-        int clears = 0;
-        ULONGLONG since = GetTickCount64();
-    };
-    auto state = std::make_shared<State>();
-    uint64_t model = ParseModel(name);
-    PostJob([=]
+        Guid player = Player();
+        Place place = PlaceOf(player);
+        Vec3 forward = Native<Vec3>(kGetForwardVector, player);
+        float distance = kind == Kind::Vehicle ? 5.0f : 2.0f;
+        place.at.x += forward.x * distance;
+        place.at.y += forward.y * distance;
+        if (kind == Kind::Vehicle)
+            place.at.z += VehicleLift(model);
+        *at = place.at;
+        return place;
+    }, [at, then](const Guid& entity, Kind kind)
     {
-        ULONGLONG now = GetTickCount64();
-        if (state->stage == 0)
-        {
-            if (!Native<bool>(kIsModelInCdimage, model) && !Native<bool>(kIsModelValid, model))
-            {
-                ConsolePrint(Tone::Error, L"%s isn't a model in the game (model hash 0x%016llX).", name.c_str(), model);
-                return true;
-            }
-            state->kind = KindOfModel(model);
-            if (wanted && state->kind != *wanted)
-            {
-                ConsolePrint(Tone::Error, L"%s is a %s model, not a %s.", name.c_str(), KindName(state->kind), KindName(*wanted));
-                return true;
-            }
-            state->stage = 1;
-            state->since = now;
-        }
-        Native(kRequestModel, model, 0);
-        if (state->stage == 1)
-        {
-            if (!Native<bool>(kHasModelLoaded, model) || !CanBuildThings())
-            {
-                if (now - state->since < 5000)
-                    return false;
-                ConsolePrint(Tone::Error, CanBuildThings() ? L"%s didn't load within 5 seconds." : L"The game's scripts can't build %s yet.",
-                    name.c_str());
-                Native(kModelNoLongerNeeded, model);
-                return true;
-            }
-            ForgetGone();
-            Guid player = Player();
-            Vec3 at = Native<Vec3>(kGetEntityCoords, player, false);
-            Vec3 forward = Native<Vec3>(kGetForwardVector, player);
-            float distance = state->kind == Kind::Vehicle ? 5.0f : 2.0f;
-            at.x += forward.x * distance;
-            at.y += forward.y * distance;
-            if (state->kind == Kind::Vehicle)
-                at.z += VehicleLift(model);
-            state->at = at;
-            state->task.Hold(Create(state->kind, model, at, Native<float>(kGetEntityHeading, player)));
-            if (!state->task.Place())
-            {
-                ConsolePrint(Tone::Error, L"The game refused to create %s.", name.c_str());
-                Native(kModelNoLongerNeeded, model);
-                return true;
-            }
-            ModsLogLine(L"spawn: %s ordered, its task %s", name.c_str(), state->task.State().c_str());
-            state->stage = 2;
-            state->since = now;
-            state->clears = g_clears;
-            return false;
-        }
-        const wchar_t* why = nullptr;
-        Guid entity = BuiltBy(state->task.Place(), model, why);
-        if (entity.Valid())
-        {
-            ModsLogLine(L"spawn: %s built after %.1f s as %016llX%016llX, its task %s", name.c_str(), (now - state->since) / 1000.0, entity.high,
-                entity.low, state->task.State().c_str());
-            if (state->kind == Kind::Object)
-                PlaceObject(entity, model, state->at);
-            Native(kModelNoLongerNeeded, model);
-            g_spawned.push_back({entity, state->kind});
-            if (state->kind == Kind::Vehicle)
-                MarkVehicle(entity);
-            // (Nobody is put into a late vehicle.)
-            if (state->clears != g_clears)
-            {
-                Delete(entity, state->kind);
-                ConsolePrint(Tone::Text, L"%s was built only now and is gone again: clearspawned came first.", name.c_str());
-            }
-            else if (state->late && !keepLate)
-            {
-                Delete(entity, state->kind);
-                ConsolePrint(Tone::Text, L"%s was built too late and is gone again; try once more.", name.c_str());
-            }
-            else if (state->late && state->kind != Kind::Object)
-                ConsolePrint(Tone::Good, L"%s was built after all; dv and clearspawned know it.", name.c_str());
-            else
-                then(entity, state->kind);
-            return true;
-        }
-        // (Watched for much longer than is waited for: built later and not on the list, it would stand there for good.)
-        if (now - state->since >= 10000 && !state->late)
-        {
-            state->late = true;
-            ModsLogLine(L"spawn: %s not built after 10 s: %s; its task %s", name.c_str(), why, state->task.State().c_str());
-            ConsolePrint(Tone::Text, L"The game hasn't built %s yet: %s. It may still appear (or its files are missing).", name.c_str(), why);
-        }
-        if (now - state->since < kLateSpawnMs)
-            return false;
-        ModsLogLine(L"spawn: %s given up: %s; its task %s", name.c_str(), why, state->task.State().c_str());
-        ConsolePrint(Tone::Error, L"The game never built %s: %s (its files may be missing).", name.c_str(), why);
-        Native(kModelNoLongerNeeded, model);
-        return true;
-    }, kLateSpawnMs + 30000, [name] { ConsolePrint(Tone::Error, L"Spawning %s took too long.", name.c_str()); });
+        if (kind == Kind::Object)
+            PlaceObject(entity, *at);
+        then(entity, kind);
+    }, [] {}, keepLate);
 }
 
 // `empty`: the player isn't put into a vehicle.
@@ -435,7 +144,7 @@ void SpawnCommand(std::optional<Kind> wanted, const Args& args, bool empty = fal
     if (!GameNow())
         return;
     std::wstring name = args[0];
-    Spawn(wanted, name, [name, empty](const Guid& entity, Kind kind)
+    SpawnInFront(wanted, name, [name, empty](const Guid& entity, Kind kind)
     {
         if (kind == Kind::Vehicle && !empty)
             Native(kSetPedIntoVehicle, Player(), entity, -1);
@@ -602,6 +311,8 @@ void Teleport(Vec3 to, bool waypoint)
                 }
                 to = Native<Vec3>(kWaypointCoords);
             }
+            // The others of a scene and its cameras would stay here.
+            EndScene();
             Native(kStartTeleport, PlayerIndex(), to, Native<float>(kGetEntityHeading, Player()), 1, 1, 1, 0, 0, 1);
             state->started = true;
             return false;
@@ -619,27 +330,6 @@ void Teleport(Vec3 to, bool waypoint)
     });
 }
 
-void CopyText(const std::wstring& text)
-{
-    if (!OpenClipboard(nullptr))
-        return;
-    EmptyClipboard();
-    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t)))
-    {
-        std::memcpy(GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
-        GlobalUnlock(memory);
-        if (!SetClipboardData(CF_UNICODETEXT, memory))
-            GlobalFree(memory);
-    }
-    CloseClipboard();
-}
-
-bool ParseFloat(const std::wstring& word, float& value)
-{
-    wchar_t* end = nullptr;
-    value = wcstof(word.c_str(), &end);
-    return end && *end == 0 && end != word.c_str();
-}
 } // namespace
 
 void ModelCommand(const Args& args)
@@ -650,10 +340,9 @@ void ModelCommand(const Args& args)
     uint64_t model = ParseModel(name);
     Once([name, model]
     {
-        bool inGame = Native<bool>(kIsModelInCdimage, model), valid = Native<bool>(kIsModelValid, model);
         const Name* known = FindModel(model);
         std::wstring source = known && !known->source.empty() ? L", " + known->source : L"";
-        if (!inGame && !valid)
+        if (!InGame(model))
             ConsolePrint(Tone::Error, L"%s (0x%016llX) isn't in the game%s.", name.c_str(), model,
                 known && !known->source.empty() ? L" though OpenSix lists it: is mods support installed and the game restarted?" : L"");
         else
@@ -712,7 +401,7 @@ void ObjectCommand(const Args& args)
     if (!GameNow())
         return;
     std::wstring name = args[0];
-    Spawn(Kind::Object, name, [name, loose](const Guid& entity, Kind)
+    SpawnInFront(Kind::Object, name, [name, loose](const Guid& entity, Kind)
     {
         if (loose)
         {
@@ -746,15 +435,14 @@ void DeleteCommand(const Args&)
     {
         if (!state->since)
         {
-            ForgetGone();
             if (Guid vehicle = VehicleOf(Player()); vehicle.Valid())
             {
                 state->target = {vehicle, Kind::Vehicle};
                 state->name = L"vehicle you were in";
             }
-            else if (!g_spawned.empty())
+            else if (!SpawnedList().empty())
             {
-                state->target = g_spawned.back();
+                state->target = SpawnedList().back();
                 state->name = std::wstring(L"last ") + KindName(state->target.kind) + L" you spawned";
             }
             else
@@ -774,7 +462,7 @@ void DeleteCommand(const Args&)
             ConsolePrint(Tone::Error, L"The %s is still there: the game kept it. Try again.", state->name.c_str());
         else
         {
-            std::erase_if(g_spawned, [&](const Spawned& spawned) { return spawned.entity == state->target.entity; });
+            std::erase_if(SpawnedList(), [&](const Spawned& spawned) { return spawned.entity == state->target.entity; });
             ConsolePrint(Tone::Good, L"Deleted the %s.", state->name.c_str());
             if (state->remembered)
                 ConsolePrint(Tone::Text, L"The game remembers this vehicle and may bring it back within a minute.");
@@ -797,24 +485,26 @@ void ClearSpawnedCommand(const Args&)
     {
         if (!state->since)
         {
-            for (const Spawned& spawned : g_spawned)
-                if (Exists(spawned.entity) && !(spawned.entity == g_standIn))
+            for (const Spawned& spawned : SpawnedList())
+                if (!(spawned.entity == g_standIn))
                 {
                     state->asked.push_back({spawned, ModelOf(spawned.entity)});
                     Delete(spawned.entity, spawned.kind);
                 }
-            g_spawned.clear();
-            g_clears++;
+            SpawnedList().clear();
+            DropLateSpawns();
             state->since = GetTickCount64();
         }
         if (GetTickCount64() - state->since < 1000)
             return false;
         // What the game kept goes back on the list, to be deleted another time (not a new entity with a gone one's handle).
         int kept = 0;
+        std::vector<Spawned>& list = SpawnedList();
         for (const auto& [spawned, model] : state->asked)
-            if (Exists(spawned.entity) && !Claimed(spawned.entity) && ModelOf(spawned.entity) == model)
+            if (Exists(spawned.entity) && ModelOf(spawned.entity) == model &&
+                std::none_of(list.begin(), list.end(), [&](const Spawned& other) { return other.entity == spawned.entity; }))
             {
-                g_spawned.push_back(spawned);
+                list.push_back(spawned);
                 kept++;
             }
         ConsolePrint(Tone::Good, L"Deleted %d spawned thing(s).", static_cast<int>(state->asked.size()) - kept);
@@ -854,7 +544,7 @@ void SetModelCommand(const Args& args)
         return;
     }
     std::wstring name = args[0];
-    Spawn(Kind::Ped, name, [name](const Guid& ped, Kind)
+    SpawnInFront(Kind::Ped, name, [name](const Guid& ped, Kind)
     {
         Guid player = Player();
         if (!SwitchTo(ped))
@@ -876,53 +566,6 @@ void SetModelCommand(const Args& args)
         g_standIn = ped;
         ConsolePrint(Tone::Good, L"You are %s now (setmodel alone switches back).", name.c_str());
     }, false);
-}
-
-void AnimCommand(const Args& args)
-{
-    if (!GameNow())
-        return;
-    std::wstring dictionary = args[0], clip = args[1];
-    bool loop = args.size() > 2 && SameText(args[2], L"loop");
-    uint32_t dictionaryHash = Joaat(ToUtf8(dictionary)), clipHash = Joaat(ToUtf8(clip));
-    PostJob([=]
-    {
-        Native(kRequestAnimDict, static_cast<int>(dictionaryHash));
-        if (!Native<bool>(kHasAnimDictLoaded, static_cast<int>(dictionaryHash)) || !CanBuildThings())
-            return false;
-        void* params = NewScriptObject(kAnimParams);
-        if (!params)
-        {
-            ConsolePrint(Tone::Error, L"The game's animation request couldn't be made.");
-            return true;
-        }
-        SetScriptField<uint32_t>(params, 0x00, dictionaryHash);
-        SetScriptField<uint32_t>(params, 0x04, clipHash);
-        SetScriptField<float>(params, 0x08, 0.0f);    // start phase
-        SetScriptField<float>(params, 0x0C, 1.0f);    // rate
-        SetScriptField<float>(params, 0x10, 1.0f);
-        SetScriptField<float>(params, 0x18, 0.125f);  // blend in and out, in seconds
-        SetScriptField<float>(params, 0x1C, 0.125f);
-        SetScriptField<int32_t>(params, 0x20, -1);    // the whole clip
-        SetScriptField<uint64_t>(params, 0x30, loop ? 1 : 0);
-        SetScriptField<int32_t>(params, 0x38, 0);     // straight to the ped, past the script ownership checks
-        SetScriptField<int32_t>(params, 0x40, 0);     // whole body
-        SetScriptField<float>(params, 0x48, -1.0f);
-        Native(kTaskPlayAnim, Player(), reinterpret_cast<uint64_t>(ScriptObjectArg(params)));
-        ConsolePrint(Tone::Good, L"Playing %s / %s%s.", dictionary.c_str(), clip.c_str(), loop ? L" (looping)" : L"");
-        return true;
-    }, 12000, [dictionary] { ConsolePrint(Tone::Error, L"The animation dictionary %s didn't load (is it in the game?).", dictionary.c_str()); });
-}
-
-void StopAnimCommand(const Args&)
-{
-    if (!GameNow())
-        return;
-    Once([]
-    {
-        Native(kClearPedTasks, Player(), false, uint64_t(0));
-        ConsolePrint(Tone::Good, L"Stopped.");
-    });
 }
 
 void SoundCommand(const Args& args)
@@ -951,10 +594,7 @@ void InfoCommand(const Args&)
         return;
     Once([]
     {
-        Guid player = Player();
-        alignas(16) Guid aimed;
-        Native<bool>(kAimedAt, PlayerIndex(), reinterpret_cast<uint64_t>(&aimed));
-        Guid entity = Exists(aimed) ? aimed : VehicleOf(player);
+        Guid aimed = AimedAt(), entity = aimed.Valid() ? aimed : VehicleOf(Player());
         if (!entity.Valid())
         {
             ConsolePrint(Tone::Error, L"Aim at something with a weapon (or get in a vehicle) first.");

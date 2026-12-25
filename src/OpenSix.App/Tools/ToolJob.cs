@@ -34,7 +34,10 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
             Write(line);
     }
 
-    /// <summary>Runs <paramref name="work"/>; true when it finished, false when it was cancelled or failed (and said so).</summary>
+    /// <summary>
+    /// Runs <paramref name="work"/>; true when it finished, false when it was cancelled or failed (and said so). It also finished when
+    /// Cancel came too late to stop it, as for something that is installed by then.
+    /// </summary>
     public async Task<bool> Run(string message, Func<IProgress<Gta6ImportProgress>, CancellationToken, Task> work)
     {
         if (running != null)
@@ -82,6 +85,16 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
             setBusy(false);
         }
     }
+
+    /// <summary>
+    /// Runs work that only reads or makes something for its caller to go on with. Once Cancel was pressed it is false, even when the
+    /// work came to its end before it could be stopped: nothing is to be done with what it made.
+    /// </summary>
+    public Task<bool> Load(string message, Func<IProgress<Gta6ImportProgress>, CancellationToken, Task> work) => Run(message, async (reporter, cancellation) =>
+    {
+        await work(reporter, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+    });
 
     /// <summary>Stops the job at the next place it can, which may take some seconds.</summary>
     public void Cancel()

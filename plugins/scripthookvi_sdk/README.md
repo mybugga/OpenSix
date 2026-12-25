@@ -47,7 +47,9 @@ new ones). `shv` alone lists the plugins and their scripts. Scripts can do the s
   `DllMain`, a keyboard handler or a thread of your own they do nothing and return zero.
 - `keyboardHandlerRegister` gets every key going down and up while the game has the focus; set a flag there and act on
   it in `ScriptMain`, as the example does.
-- `worldGetAllPeds`, `worldGetAllVehicles` and `worldGetAllObjects` list the entities around the player.
+- `worldGetAllPeds`, `worldGetAllVehicles` and `worldGetAllObjects` list the entities around the player. The game has a
+  fixed number of handles and crashes when they run out, so a quarter of them is always left to it: in a busy place a
+  list can miss entities that have no handle yet.
 - `presentCallbackRegister` is called on the render thread with the game's swap chain each frame, for drawing your own.
 - `shviGetHostBridge` hands out the menu bridge (`nod_renderer.h`): register a UI callback and every frame it gets a draw
   API (rectangles, text, lines, clipping, icons) and the input (mouse, arrows, Enter, Backspace, Tab, and the toggle:

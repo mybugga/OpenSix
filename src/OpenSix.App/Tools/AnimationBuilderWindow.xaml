@@ -3,27 +3,21 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:tools="clr-namespace:OpenSix.App.Tools"
         xmlns:viewers="clr-namespace:OpenSix.App.Viewers"
-        Title="Animation Builder" Width="1280" Height="860" MinWidth="980" MinHeight="640"
+        Title="Scene Builder" Width="1440" Height="880" MinWidth="1160" MinHeight="620"
         WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
         Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}"
         Loaded="Window_Loaded" Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="ToolStyles.xaml"/>
-            </ResourceDictionary.MergedDictionaries>
-            <Style x:Key="Command" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Height" Value="25"/>
-                <Setter Property="Padding" Value="10,0"/>
-                <Setter Property="Margin" Value="0,0,4,0"/>
-            </Style>
-        </ResourceDictionary>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
     </Window.Resources>
     <DockPanel>
         <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
                 Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
             <DockPanel Margin="8,0,8,0">
-                <Button x:Name="SaveClipButton" DockPanel.Dock="Left" Content="Save .zcd..." Width="96" Height="25" IsEnabled="False" Click="SaveClip_Click"/>
+                <Button x:Name="ShareButton" DockPanel.Dock="Left" Content="Save .o6mod..." Height="25" Padding="12,0" Margin="0,0,6,0" IsEnabled="False" Click="Share_Click"
+                        ToolTip="Save the whole scene as a mod package that anyone can install"/>
+                <Button x:Name="SaveClipButton" DockPanel.Dock="Left" Content="Save .zcd..." Width="96" Height="25" IsEnabled="False" Click="SaveClip_Click"
+                        ToolTip="Save its clips alone"/>
                 <Button DockPanel.Dock="Right" Content="Close" Width="76" Height="28" Margin="6,0,0,0" Click="Close_Click"/>
                 <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="Install to mods" Height="28" Padding="16,0"
                         FontWeight="Bold" IsEnabled="False" Click="Install_Click"/>
@@ -39,9 +33,21 @@
         <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="120" Margin="8,6,8,0" IsReadOnly="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="11"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Visibility="Collapsed"/>
 
+        <!-- Moved into the transport bar's clip row when the window starts; a user control's content can't carry these names. -->
+        <Border x:Name="SeenHost" DockPanel.Dock="Bottom" Visibility="Collapsed">
+            <StackPanel x:Name="SeenPanel" Orientation="Horizontal">
+                <TextBlock Text="View" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox x:Name="SeenBox" Width="170" DisplayMemberPath="Label" SelectionChanged="Seen_Changed"
+                          ToolTip="Look round yourself, watch the scene as its cameras show it in the game, or look through one of them"/>
+            </StackPanel>
+        </Border>
         <DockPanel x:Name="Editor">
             <WrapPanel DockPanel.Dock="Top" Margin="8,8,8,0">
-                <Button Style="{StaticResource Command}" Content="New" Click="New_Click" ToolTip="Start an empty animation"/>
+                <Button Style="{StaticResource Command}" Content="New..." Click="Menu_Click" ToolTip="Start an empty animation, or one with two peds, a car or a wall in it">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="NewMenu"/>
+                    </Button.ContextMenu>
+                </Button>
                 <Button Style="{StaticResource Command}" Content="Open..." Click="Open_Click" ToolTip="Open an animation project (Ctrl+O)"/>
                 <Button Style="{StaticResource Command}" Content="Save" Click="Save_Click" ToolTip="Save the animation project (Ctrl+S)"/>
                 <Button Style="{StaticResource Command}" Content="Save as..." Margin="0,0,16,0" Click="SaveAs_Click"/>
@@ -51,7 +57,17 @@
                 <Button Style="{StaticResource Command}" Content="Key whole pose" Click="KeyPose_Click" ToolTip="Key every bone that has keys as it stands at this frame (Shift+K)"/>
                 <Button x:Name="DeleteButton" Style="{StaticResource Command}" Content="Delete keys" Margin="0,0,16,0" Click="Delete_Click" ToolTip="Delete the selected keys (Delete)"/>
                 <Button Style="{StaticResource Command}" Content="Copy pose" Click="CopyPose_Click" ToolTip="Copy the pose at this frame (Ctrl+C)"/>
-                <Button x:Name="PasteButton" Style="{StaticResource Command}" Margin="0,0,16,0" Content="Paste pose" Click="PastePose_Click" ToolTip="Key the copied pose at this frame (Ctrl+V)"/>
+                <Button x:Name="PasteButton" Style="{StaticResource Command}" Content="Paste pose" Click="PastePose_Click" ToolTip="Key the copied pose at this frame (Ctrl+V)"/>
+                <Button x:Name="MirrorButton" Style="{StaticResource Command}" Content="Mirror..." Click="Menu_Click" ToolTip="Swap the ped's left and right">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="MirrorMenu"/>
+                    </Button.ContextMenu>
+                </Button>
+                <Button Style="{StaticResource Command}" Margin="0,0,16,0" Content="Loop..." Click="Menu_Click" ToolTip="Have it end as it starts, and the game play it over and over">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="LoopMenu"/>
+                    </Button.ContextMenu>
+                </Button>
                 <Button Style="{StaticResource Command}" Content="Work with an AI" Click="CopyAiInstructions_Click"
                         ToolTip="Copy what to tell an AI that can run commands (such as Claude Code), so that it works on this animation with you"/>
                 <CheckBox x:Name="FollowBox" Style="{StaticResource Option}" Margin="6,0,0,0" IsChecked="True" Content="Follow the AI"
@@ -62,8 +78,11 @@
                     <ColumnDefinition Width="280" MinWidth="240"/>
                     <ColumnDefinition Width="6"/>
                     <ColumnDefinition Width="*" MinWidth="400"/>
+                    <ColumnDefinition Width="262"/>
                 </Grid.ColumnDefinitions>
-                <DockPanel Margin="0,0,6,0">
+                <!-- As high as there is room, and scrolled where that is too little for it. -->
+                <ScrollViewer x:Name="SettingsPanel" VerticalScrollBarVisibility="Auto">
+                <DockPanel Margin="0,0,12,0" Height="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" MinHeight="560">
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Style="{StaticResource Section}" Margin="0,0,0,2" Text="Animation"/>
                         <Grid>
@@ -76,21 +95,31 @@
                             </Grid.RowDefinitions>
                             <TextBlock Style="{StaticResource FieldLabel}" Text="Name"/>
                             <TextBox x:Name="NameBox" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Settings_Changed"/>
-                            <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Ped"/>
-                            <ComboBox x:Name="PedBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldCombo}" SelectionChanged="Settings_Changed">
-                                <ComboBoxItem Content="Jason (male skeleton)"/>
-                                <ComboBoxItem Content="Lucia (female skeleton)"/>
-                            </ComboBox>
-                            <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Last frame"/>
-                            <TextBox x:Name="LengthBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Settings_Changed"/>
-                            <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Frames per second"/>
-                            <TextBox x:Name="FpsBox" Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Settings_Changed"/>
+                            <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Last frame"/>
+                            <TextBox x:Name="LengthBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Settings_Changed"/>
+                            <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Frames per second"/>
+                            <TextBox x:Name="FpsBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Settings_Changed"/>
+                            <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Author"/>
+                            <TextBox x:Name="AuthorBox" Grid.Row="3" Grid.Column="1" tools:FieldHint.Text="e.g. Your name" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Settings_Changed"/>
                         </Grid>
                         <CheckBox x:Name="FootStepsBox" Style="{StaticResource Option}" Content="Footsteps where the feet come down" Click="Settings_Changed"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="100"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="In the game"/>
+                            <Button Grid.Column="1" Height="23" Padding="6,0" Margin="0,6,0,0" HorizontalContentAlignment="Left" Click="PlaySettings_Click"
+                                    ToolTip="How the game plays it: over and over, only with the arms while you walk, how fast...">
+                                <TextBlock x:Name="PlayText" TextTrimming="CharacterEllipsis"/>
+                            </Button>
+                        </Grid>
+                        <CheckBox x:Name="WalkingBox" Style="{StaticResource Option}" Content="Walks while it plays here" Click="Walking_Click"
+                                  ToolTip="Shows the peds walking with the part of the body that doesn't play the animation, as in the game. When it doesn't play, you see your keys."/>
                     </StackPanel>
                     <StackPanel x:Name="BoneFields" DockPanel.Dock="Bottom" Margin="0,0,0,2">
                         <TextBlock x:Name="BoneTitle" Style="{StaticResource Section}" Margin="0,10,0,2"/>
-                        <Grid>
+                        <Grid x:Name="PoseFields">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="100"/>
                                 <ColumnDefinition Width="*"/>
@@ -100,11 +129,11 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition/><RowDefinition/><RowDefinition/>
                             </Grid.RowDefinitions>
-                            <TextBlock Style="{StaticResource FieldLabel}" Text="Turn X Y Z (°)"/>
+                            <TextBlock x:Name="TurnLabel" Style="{StaticResource FieldLabel}"/>
                             <TextBox x:Name="TurnX" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Pose_Changed"/>
                             <TextBox x:Name="TurnY" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Pose_Changed"/>
                             <TextBox x:Name="TurnZ" Grid.Column="3" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Pose_Changed"/>
-                            <TextBlock x:Name="MoveLabel" Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Move X Y Z (m)"/>
+                            <TextBlock x:Name="MoveLabel" Grid.Row="1" Style="{StaticResource FieldLabel}"/>
                             <TextBox x:Name="MoveX" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Pose_Changed"/>
                             <TextBox x:Name="MoveY" Grid.Row="1" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Pose_Changed"/>
                             <TextBox x:Name="MoveZ" Grid.Row="1" Grid.Column="3" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Pose_Changed"/>
@@ -113,16 +142,23 @@
                                 <ComboBoxItem Content="Smooth"/>
                                 <ComboBoxItem Content="Linear"/>
                                 <ComboBoxItem Content="Hold, then jump"/>
+                                <ComboBoxItem Content="Flow through the keys"/>
                             </ComboBox>
                         </Grid>
-                        <Button Content="Reset bone to rest" Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="ResetBone_Click"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <Button x:Name="ResetButton" Content="Reset to rest" Height="23" Padding="10,0" Click="ResetBone_Click" ToolTip="Key it at this frame as it is without any key"/>
+                            <Button x:Name="SpinButton" Content="Turn round..." Height="23" Padding="10,0" Margin="4,0,0,0" Click="Spin_Click" ToolTip="Turn it round and round at one speed: blades, a wheel, a somersault"/>
+                            <Button Content="Go closer" Height="23" Padding="10,0" Margin="4,0,0,0" Click="GoCloser_Click" ToolTip="Look at it from nearby, such as at a hand to pose its fingers (F)"/>
+                        </StackPanel>
                     </StackPanel>
-                    <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Section}" Text="Bones"/>
+                    <DockPanel x:Name="BoneList">
+                        <TextBlock x:Name="BonesTitle" DockPanel.Dock="Top" Style="{StaticResource Section}"/>
                         <TextBox x:Name="BoneFilter" DockPanel.Dock="Top" tools:FieldHint.Text="Filter, e.g. arm" Style="{StaticResource Field}" Margin="0,2,0,4" VerticalContentAlignment="Center" TextChanged="BoneFilter_Changed"/>
+                        <TextBlock x:Name="PartsHint" DockPanel.Dock="Bottom" Style="{StaticResource Hint}"/>
                         <ListBox x:Name="Bones" DisplayMemberPath="Label" SelectionChanged="Bones_SelectionChanged"/>
                     </DockPanel>
                 </DockPanel>
+                </ScrollViewer>
                 <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"/>
                 <Grid Grid.Column="2">
                     <Grid.RowDefinitions>
@@ -134,6 +170,8 @@
                     <Border BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
                         <Grid>
                             <viewers:AnimatedModelViewport x:Name="Preview"/>
+                            <tools:EffectsOverlay x:Name="EffectsView"/>
+                            <tools:FilmOverlay x:Name="Film"/>
                             <tools:PoseOverlay x:Name="Skeleton"/>
                         </Grid>
                     </Border>
@@ -143,6 +181,239 @@
                         <tools:KeyTimeline x:Name="Timeline"/>
                     </Border>
                 </Grid>
+                <ScrollViewer x:Name="ScenePanel" Grid.Column="3" Margin="8,0,0,0" VerticalScrollBarVisibility="Auto">
+                    <!-- The dark theme's scroll bar lies over what it scrolls. -->
+                    <StackPanel Margin="0,0,12,0">
+                        <TextBlock Style="{StaticResource Section}" Margin="0,0,0,4" Text="Scene"/>
+                        <ListBox x:Name="Parts" Height="96" DisplayMemberPath="Label" SelectionChanged="Parts_SelectionChanged"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <Button Style="{StaticResource Command}" Content="Add..." Click="Menu_Click" ToolTip="Add a ped, a vehicle, a prop, a weapon, a wall, an effect or a camera">
+                                <Button.ContextMenu>
+                                    <ContextMenu x:Name="AddMenu"/>
+                                </Button.ContextMenu>
+                            </Button>
+                            <Button x:Name="RemoveButton" Style="{StaticResource Command}" Content="Remove" Click="Remove_Click"/>
+                        </StackPanel>
+                        <Grid x:Name="PedPanel">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70"/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="Ped"/>
+                            <ComboBox x:Name="PedBox" Grid.Column="1" Style="{StaticResource FieldCombo}" SelectionChanged="Ped_Changed">
+                                <ComboBoxItem Content="Jason (male)"/>
+                                <ComboBoxItem Content="Lucia (female)"/>
+                            </ComboBox>
+                            <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Seat"/>
+                            <ComboBox x:Name="SeatBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label" SelectionChanged="Seat_Changed"
+                                      ToolTip="Add a vehicle to the scene to sit in it"/>
+                        </Grid>
+                        <StackPanel x:Name="ObjectPanel">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70"/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Name"/>
+                                <TextBox x:Name="ThingName" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="ThingName_Changed"/>
+                            </Grid>
+                            <Grid x:Name="ModelPanel">
+                                <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70"/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Model"/>
+                                <DockPanel Grid.Column="1">
+                                    <Button DockPanel.Dock="Right" Content="..." Width="28" Height="22" Padding="0" Margin="4,6,0,0" Click="PickModel_Click" ToolTip="Look for another one in the game"/>
+                                    <TextBox x:Name="ModelBox" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Model_Changed"/>
+                                </DockPanel>
+                                <CheckBox x:Name="InWorldBox" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Option}" Content="It is in the game already" Click="InWorld_Click"
+                                          ToolTip="animscene then plays the scene at the nearest one the game has there, and doesn't bring one of its own"/>
+                                <CheckBox x:Name="EngineBox" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource Option}" Content="Its engine runs" Click="Engine_Click"
+                                          ToolTip="Rotors and propellers turn, and in the game it is started. With the player in it, it goes on at the speed it has at the end"/>
+                            </Grid>
+                            <Grid x:Name="SizePanel">
+                                <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Size (m)" ToolTip="Width, depth and height"/>
+                                <TextBox x:Name="SizeX" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                                <TextBox x:Name="SizeY" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                                <TextBox x:Name="SizeZ" Grid.Column="3" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                            </Grid>
+                            <Grid x:Name="EffectPanel">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Effect"/>
+                                <DockPanel Grid.Column="1">
+                                    <Button DockPanel.Dock="Right" Content="..." Width="28" Height="22" Padding="0" Margin="4,6,0,0" Click="PickEffect_Click" ToolTip="Look for another one in the game"/>
+                                    <TextBlock x:Name="EffectText" Style="{StaticResource FieldLabel}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                                <Button x:Name="EditEffectButton" Grid.Row="1" Grid.Column="1" Content="Edit effect..." Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="EditEffect_Click"/>
+                                <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Goes with"/>
+                                <ComboBox x:Name="EffectOnBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label" SelectionChanged="EffectOn_Changed"/>
+                                <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Where"/>
+                                <ComboBox x:Name="EffectSpotBox" Grid.Row="3" Grid.Column="1" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label" SelectionChanged="EffectSpot_Changed"/>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="CameraPanel">
+                            <CheckBox x:Name="ThroughBox" Style="{StaticResource Option}" Content="Look through it" Click="Through_Click"
+                                      ToolTip="The view shows what it sees, and moving the view moves it"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Field of view (°)" ToolTip="From the lower edge of the picture to the upper one. The game's own camera has about 50; less brings things nearer."/>
+                                <TextBox x:Name="FovBox" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Fov_Changed"/>
+                                <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Turn it to"/>
+                                <ComboBox x:Name="LookAtBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label"/>
+                                <Button Grid.Row="1" Grid.Column="2" Content="Turn" Height="22" Padding="8,0" Margin="4,6,0,0" Click="LookAt_Click" ToolTip="Have it look there at this frame"/>
+                                <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Goes with"/>
+                                <ComboBox x:Name="CameraOnBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label" SelectionChanged="CameraOn_Changed"
+                                          ToolTip="It goes along with a ped, a car or a plane from where it is now"/>
+                                <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="Fixed to"/>
+                                <ComboBox x:Name="CameraSpotBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label" SelectionChanged="CameraSpot_Changed"
+                                          ToolTip="Fixed to a bone or part it turns every way with that: on a head it sees what they see"/>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Section}" Text="When the game shows it"/>
+                            <TextBlock x:Name="FilmHint" Style="{StaticResource Hint}"/>
+                            <Button Content="Cut to it at this frame" Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="Cut_Click"/>
+                            <Button x:Name="PlayersCutButton" Content="Back to the player's own camera" Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="Cut_Click"/>
+                            <Button x:Name="NoCutButton" Content="Take the cut at this frame away" Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="Cut_Click"/>
+                        </StackPanel>
+                        <Grid x:Name="PlacePanel">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="70"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            <TextBlock x:Name="PlaceLabel" Style="{StaticResource FieldLabel}" Text="Place (m)"/>
+                            <TextBox x:Name="AtX" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                            <TextBox x:Name="AtY" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                            <TextBox x:Name="AtZ" Grid.Column="3" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                            <TextBlock x:Name="HeadingLabel" Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Heading (°)"/>
+                            <TextBox x:Name="HeadingBox" Grid.Column="1" Grid.Row="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="Place_Changed"/>
+                        </Grid>
+                        <StackPanel x:Name="WeaponPanel">
+                            <TextBlock Style="{StaticResource Section}" Text="Shots"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="How many"/>
+                                <TextBox x:Name="ShotTimes" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="1"/>
+                                <TextBlock Grid.Column="2" Style="{StaticResource FieldLabel}" Margin="8,6,8,0" Text="every"/>
+                                <TextBox x:Name="ShotEvery" Grid.Column="3" tools:FieldHint.Text="5" Style="{StaticResource Field}" VerticalContentAlignment="Center" ToolTip="Left empty, it shoots as fast as it can"/>
+                                <TextBlock Grid.Column="4" Style="{StaticResource FieldLabel}" Margin="8,6,0,0" Text="frames"/>
+                            </Grid>
+                            <CheckBox x:Name="RecoilBox" Style="{StaticResource Option}" IsChecked="True" Content="The arm gives way"
+                                      ToolTip="Keys the arm that has it, so that each shot pushes it back"/>
+                            <CheckBox x:Name="RealBox" Style="{StaticResource Option}" Content="Real bullets in the game"
+                                      ToolTip="They hurt and break what they hit. Without them a shot is only the flash, and makes no sound"/>
+                            <Button Content="Shoot from this frame on" Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="Shoot_Click"/>
+                            <TextBlock x:Name="ShotsHint" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                        <StackPanel x:Name="EffectExtras">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Turn (°)" ToolTip="About its own X, Y and Z axis"/>
+                                <TextBox x:Name="EffectTurnX" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="EffectField_Changed"/>
+                                <TextBox x:Name="EffectTurnY" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="EffectField_Changed"/>
+                                <TextBox x:Name="EffectTurnZ" Grid.Column="3" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="EffectField_Changed"/>
+                                <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Size (times)"/>
+                                <TextBox x:Name="EffectScale" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="EffectField_Changed"/>
+                                <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Frames"/>
+                                <TextBox x:Name="EffectFrom" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="EffectField_Changed" ToolTip="The frame it starts at"/>
+                                <TextBox x:Name="EffectTo" Grid.Row="2" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="EffectField_Changed"
+                                         ToolTip="The frame it is stopped at; empty for one that goes on until the animation is over"/>
+                            </Grid>
+                            <TextBlock x:Name="EffectHint" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                        <StackPanel x:Name="PedExtras">
+                            <CheckBox x:Name="ClimbsBox" Style="{StaticResource Option}" Content="Climbs: the game lifts the ped with it" Click="Climbs_Click"
+                                      ToolTip="For climbing and flying up: the ped itself rises in the game, and stays there when the clip ends"/>
+                            <TextBlock Style="{StaticResource Section}" Text="A movement to start from"/>
+                            <Button Content="From the game or a file..." Height="23" Padding="10,0" Margin="0,6,0,0" HorizontalAlignment="Left" Click="TakeClip_Click"
+                                    ToolTip="Take one of the game's own movements, or one from an animation file, as keys at this frame, and change it from there"/>
+                            <TextBlock Style="{StaticResource Section}" Text="Ready pose"/>
+                            <DockPanel>
+                                <Button x:Name="DeletePoseButton" DockPanel.Dock="Right" Content="Delete" Height="22" Padding="8,0" Margin="4,6,0,0" Visibility="Collapsed" Click="DeletePose_Click"
+                                        ToolTip="Throw this pose of yours away"/>
+                                <ComboBox x:Name="ReadyPoses" Style="{StaticResource FieldCombo}" SelectionChanged="ReadyPoses_SelectionChanged" DropDownOpened="ReadyPoses_DropDownOpened"/>
+                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                <Button Content="Key it at this frame" Height="23" Padding="10,0" Click="ReadyPose_Click"/>
+                                <Button Content="Save this one..." Height="23" Padding="10,0" Margin="4,0,0,0" Click="SavePose_Click"
+                                        ToolTip="Keep the pose that the ped is in at this frame as one of your own, for any animation and any ped"/>
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Section}" Text="Hand pose"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Both" Height="22" Padding="7,0" Margin="4,6,0,0" Click="HandPose_Click" ToolTip="Key the fingers of both hands at this frame"/>
+                                <Button DockPanel.Dock="Right" Content="Right" Tag="SKEL_R_Hand" Height="22" Padding="7,0" Margin="4,6,0,0" Click="HandPose_Click" ToolTip="Key the right hand's fingers at this frame"/>
+                                <Button DockPanel.Dock="Right" Content="Left" Tag="SKEL_L_Hand" Height="22" Padding="7,0" Margin="4,6,0,0" Click="HandPose_Click" ToolTip="Key the left hand's fingers at this frame"/>
+                                <ComboBox x:Name="HandPoses" Style="{StaticResource FieldCombo}"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <StackPanel x:Name="HoldPanel">
+                            <TextBlock x:Name="HoldTitle" Style="{StaticResource Section}"/>
+                            <TextBlock x:Name="HoldHint" Style="{StaticResource Hint}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="OnLabel" Style="{StaticResource FieldLabel}"/>
+                                <ComboBox x:Name="OnBox" Grid.Column="1" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label" SelectionChanged="On_Changed"/>
+                            </Grid>
+                            <Grid x:Name="SpotPanel">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Where"/>
+                                <ComboBox x:Name="SpotBox" Grid.Column="1" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label"/>
+                            </Grid>
+                            <CheckBox x:Name="KeepBox" Style="{StaticResource Option}" Content="Stays as it is now: not put into the hand"/>
+                            <Button x:Name="HoldButton" Content="Hold from this frame on" Height="23" Padding="10,0" Margin="0,6,0,6" HorizontalAlignment="Left" Click="Hold_Click"/>
+                            <StackPanel x:Name="LookPanel">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="70"/><ColumnDefinition/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Look at"/>
+                                    <ComboBox x:Name="LookBox" Grid.Column="1" Style="{StaticResource FieldEditCombo}" IsEditable="True" tools:FieldHint.Text="ped2, car or 0,-2,1.5"
+                                              ToolTip="Pick what the head is to follow, or write a point of the scene: metres to the left, back and up from the middle of the ground"/>
+                                </Grid>
+                                <Button Content="Look there from this frame on" Height="23" Padding="10,0" Margin="0,6,0,6" HorizontalAlignment="Left" Click="Look_Click"/>
+                            </StackPanel>
+                            <ListBox x:Name="Holds" Height="96" DisplayMemberPath="Label" SelectionChanged="Holds_SelectionChanged"/>
+                            <Grid x:Name="HoldFields">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Frames"/>
+                                <TextBox x:Name="HoldFrom" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="HoldFrames_Changed"/>
+                                <TextBox x:Name="HoldTo" Grid.Column="2" Style="{StaticResource Field}" VerticalContentAlignment="Center" LostKeyboardFocus="HoldFrames_Changed"/>
+                                <Button Grid.Column="3" Content="Release" Height="22" Padding="8,0" Margin="4,6,0,0" Click="Release_Click"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="70"/><ColumnDefinition/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Hand"/>
+                                <ComboBox x:Name="HoldHand" Grid.Column="1" Style="{StaticResource FieldCombo}" SelectionChanged="HoldHand_Changed"
+                                          ToolTip="The shape of the hand that holds: it closes as the hold starts, and opens when it is over"/>
+                            </Grid>
+                            <StackPanel x:Name="HoldExtras">
+                                <CheckBox x:Name="ThrownBox" Style="{StaticResource Option}" Content="Comes there through the air" Click="HoldExtras_Click"
+                                          ToolTip="It is thrown there from where it was let go before"/>
+                                <CheckBox x:Name="FallsBox" Style="{StaticResource Option}" Content="Falls when it is let go" Click="HoldExtras_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </DockPanel>
     </DockPanel>

@@ -23,6 +23,10 @@ public class Gta6AnimationBuilderTests
     static void Same(Vector3 expected, Vector3 actual, float tolerance = 1e-3f) =>
         Assert.True(Vector3.Distance(expected, actual) < tolerance, $"{expected} vs {actual}");
 
+    static readonly Gta6SceneAssets Assets = new(_ => Skeleton, thing => throw new ArgumentException($"There is no {thing.Name}."));
+
+    static Gta6ClipSource Clip(Gta6AnimationProject project) => Assert.Single(new Gta6Scene(project, Assets).ToClips()).Clip;
+
     static Vector4[] Track(Gta6ClipSource clip, uint bone, uint type) => clip.Values[clip.Tracks.ToList().FindIndex(t => t.BoneId == bone && t.Type == type)];
 
     // ------------------------------------------------------------------ mover
@@ -72,9 +76,9 @@ public class Gta6AnimationBuilderTests
     public void WrittenTravelComesBackThroughTheSampler()
     {
         var project = new Gta6AnimationProject { LastFrame = 60 };
-        project.SetKey(new("SKEL_ROOT", 0), Gta6PoseKey.Rest with { Ease = Gta6KeyEase.Linear });
-        project.SetKey(new("SKEL_ROOT", 60), new Gta6PoseKey(Turn(Vector3.UnitZ, 45), new Vector3(2, -1, 0)));
-        var (data, flags, _) = Gta6AnimationImporter.Build("o6_builder_test", project, Skeleton);
+        project.Peds[0].SetKey(new("SKEL_ROOT", 0), Gta6PoseKey.Rest with { Ease = Gta6KeyEase.Linear });
+        project.Peds[0].SetKey(new("SKEL_ROOT", 60), new Gta6PoseKey(Turn(Vector3.UnitZ, 45), new Vector3(2, -1, 0)));
+        var (data, flags, _) = Gta6AnimationImporter.Build("o6_builder_test", project, Assets);
         var motion = Gta6ClipDictionary.Load(data, flags).Clips.Single().DecodeMotion();
         var tracks = motion.Tracks.Select((t, i) => (t.Track, i)).Where(t => Gta6ClipMatch.IsBoneTrack(t.Track))
             .Select(t => new Gta6BoneTrack(t.i, Array.FindIndex(Bones, b => GtaHash.Joaat(b) == t.Track.BoneId),
@@ -82,7 +86,7 @@ public class Gta6AnimationBuilderTests
         for (int f = 0; f <= 60; f += 12)
         {
             var expected = Rest();
-            project.Pose(Bones, f, expected);
+            project.Peds[0].Pose(Skeleton, f, expected);
             var actual = Rest();
             Gta6MoverTravel.Sample(motion, tracks, f / 30f, actual);
             Same(Vector3.Transform(expected[0].Translation, HalfTurn), actual[0].Translation, 5e-3f);
@@ -98,9 +102,9 @@ public class Gta6AnimationBuilderTests
     public void ForwardIsWhereThePedFaces()
     {
         var project = new Gta6AnimationProject { LastFrame = 30 };
-        project.SetKey(new("SKEL_ROOT", 0), Gta6PoseKey.Rest);
-        project.SetKey(new("SKEL_ROOT", 30), Gta6PoseKey.Rest with { Offset = new Vector3(0, -3, 0) });
-        var clip = project.ToClip(Skeleton);
+        project.Peds[0].SetKey(new("SKEL_ROOT", 0), Gta6PoseKey.Rest);
+        project.Peds[0].SetKey(new("SKEL_ROOT", 30), Gta6PoseKey.Rest with { Offset = new Vector3(0, -3, 0) });
+        var clip = Clip(project);
         var mover = Track(clip, 0, Gta6ClipDictionaryWriter.MoverTranslation);
         Same(new Vector3(0, 3, 0), new Vector3(mover[^1].X - mover[0].X, mover[^1].Y - mover[0].Y, mover[^1].Z - mover[0].Z));
         foreach (var root in Track(clip, GtaHash.Joaat("SKEL_ROOT"), Gta6ClipMatch.BoneRotation))
@@ -122,8 +126,8 @@ public class Gta6AnimationBuilderTests
         foreach (var (side, start) in new[] { ("L", 5), ("R", 25) })
             foreach (var (frame, angle) in new[] { (start, 0f), (start + 7, 60f), (start + 15, 0f) })
             {
-                project.SetKey(new($"SKEL_{side}_Thigh", frame), new Gta6PoseKey(Turn(Vector3.UnitX, angle)));
-                project.SetKey(new($"SKEL_{side}_Calf", frame), new Gta6PoseKey(Turn(Vector3.UnitX, -angle)));
+                project.Peds[0].SetKey(new($"SKEL_{side}_Thigh", frame), new Gta6PoseKey(Turn(Vector3.UnitX, angle)));
+                project.Peds[0].SetKey(new($"SKEL_{side}_Calf", frame), new Gta6PoseKey(Turn(Vector3.UnitX, -angle)));
             }
         return project;
     }
@@ -131,21 +135,23 @@ public class Gta6AnimationBuilderTests
     [Fact]
     public void FindsWhereTheFeetComeDown()
     {
-        var steps = Marching().ToClip(Skeleton).Steps;
+        var steps = Clip(Marching()).Steps;
         Assert.Equal([false, true], steps.Select(step => step.Right));
         Assert.InRange(steps[0].Time * 30, 16, 20);
         Assert.InRange(steps[1].Time * 30, 36, 40);
-        Assert.Empty(new Gta6AnimationProject().ToClip(Skeleton).Steps);
+        var still = new Gta6AnimationProject();
+        still.Peds[0].SetKey(new Gta6KeyPlace(Gta6ScenePed.RootBone, 0), Gta6PoseKey.Rest);
+        Assert.Empty(Clip(still).Steps);
         var flying = Marching();
         foreach (int frame in new[] { 0, flying.LastFrame })
-            flying.SetKey(new Gta6KeyPlace(Gta6AnimationProject.RootBone, frame), Gta6PoseKey.Rest with { Offset = new Vector3(0, 0, 3) });
-        Assert.Empty(flying.ToClip(Skeleton).Steps);
+            flying.Peds[0].SetKey(new Gta6KeyPlace(Gta6ScenePed.RootBone, frame), Gta6PoseKey.Rest with { Offset = new Vector3(0, 0, 3) });
+        Assert.Empty(Clip(flying).Steps);
     }
 
     [Fact]
     public void FootTagsReadBackAsTheGamesOwn()
     {
-        var clip = Marching().ToClip(Skeleton);
+        var clip = Clip(Marching());
         var plain = clip with { Name = "plain", Steps = [] };
         var (data, flags) = Gta6ClipDictionaryWriter.Write("o6_steps", [plain, clip]);
         var resource = new Gta6Resource(data, flags);
@@ -172,19 +178,19 @@ public class Gta6AnimationBuilderTests
     public void SamplesKeysWithTheirEase()
     {
         var project = new Gta6AnimationProject();
-        void Key(int frame, float angle, Gta6KeyEase ease) => project.SetKey(new("SKEL_Spine0", frame), new Gta6PoseKey(Turn(Vector3.UnitY, angle), Ease: ease));
+        void Key(int frame, float angle, Gta6KeyEase ease) => project.Peds[0].SetKey(new("SKEL_Spine0", frame), new Gta6PoseKey(Turn(Vector3.UnitY, angle), Ease: ease));
         Key(10, 0, Gta6KeyEase.Linear);
         Key(20, 40, Gta6KeyEase.Smooth);
         Key(30, 0, Gta6KeyEase.Hold);
         Key(40, 80, Gta6KeyEase.Linear);
-        float At(float frame) => Gta6AnimationProject.ToAngles(project.Sample("SKEL_Spine0", frame).Rotation).Y;
+        float At(float frame) => Gta6AnimationProject.ToAngles(project.Peds[0].Sample("SKEL_Spine0", frame).Rotation).Y;
         Assert.Equal(0, At(0), 2);
         Assert.Equal(10, At(12.5f), 2);
         Assert.Equal(20, At(25), 2);
         Assert.True(At(22) > 35);
         Assert.Equal(0, At(39.9f), 2);
         Assert.Equal(80, At(55), 2);
-        Assert.Equal(Gta6PoseKey.Rest, project.Sample("SKEL_Head", 5));
+        Assert.Equal(Gta6PoseKey.Rest, project.Peds[0].Sample("SKEL_Head", 5));
     }
 
     [Fact]
@@ -193,36 +199,36 @@ public class Gta6AnimationBuilderTests
         var project = new Gta6AnimationProject();
         var a = new Gta6PoseKey(Turn(Vector3.UnitX, 10));
         var b = new Gta6PoseKey(Turn(Vector3.UnitX, 20));
-        project.SetKey(new("SKEL_Head", 4), a);
-        project.SetKey(new("SKEL_Head", 9), b);
-        Assert.Equal([new Gta6KeyPlace("SKEL_Head", 9), new Gta6KeyPlace("SKEL_Head", 14)], project.MoveKeys([new("SKEL_Head", 4), new("SKEL_Head", 9)], 5));
-        Same(a.Rotation, project.KeyAt(new("SKEL_Head", 9))!.Rotation);
-        Same(b.Rotation, project.KeyAt(new("SKEL_Head", 14))!.Rotation);
-        Assert.Equal([new Gta6KeyPlace("SKEL_Head", 0), new Gta6KeyPlace("SKEL_Head", 5)], project.MoveKeys([new("SKEL_Head", 9), new("SKEL_Head", 14)], -50));
-        project.RemoveKeys([new("SKEL_Head", 0), new("SKEL_Head", 5)]);
-        Assert.Empty(project.Keys);
+        project.Peds[0].SetKey(new("SKEL_Head", 4), a);
+        project.Peds[0].SetKey(new("SKEL_Head", 9), b);
+        Assert.Equal([new Gta6KeyPlace("SKEL_Head", 9), new Gta6KeyPlace("SKEL_Head", 14)], project.Peds[0].MoveKeys([new("SKEL_Head", 4), new("SKEL_Head", 9)], 5));
+        Same(a.Rotation, project.Peds[0].KeyAt(new("SKEL_Head", 9))!.Rotation);
+        Same(b.Rotation, project.Peds[0].KeyAt(new("SKEL_Head", 14))!.Rotation);
+        Assert.Equal([new Gta6KeyPlace("SKEL_Head", 0), new Gta6KeyPlace("SKEL_Head", 5)], project.Peds[0].MoveKeys([new("SKEL_Head", 9), new("SKEL_Head", 14)], -50));
+        project.Peds[0].RemoveKeys([new("SKEL_Head", 0), new("SKEL_Head", 5)]);
+        Assert.Empty(project.Peds[0].Keys);
     }
 
     [Fact]
     public void ProjectsSaveAndLoad()
     {
         var project = Marching();
-        project.Female = true;
+        project.Peds[0].Female = true;
         project.FootSteps = false;
-        project.SetKey(new("SKEL_ROOT", 8), new Gta6PoseKey(Turn(Vector3.UnitZ, 30), new Vector3(1, 2, 3), Gta6KeyEase.Hold));
+        project.Peds[0].SetKey(new("SKEL_ROOT", 8), new Gta6PoseKey(Turn(Vector3.UnitZ, 30), new Vector3(1, 2, 3), Gta6KeyEase.Hold));
         var loaded = Gta6AnimationProject.Load(project.Save());
         Assert.Equal(project.Save(), loaded.Save());
         Assert.Equal(project.Save(), project.Clone().Save());
-        Assert.Equal(new Vector3(1, 2, 3), loaded.KeyAt(new("SKEL_ROOT", 8))!.Offset);
-        Assert.True(loaded.Female && !loaded.FootSteps);
+        Assert.Equal(new Vector3(1, 2, 3), loaded.Peds[0].KeyAt(new("SKEL_ROOT", 8))!.Offset);
+        Assert.True(loaded.Peds[0].Female && !loaded.FootSteps);
         foreach (string damaged in new[] { "", "{}", "[1]", "null", project.Save().Replace("\"LastFrame\": 60", "\"LastFrame\": -1"),
-            project.Save().Replace("\"Version\": 1", "\"Version\": 99"), """{"Version":1,"Name":"x","FramesPerSecond":30,"LastFrame":9,"Bones":{"SKEL_Head":[{"Frame":1,"Rotation":[0,0]}]}}""" })
+            project.Save().Replace("\"Version\": 2", "\"Version\": 99"), """{"Version":1,"Name":"x","FramesPerSecond":30,"LastFrame":9,"Bones":{"SKEL_Head":[{"Frame":1,"Rotation":[0,0]}]}}""" })
             Assert.Throws<InvalidDataException>(() => Gta6AnimationProject.Load(damaged));
     }
 
     // ------------------------------------------------------------------ edits
 
-    static Gta6AnimationProject Edited(Gta6AnimationProject project, string json) => Gta6AnimationEdit.ApplyAll(project, Gta6AnimationEdit.Read(json), _ => Skeleton);
+    static Gta6AnimationProject Edited(Gta6AnimationProject project, string json) => Gta6AnimationEdit.ApplyAll(project, Gta6AnimationEdit.Read(json), Assets);
 
     [Fact]
     public void EditsPoseMoveCopyAndDelete()
@@ -237,10 +243,10 @@ public class Gta6AnimationBuilderTests
              {"op":"move","by":5,"from":10,"to":10},
              {"op":"delete","bones":["ROOT"]}]
             """);
-        Assert.Equal(("wave", 40, 24f, true, false), (project.Name, project.LastFrame, project.FramesPerSecond, project.Female, project.FootSteps));
-        Assert.Equal(["SKEL_L_UpperArm"], project.Keys.Keys);
-        Assert.Equal([0, 15, 40], project.Keys["SKEL_L_UpperArm"].Keys);
-        Same(new Vector3(10, 20, 30), Gta6AnimationProject.ToAngles(project.KeyAt(new("SKEL_L_UpperArm", 40))!.Rotation), 0.05f);
+        Assert.Equal(("wave", 40, 24f, true, false), (project.Name, project.LastFrame, project.FramesPerSecond, project.Peds[0].Female, project.FootSteps));
+        Assert.Equal(["SKEL_L_UpperArm"], project.Peds[0].Keys.Keys);
+        Assert.Equal([0, 15, 40], project.Peds[0].Keys["SKEL_L_UpperArm"].Keys);
+        Same(new Vector3(10, 20, 30), Gta6AnimationProject.ToAngles(project.Peds[0].KeyAt(new("SKEL_L_UpperArm", 40))!.Rotation), 0.05f);
     }
 
     [Theory]
@@ -261,8 +267,43 @@ public class Gta6AnimationBuilderTests
     }
 
     [Fact]
-    public void MisspeltEditsAreRefused() =>
-        Assert.Throws<System.Text.Json.JsonException>(() => Gta6AnimationEdit.Read("""[{"op":"key","bone":"ROOT","frame":1,"trun":[1,0,0]}]"""));
+    public void WhatAnEditDoesntReadIsRefused()
+    {
+        string Refused(string json) => Assert.Throws<ArgumentException>(() => Edited(new Gta6AnimationProject(), json)).Message;
+        Assert.Equal("delete takes no frame, only who, bones, from, to.", Refused("""[{"op":"delete","bones":["Head"],"frame":3}]"""));
+        Assert.StartsWith("key takes no loops, only who, bone, frame,", Refused("""[{"op":"key","bone":"L_UpperArm","frame":0,"loops":false}]"""));
+        Assert.StartsWith("set takes no bone,", Refused("""[{"op":"set","bone":"L_UpperArm"}]"""));
+        // Every kind says what it takes.
+        foreach (var kind in Enum.GetValues<Gta6EditKind>())
+            Assert.Contains("takes no", Assert.Throws<ArgumentException>(() => new Gta6AnimationEdit { Op = kind, By = kind == Gta6EditKind.Move ? null : 1, Axis = "x", Frames = 3, Cycle = true }.Apply(new Gta6AnimationProject(), Assets)).Message);
+    }
+
+    [Theory]
+    [InlineData("""[{"op":"set"},{"op":"key","bone":"ROOT","frame":1,"trun":[1,0,0]}]""", "Edit 2: there is no \"trun\".")]
+    [InlineData("""[{"op":"kee"}]""", "Edit 1: \"op\" has to be one of set, key, spin, delete, move, copy, add, remove, hold, release, pose, take, loop, cut")]
+    [InlineData("""[{"bone":"ROOT"}]""", "Edit 1: \"op\" has to be one of set, key,")]
+    [InlineData("""[{"op":"key","frame":"soon"}]""", "Edit 1: \"frame\" has to be a whole number.")]
+    [InlineData("""[{"op":"key","turn":"up"}]""", "Edit 1: \"turn\" has to be a list of numbers, such as [0,-1,0.5].")]
+    [InlineData("""[{"op":"key","turn":[0,"a",0]}]""", "Edit 1: \"turn\" has to be a list of numbers")]
+    [InlineData("""[{"op":"key","ease":"fast"}]""", "Edit 1: \"ease\" has to be one of smooth, linear, hold, flow.")]
+    [InlineData("""[{"op":"key","lookAt":true}]""", "Edit 1: \"lookAt\" has to be a text, or a list of three numbers.")]
+    [InlineData("""[{"op":"set","loops":"often"}]""", "Edit 1: \"loops\" has to be true or false.")]
+    [InlineData("""[{"op":"delete","bones":"Head"}]""", "Edit 1: \"bones\" has to be a list of names.")]
+    [InlineData("{}", "Give the edits as a JSON list")]
+    [InlineData("[]", "Give the edits as a JSON list")]
+    public void WhatIsWrongInTheJsonIsSaid(string json, string message) => Assert.StartsWith(message, Assert.Throws<InvalidDataException>(() => Gta6AnimationEdit.Read(json)).Message);
+
+    [Fact]
+    public void WhatIsNoJsonIsSaidWithItsLine() =>
+        Assert.Contains("LineNumber: 1", Assert.ThrowsAny<System.Text.Json.JsonException>(() => Gta6AnimationEdit.Read("[{\"op\":\"key\",\n\"bone\" \"ROOT\"}]")).Message);
+
+    [Fact]
+    public void ADirectionMayBeAList()
+    {
+        var edit = Assert.Single(Gta6AnimationEdit.Read("""[{"op":"key","aim":[0.5,0,-1],"axis":"x","lookAt":[1,-2.25,0]}]"""));
+        Assert.Equal(("0.5,0,-1", "x", "1,-2.25,0"), (edit.Aim, edit.Axis, edit.LookAt));
+        Assert.Null(Assert.Single(Gta6AnimationEdit.Read("""[{"op":"key","aim":null}]""")).Aim);
+    }
 
     [Theory]
     [InlineData("up", 0, 0, 1)]
@@ -275,7 +316,7 @@ public class Gta6AnimationBuilderTests
         var project = Edited(Marching(), $$"""
             [{"op":"key","bone":"ROOT","frame":12,"turn":[20,30,40]},{"op":"key","bone":"L_Thigh","frame":12,"aim":"{{aim}}"}]
             """);
-        var (_, position) = project.Place(Skeleton, 12);
+        var (_, position) = new Gta6Scene(project, Assets).Bones(project.Peds[0], 12);
         Same(Vector3.Normalize(new Vector3(x, y, z)), Vector3.Normalize(position[4] - position[3]), 2e-3f);
     }
 
@@ -287,20 +328,44 @@ public class Gta6AnimationBuilderTests
         var listening = Gta6AnimationLive.Listen(request =>
         {
             if (request.Edits != null)
-                project = Gta6AnimationEdit.ApplyAll(project, request.Edits, _ => Skeleton);
-            return Task.FromResult(new Gta6LiveReply(new Gta6LiveState(project.Save(), null, true, 3, "SKEL_L_Calf", [new("SKEL_L_Calf", 5)], false, 7, "user")));
+                project = Gta6AnimationEdit.ApplyAll(project, request.Edits, Assets);
+            return Task.FromResult(new Gta6LiveReply(new Gta6LiveState(project.Save(), null, true, 3, "ped1", "SKEL_L_Calf", [new("SKEL_L_Calf", 5)], false, 7, "user")));
         }, stop.Token);
         var (pipe, state) = Assert.Single(await Task.Run(Gta6AnimationLive.Windows), window => window.Pipe.Contains($".{Environment.ProcessId}."));
         Assert.Equal((3, "SKEL_L_Calf", 7, "user", new Gta6KeyPlace("SKEL_L_Calf", 5)), (state.Frame, state.Bone, state.Revision, state.ChangedBy, state.SelectedKeys[0]));
         var edit = new Gta6AnimationEdit { Op = Gta6EditKind.Key, Bone = "L_UpperArm", Frame = 4, Turn = [0, 45, 0] };
         var reply = await Task.Run(() => Gta6AnimationLive.Ask(pipe, new Gta6LiveRequest(Gta6LiveCommand.Edit) { Edits = [edit] }));
-        Assert.NotNull(Gta6AnimationProject.Load(reply.State!.Project).KeyAt(new("SKEL_L_UpperArm", 4)));
+        Assert.NotNull(Gta6AnimationProject.Load(reply.State!.Project).Peds[0].KeyAt(new("SKEL_L_UpperArm", 4)));
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() =>
             Gta6AnimationLive.Ask(pipe, new Gta6LiveRequest(Gta6LiveCommand.Edit) { Edits = [edit with { Bone = "Tail" }] })));
         Assert.Contains("Tail", refused.Message);
         // A request no command line sends, and the window still answers the next.
         await Assert.ThrowsAsync<InvalidOperationException>(() => Task.Run(() => Gta6AnimationLive.Ask(pipe, new Gta6LiveRequest(Gta6LiveCommand.Edit) { Edits = [null!] })));
         Assert.Equal(3, (await Task.Run(() => Gta6AnimationLive.Ask(pipe, new Gta6LiveRequest(Gta6LiveCommand.State)))).State!.Frame);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listening);
+    }
+
+    [Fact]
+    public async Task AWindowThatIsBusyIsntTakenForAClosedOne()
+    {
+        var windows = new Gta6LivePipe<Gta6LiveRequest, Gta6LiveReply>($"OpenSix.Test{Environment.ProcessId}.", "Scene Builder", error => new Gta6LiveReply(Error: error)) { BusyTime = TimeSpan.FromSeconds(0.2) };
+        Assert.Empty(windows.AskAll(new Gta6LiveRequest(Gta6LiveCommand.State)));
+        using var stop = new CancellationTokenSource();
+        var (asked, done) = (new TaskCompletionSource(), new TaskCompletionSource<Gta6LiveReply>());
+        var listening = windows.Listen(_ =>
+        {
+            asked.TrySetResult();
+            return done.Task;
+        }, stop.Token);
+        var first = Task.Run(() => windows.AskAll(new Gta6LiveRequest(Gta6LiveCommand.State)));
+        await asked.Task;
+        // Somebody else is being answered: it may have the very animation open that is asked for.
+        var busy = await Assert.ThrowsAsync<TimeoutException>(() => Task.Run(() => windows.AskAll(new Gta6LiveRequest(Gta6LiveCommand.State))));
+        Assert.Contains("Scene Builder window is busy", busy.Message);
+        done.SetResult(new Gta6LiveReply());
+        Assert.Single(await first);
+        Assert.Single(await Task.Run(() => windows.AskAll(new Gta6LiveRequest(Gta6LiveCommand.State))));
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listening);
     }
@@ -316,8 +381,8 @@ public class Gta6AnimationBuilderTests
     public void ClipHoldsEverySkeletonBoneOnTopOfItsRestPose()
     {
         var project = new Gta6AnimationProject { Name = "Big Wave!", LastFrame = 10 };
-        project.SetKey(new("SKEL_L_UpperArm", 0), new Gta6PoseKey(Turn(Vector3.UnitY, 35)));
-        var clip = project.ToClip(Skeleton);
+        project.Peds[0].SetKey(new("SKEL_L_UpperArm", 0), new Gta6PoseKey(Turn(Vector3.UnitY, 35)));
+        var clip = Clip(project);
         Assert.Equal("big_wave", clip.Name);
         Assert.Equal(11, clip.FrameCount);
         var arm = Track(clip, GtaHash.Joaat("SKEL_L_UpperArm"), Gta6ClipMatch.BoneRotation)[5];

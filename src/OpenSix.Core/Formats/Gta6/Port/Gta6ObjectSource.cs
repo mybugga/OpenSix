@@ -32,13 +32,15 @@ sealed class Gta6ObjectSource
     public IReadOnlyList<string> Models { get; }
 
     readonly Gta6ObjectStock? stock;
+    readonly bool stockTextured;
 
     /// <summary>
     /// Reads <paramref name="source"/>. The textures and archetypes it lacks are looked for in <paramref name="gtavFolder"/>, a
-    /// GTA V installation.
+    /// GTA V installation; only the archetypes without <paramref name="stockTextured"/>.
     /// </summary>
-    public Gta6ObjectSource(string source, GtaVKeys? gtavKeys, List<string> log, string? gtavFolder = null)
+    public Gta6ObjectSource(string source, GtaVKeys? gtavKeys, List<string> log, string? gtavFolder = null, bool stockTextured = true)
     {
+        this.stockTextured = stockTextured;
         stock = gtavFolder == null ? null : new Gta6ObjectStock(gtavFolder, gtavKeys);
         Gta6WeaponSource.VisitSource(source, gtavKeys, models: null, (name, data) =>
         {
@@ -127,7 +129,7 @@ sealed class Gta6ObjectSource
     TextureDictionary? StockDictionary(string name)
     {
         if (!stockTextures.TryGetValue(name, out var dictionary))
-            stockTextures[name] = dictionary = stock?.Read(name + ".ytd") is { } data ? TextureDictionary.Load(data) : null;
+            stockTextures[name] = dictionary = stockTextured && stock?.Read(name + ".ytd") is { } data ? TextureDictionary.Load(data) : null;
         return dictionary;
     }
 

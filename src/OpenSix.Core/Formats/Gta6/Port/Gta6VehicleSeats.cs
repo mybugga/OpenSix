@@ -73,13 +73,19 @@ public static class Gta6VehicleSeats
     /// <summary>The two files as an archive of the game's packs holds them.</summary>
     public static (byte[] Seats, byte[] Layouts) Read(string packsPath, Rpf9Keys keys)
     {
+        var files = Read(packsPath, keys, SeatsPath, LayoutsPath);
+        return (files[0], files[1]);
+    }
+
+    /// <summary>Files of <see cref="NestedPath"/>.</summary>
+    internal static byte[][] Read(string packsPath, Rpf9Keys keys, params string[] paths)
+    {
         using var packs = Rpf9Archive.Open(packsPath, keys, Rpf9Names.Shared());
         var nested = packs.Entries.FirstOrDefault(e => e.IsArchive && e.NameHash == Rpf9Names.Hash(NestedPath))
             ?? throw new InvalidDataException($"packs.rpf has no {NestedPath}.");
         using var archive = packs.OpenNested(nested);
-        byte[] File(string path) => archive.Extract(archive.Find(path) is { IsArchive: false, IsResource: false } file ? file
-            : throw new InvalidDataException($"{NestedPath} has no {path}."));
-        return (File(SeatsPath), File(LayoutsPath));
+        return [.. paths.Select(path => archive.Extract(archive.Find(path) is { IsArchive: false, IsResource: false } file ? file
+            : throw new InvalidDataException($"{NestedPath} has no {path}.")))];
     }
 
     /// <summary>The layout a vehicleinfo names (one of <paramref name="layouts"/>' records); null unless it names exactly one.</summary>

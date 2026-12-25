@@ -37,14 +37,18 @@ public static class Gta6ClipMatch
         readonly Dictionary<uint, int> byId = [];
         readonly Dictionary<ushort, int> byTag = [];
 
-        public BoneLookup(Skeleton skeleton)
+        public BoneLookup(Skeleton skeleton) : this(skeleton.Bones.Select(bone => (bone.Name, bone.Tag))) { }
+
+        /// <summary>The bones of a ped by their names, which their tags are made from.</summary>
+        public BoneLookup(IEnumerable<string> names) : this(names.Select(name => (name, name == "SKEL_ROOT" ? (ushort)0 : Gta6BoneNames.Tag(name)))) { }
+
+        BoneLookup(IEnumerable<(string Name, ushort Tag)> bones)
         {
-            for (int i = 0; i < skeleton.Bones.Count; i++)
+            foreach (var (i, (name, tag)) in bones.Index())
             {
-                var bone = skeleton.Bones[i];
-                if (bone.Name.Length > 0)
-                    byId.TryAdd(GtaHash.Joaat(bone.Name), i);
-                byTag.TryAdd(bone.Tag, i);
+                if (name.Length > 0)
+                    byId.TryAdd(GtaHash.Joaat(name), i);
+                byTag.TryAdd(tag, i);
             }
         }
 
@@ -61,9 +65,10 @@ public static class Gta6ClipMatch
     }
 
     /// <summary>The clip's bone tracks that drive bones of the skeleton.</summary>
-    public static IReadOnlyList<Gta6BoneTrack> Bind(Gta6ClipMotion motion, Skeleton skeleton)
+    public static IReadOnlyList<Gta6BoneTrack> Bind(Gta6ClipMotion motion, Skeleton skeleton) => Bind(motion, new BoneLookup(skeleton));
+
+    internal static IReadOnlyList<Gta6BoneTrack> Bind(Gta6ClipMotion motion, BoneLookup lookup)
     {
-        var lookup = new BoneLookup(skeleton);
         var result = new List<Gta6BoneTrack>();
         for (int i = 0; i < motion.Tracks.Count; i++)
         {
@@ -127,6 +132,22 @@ public static class Gta6ClipMatch
     {
         string name = dictionaryName.ToLowerInvariant();
         return FemaleHints.Any(hint => name.Contains(hint, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Where a clip has a bone when it starts, from the one that carries it; null when it doesn't say. That works for bones that no part of the body
+    /// goes with too, such as those that have a weapon.
+    /// </summary>
+    /// <param name="size">That of the ped who plays it (<see cref="Gta6TargetSkeleton.Size"/>).</param>
+    internal static Gta6Placement? PlaceOf(Gta6Clip clip, string bone, float size)
+    {
+        var motion = clip.DecodeMotion();
+        var tracks = Bind(motion, new BoneLookup([bone]));
+        if (!new[] { Gta6BoneChannel.Translation, Gta6BoneChannel.Rotation }.All(channel => tracks.Any(track => track.Channel == channel)))
+            return null;
+        var place = new (Vector3 Translation, Quaternion Rotation, Vector3 Scale)[1];
+        Sample(motion, tracks, 0, place);
+        return new Gta6Placement(place[0].Translation * size, Quaternion.Normalize(place[0].Rotation));
     }
 
     /// <summary>

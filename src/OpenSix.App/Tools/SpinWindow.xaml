@@ -1,0 +1,36 @@
+<Window x:Class="OpenSix.App.Tools.SpinWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Turn round and round" Width="380" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
+        Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}">
+    <Window.Resources>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
+    </Window.Resources>
+    <StackPanel>
+        <StackPanel Margin="12,12,12,14">
+            <TextBlock x:Name="What" TextWrapping="Wrap"/>
+            <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="80"/><ColumnDefinition/><ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                <TextBlock Style="{StaticResource FieldLabel}" Text="About"/>
+                <ComboBox x:Name="AxisBox" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldCombo}" DisplayMemberPath="Label"/>
+                <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="Turns"/>
+                <TextBox x:Name="TurnsBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" Text="1"/>
+                <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="Frames"/>
+                <TextBox x:Name="FromBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"/>
+                <TextBox x:Name="ToBox" Grid.Row="2" Grid.Column="2" Style="{StaticResource Field}" Margin="4,6,0,0" VerticalContentAlignment="Center"/>
+            </Grid>
+            <TextBlock Style="{StaticResource Hint}" Text="0.25 is a quarter turn, and -1 a whole one the other way. It keeps one speed all the way, and its keys between these frames are replaced."/>
+            <TextBlock x:Name="Problem" Margin="0,6,0,0" TextWrapping="Wrap" FontWeight="Bold" Visibility="Collapsed"/>
+        </StackPanel>
+        <Border Height="44" BorderThickness="0,1,0,0" Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="8,0">
+                <Button Content="Turn it" Height="28" Padding="18,0" FontWeight="Bold" IsDefault="True" Click="Accept_Click"/>
+                <Button Content="Cancel" Width="76" Height="28" Margin="6,0,0,0" IsCancel="True"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</Window>

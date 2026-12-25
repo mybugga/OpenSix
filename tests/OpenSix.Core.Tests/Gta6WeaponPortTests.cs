@@ -424,7 +424,8 @@ public class Gta6WeaponPortTests
         string packs = Path.Combine(Gta6Folder, "packs.rpf");
         var keys = Rpf9Keys.Load(Rpf9Keys.DefaultFile);
         var files = Gta6WeaponMetadata.Files(packs, keys);
-        var surfaces = Gta6WeaponMetadata.ElementSurfaces(packs, keys);
+        var looks = Gta6WeaponMetadata.ElementLooks(packs, keys);
+        var elements = Gta6WeaponMetadata.ElementModels(packs, keys);
         // The surfaces of the donors' own standard magazines; the micro SMG's is in a file of shared parts.
         var finishes = new Dictionary<string, uint> { ["WEAPON_PISTOL_SERVICE"] = 0xC9B80B60, ["WEAPON_SMG_MICRO"] = 0xF74C75E7, ["WEAPON_AUTORIFLE_ASSAULT"] = 0x4E913140, ["WEAPON_SHOTGUN_AUTO"] = 0x777E646E };
         var rounds = new Dictionary<string, int> { ["WEAPON_PISTOL_SERVICE"] = 8, ["WEAPON_SMG_MICRO"] = 20, ["WEAPON_AUTORIFLE_ASSAULT"] = 30, ["WEAPON_SHOTGUN_AUTO"] = 8 };
@@ -436,7 +437,7 @@ public class Gta6WeaponPortTests
             var edited = Gta6WeaponMetadata.AddWeapons(data, donor,
                 [new("WEAPON_TEST_A", "WEAPONSPEC_TEST_A_DEFAULT", "SLOT_TEST_A", 900, Model: "w_test_a", Magazine: new(13, "w_test_a_mag")),
                 new("WEAPON_TEST_B", "WEAPONSPEC_TEST_B_DEFAULT", "SLOT_TEST_B", 901, Model: "w_test_b"),
-                new("WEAPON_TEST_C", "WEAPONSPEC_TEST_C_DEFAULT", "SLOT_TEST_C", 902, Model: "w_test_c", Magazine: new(17))], surfaces);
+                new("WEAPON_TEST_C", "WEAPONSPEC_TEST_C_DEFAULT", "SLOT_TEST_C", 902, Model: "w_test_c", Magazine: new(17))], looks);
 
             Assert.True(Gta6Pso.Load(edited).ChecksumValid);
             Assert.Equal((stock, stock), (Gta6WeaponMetadata.MagazineRounds(data, donor), Gta6WeaponMetadata.MagazineRounds(edited, donor)));
@@ -447,7 +448,11 @@ public class Gta6WeaponPortTests
             Assert.Equal([GtaHash.Joaat("WEAPON_TEST_A_MAGAZINE")], Gta6WeaponMetadata.Magazines(edited, own));
             Assert.Equal([(Rpf9Names.Hash("w_test_a_mag"), 1f, finishes[name])], Gta6WeaponMetadata.MagazineElements(edited, own));
             Assert.Equal(Gta6WeaponMetadata.MagazineElements(data, donor), Gta6WeaponMetadata.MagazineElements(edited, donor));
-            Assert.All(Gta6WeaponMetadata.MagazineElements(edited, hidden), element => Assert.True(element.Scale < 0.001f));
+            // Without a model of its own, the donor's magazine at no size; the micro SMG's was its receiver, drawn in the place of the
+            // weapon and carried about in a reload (seen in game 2026-12-24).
+            var (model, scale, surface) = Assert.Single(Gta6WeaponMetadata.MagazineElements(edited, hidden));
+            Assert.Equal((Gta6WeaponMetadata.MagazineModel(data, donor, elements), finishes[name]), (model, surface));
+            Assert.InRange(scale, 0, 0.001f);
         }
     }
 
@@ -1029,6 +1034,34 @@ public class Gta6WeaponPortTests
         Assert.True(resource.Slice(resource.PointerAt(header + 0x48), tree.Length).SequenceEqual(tree), $"{name}: another name table");
     }
 
+    /// <summary>A gun without a magazine of its own has the donor's hidden one hang where it does in the donor; one whose donor has none keeps the template's bones.</summary>
+    [Gta6DataFact]
+    public void AGunWithoutAMagazineHasAPlaceForItsDonors()
+    {
+        string packs = Path.Combine(Gta6Folder, "packs.rpf");
+        var keys = Rpf9Keys.Load(Rpf9Keys.DefaultFile);
+        var files = Gta6WeaponMetadata.Files(packs, keys);
+        var elements = Gta6WeaponMetadata.ElementModels(packs, keys);
+        var gun = Model(Vector3.Zero, "skin", ("Gun_Root", Vector3.Zero), ("Gun_GripR", new(-0.1f, 0, -0.05f)));
+        foreach (var (name, hangs) in new[] { ("WEAPON_SMG_MICRO", true), ("WEAPON_PISTOL_SERVICE", true), ("WEAPON_MELEE_BAT", false) })
+        {
+            uint donor = GtaHash.Joaat(name);
+            var data = Gta6WeaponMetadata.Extract(packs, keys, files.First(f => f.Weapons.Contains(donor)).Index);
+            var grips = Gta6WeaponModels.DonorGrips(Gta6Folder, keys, Gta6WeaponMetadata.HeldParts(data, donor, elements)!)!.Value;
+            Assert.True(hangs == grips.Magazine.HasValue, name);
+
+            var body = Gta6WeaponModels.Build(Gta6Folder, keys, [new("gun", gun, [Textures(Colour("skin", 10))])], "w_test", [], grips);
+
+            foreach (var level in body.Levels)
+            {
+                var bones = Bones(level);
+                Assert.Equal((hangs, !hangs), (bones.ContainsKey("WAP_Mag"), bones.ContainsKey("WAP_Frame")));
+                if (grips.Magazine is { } place)
+                    Assert.True(Vector3.Distance(place, bones["WAP_Mag"]) < 1e-5f, name);
+            }
+        }
+    }
+
     /// <summary>
     /// A weapon's magazine is a model of its own that lies in it as it did in GTA V: it hangs from a bone of the weapon's model,
     /// and the hand takes it by its origin, as far under its top and turned as the donor's.
@@ -1098,10 +1131,11 @@ public class Gta6WeaponPortTests
                 Assert.True(Vector3.Distance(Vector3.TransformNormal(axis, inverse), Gta6Resource.ReadVector3(resource.Slice(resource.PointerAt(header + 0x30) + index * 0x40L + row, 12))) < 1e-5f, name);
             }
         }
-
-        static Dictionary<string, Vector3> Bones((byte[] Data, ulong Flags) level) =>
-            Gta6DrawableFile.Load(level.Data, level.Flags, Gta6DrawableFile.DrawableKind).Drawables[0].Skeleton!.ToSkeleton().Bones.ToDictionary(bone => bone.Name, bone => bone.Global.Translation);
     }
+
+    // Where the bones of a built model are.
+    static Dictionary<string, Vector3> Bones((byte[] Data, ulong Flags) level) =>
+        Gta6DrawableFile.Load(level.Data, level.Flags, Gta6DrawableFile.DrawableKind).Drawables[0].Skeleton!.ToSkeleton().Bones.ToDictionary(bone => bone.Name, bone => bone.Global.Translation);
 
     [Gta6DataFact]
     public void ADonorsMagazineIsFoundWithItsBounds()

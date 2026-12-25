@@ -21,9 +21,12 @@ public sealed class Gta6LivePipe<TRequest, TReply>(string prefix, string window,
 {
     const string PipeFolder = @"\\.\pipe\";
     const int MostCharacters = 64 << 20;
-    static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(3), RequestTime = TimeSpan.FromSeconds(10), ReplyTime = TimeSpan.FromSeconds(90);
+    static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(1), RequestTime = TimeSpan.FromSeconds(10), ReplyTime = TimeSpan.FromSeconds(90);
 
     int windows;
+
+    /// <summary>How long a window that answers somebody else is waited for.</summary>
+    internal TimeSpan BusyTime { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Answers requests until cancelled. An <paramref name="answer"/> that fails is told to the one who asked.</summary>
     public async Task Listen(Func<TRequest, Task<TReply>> answer, CancellationToken cancellation)
@@ -78,7 +81,7 @@ public sealed class Gta6LivePipe<TRequest, TReply>(string prefix, string window,
         }
     }
 
-    /// <summary>The open windows' answers to one question, by the pipe each listens on.</summary>
+    /// <summary>The open windows' answers to one question, by the pipe each listens on. Says so when one is too busy to answer: it may have the very file open that is asked for.</summary>
     public IReadOnlyList<(string Pipe, TReply Reply)> AskAll(TRequest request)
     {
         var found = new List<(string, TReply)>();
@@ -89,7 +92,7 @@ public sealed class Gta6LivePipe<TRequest, TReply>(string prefix, string window,
             {
                 found.Add((pipe, Ask(pipe, request)));
             }
-            catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 // A window that closed just now, or another user's.
             }
@@ -101,7 +104,7 @@ public sealed class Gta6LivePipe<TRequest, TReply>(string prefix, string window,
     public TReply Ask(string pipeName, TRequest request)
     {
         using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        pipe.Connect(ConnectTime);
+        Connect(pipe, pipeName);
         using var limit = new CancellationTokenSource(ReplyTime);
         try
         {
@@ -114,9 +117,29 @@ public sealed class Gta6LivePipe<TRequest, TReply>(string prefix, string window,
         }
         catch (OperationCanceledException)
         {
-            throw new TimeoutException($"The {window} window is busy.");
+            throw Busy();
         }
     }
+
+    // A window answers one command after the other: waits for its turn.
+    void Connect(NamedPipeClientStream pipe, string name)
+    {
+        for (var end = DateTime.UtcNow + BusyTime; ;)
+            try
+            {
+                pipe.Connect(ConnectTime);
+                return;
+            }
+            catch (TimeoutException)
+            {
+                if (Directory.GetFiles(PipeFolder, name).Length == 0)
+                    throw new IOException($"The {window} window has been closed.");
+                if (DateTime.UtcNow >= end)
+                    throw Busy();
+            }
+    }
+
+    TimeoutException Busy() => new($"The {window} window is busy: try again when it is done.");
 
     static async Task WriteLine<T>(Stream stream, T value, CancellationToken cancellation)
     {

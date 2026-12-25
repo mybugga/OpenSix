@@ -5,10 +5,10 @@
 
 // Our work on the game's script thread: once per game frame, from inside one of the game's scripts (right after it
 // calls GET_PLAYER_PED or PLAYER_PED_ID, natives the scripts call many times a frame), so every native runs as that
-// script, as one of the game's C++ script threads (ScriptCaller). Only calls made by the game's own code count: another
-// mod calling those natives from its own thread is passed through and nothing of ours runs in it. The script update
-// hook only counts frames; every hook calls the game's code first and passes its result back untouched, so mods that
-// hook the same functions keep working.
+// script, as one of the game's C++ script threads (ScriptCaller). Only calls made by the game's own code count, also when
+// they come through another mod's hook of the same native: another mod calling those natives from its own code is passed
+// through and nothing of ours runs in it. The script update hook only counts frames; every hook calls the game's code
+// first and passes its result back untouched, so mods that hook the same functions keep working.
 
 // Finds the game's natives (NativesInit) and puts the hooks in, once: later calls give the first call's answer. False
 // (with `problem`) when the natives were not found or a hook could not go in.

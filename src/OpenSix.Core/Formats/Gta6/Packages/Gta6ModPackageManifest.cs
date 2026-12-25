@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Packages;
 
 namespace OpenSix.Core.Formats.Gta6.Packages;
@@ -16,6 +17,8 @@ public abstract record Gta6ModPackageItem
     [
         ("ped", typeof(Gta6PackagePedItem)),
         ("vehicle", typeof(Gta6PackageVehicleItem)),
+        ("prop", typeof(Gta6PackagePropItem)),
+        ("weapon", typeof(Gta6PackageWeaponItem)),
         ("animation", typeof(Gta6PackageAnimationItem)),
         ("particles", typeof(Gta6PackageParticlesItem)),
         ("asset", typeof(Gta6PackageAssetItem)),
@@ -53,12 +56,13 @@ public abstract record Gta6ModPackageItem
     }
 }
 
-/// <summary>An addon ped: a model pack (<c>.o6ped</c>) the model porter built.</summary>
-public sealed record Gta6PackagePedItem(string File) : Gta6ModPackageItem
+/// <summary>An addon ped, or clothes: a model pack (<c>.o6ped</c>) the model porter or the clothing porter built.</summary>
+/// <param name="Clothes">Whether it is clothes, for people: the pack itself says so to the installer, and an OpenSix from before this field installs them too.</param>
+public sealed record Gta6PackagePedItem(string File, bool? Clothes = null) : Gta6ModPackageItem
 {
     public override IEnumerable<string> PackageFiles() => [File];
     public override IEnumerable<string> Problems() => FileProblems("file", File, ".o6ped");
-    public override string Describe() => $"ped {File}";
+    public override string Describe() => $"{(Clothes == true ? "clothes" : "ped")} {File}";
 }
 
 /// <summary>An addon vehicle: a vehicle pack (<c>.o6veh</c>) the vehicle porter built.</summary>
@@ -70,22 +74,39 @@ public sealed record Gta6PackageVehicleItem(string File, bool? DonorRedirect = n
     public override string Describe() => $"vehicle {File}";
 }
 
+/// <summary>Addon props, or ones shown instead of the game's: a prop pack (<see cref="Gta6ObjectPack"/>) the object porter made.</summary>
+public sealed record Gta6PackagePropItem(string File) : Gta6ModPackageItem
+{
+    public override IEnumerable<string> PackageFiles() => [File];
+    public override IEnumerable<string> Problems() => FileProblems("file", File, Gta6ObjectPack.Extension);
+    public override string Describe() => $"props {File}";
+}
+
+/// <summary>Addon weapons: a weapon pack (<see cref="Gta6WeaponPack"/>) the weapon porter made.</summary>
+public sealed record Gta6PackageWeaponItem(string File) : Gta6ModPackageItem
+{
+    public override IEnumerable<string> PackageFiles() => [File];
+    public override IEnumerable<string> Problems() => FileProblems("file", File, Gta6WeaponPack.Extension);
+    public override string Describe() => $"weapon {File}";
+}
+
 /// <summary>A clip of an addon animation dictionary and its label in the in-game menu.</summary>
 public sealed record Gta6PackageClip(string Clip, string Label);
 
 /// <summary>
 /// An addon animation dictionary, built (<c>.zcd</c>, as <c>import-anim --out</c> writes it) with its page flags, added to
 /// <c>anim.rpf</c> with its clips listed in the in-game menu. <paramref name="Archive"/> names the nested clip archive to add
-/// it to (null: the one the importer picks).
+/// it to (null: the one the importer picks). <paramref name="Scene"/> is the scene file (<see cref="Gta6SceneFile"/>) with which the
+/// in-game console plays the clips together (null: each is played alone); an OpenSix from before scenes leaves it out.
 /// </summary>
 public sealed record Gta6PackageAnimationItem(string Dictionary, string File, ulong Flags, IReadOnlyList<Gta6PackageClip>? Clips = null,
-    string? Archive = null) : Gta6ModPackageItem
+    string? Archive = null, string? Scene = null) : Gta6ModPackageItem
 {
-    public override IEnumerable<string> PackageFiles() => [File];
+    public override IEnumerable<string> PackageFiles() => Scene == null ? [File] : [File, Scene];
 
     public override IEnumerable<string> Problems()
     {
-        foreach (string problem in Required("dictionary", Dictionary).Concat(FileProblems("file", File)))
+        foreach (string problem in Required("dictionary", Dictionary).Concat(FileProblems("file", File)).Concat(Scene == null ? [] : FileProblems("scene", Scene, ".txt")))
             yield return problem;
         if (!string.IsNullOrEmpty(Dictionary) && Gta6AnimationImporter.ClipName(Dictionary) != Dictionary)
             yield return $"dictionary \"{Dictionary}\" must be lower case letters, digits and underscores";
@@ -96,7 +117,7 @@ public sealed record Gta6PackageAnimationItem(string Dictionary, string File, ul
                 yield return "a clip has no name or no label";
     }
 
-    public override string Describe() => $"animation dictionary {Dictionary} ({Clips?.Count ?? 0} clips)";
+    public override string Describe() => $"animation dictionary {Dictionary} ({Clips?.Count ?? 0} clips{(Scene == null ? "" : ", played together as a scene")})";
 }
 
 /// <summary>

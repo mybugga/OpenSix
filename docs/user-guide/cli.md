@@ -17,8 +17,8 @@ Flags such as `--install` also accept `--install yes` / `--install no`. An optio
 does anything, and the closest one it has is named.
 
 The porters (`port-auto`, `port`, `vehicle-port`, `weapon-port`, `clothing-port`, `object-port`) install what they make. With
-`--pack-only` they just make the pack, or the converted files of weapons and objects, and change neither the game nor the mods
-folder. `--dry-run` (or `--dry`) says what would come out and which of the game's files would be copied, and changes neither as
+`--pack-only` they just make the pack, a file to share or to put into a mod package, and change neither the game nor the mods
+folder. Packs of weapons and objects leave out what is GTA V's own: gunshots, and the parts and textures a mod leaves to GTA V. A gunshot you give yourself (`weapon-port --shot`) goes in. `--dry-run` (or `--dry`) says what would come out and which of the game's files would be copied, and changes neither as
 well. `port-auto` then only prints the settings; the others port to find out, which takes as long as usual. `--install`, which some of them needed before, is still taken and changes nothing.
 
 ## Common tasks
@@ -49,20 +49,19 @@ opensix gta6 effect-set smash.o6fx --layer spike --colour 40A0FF --size 2
 opensix gta6 effect-view smash.o6fx look.png
 opensix gta6 effect-build smash.o6fx --out my_smash.o6mod
 
-# Pose an animation by hand, or let an AI do it (see "Animation Builder" below)
+# Pose an animation by hand, or let an AI do it (see "Scene Builder" below)
 opensix gta6 anim-help
 
 # Check Blender and its add-ons for the porters
 opensix gta6 blender-check
 ```
 
-## Animation Builder
+## Scene Builder
 
-OpenSix's Animation Builder (Tools > Animation Builder for GTA VI) makes an animation by hand: pick a bone of Jason or Lucia, go to a
-frame, drag its rings, and the frames between are filled in. Everything in it can also be done with commands, so an AI that can
-run commands on your PC (such as Claude Code) can make an animation with you:
+The [Scene Builder](animations.md) (Tools > Scene Builder for GTA VI) makes animations by hand. Everything in it can also be done with
+commands, so an AI that can run commands on your PC (such as Claude Code) can make an animation with you:
 
-1. Open the Animation Builder and press **Work with an AI**. It copies instructions for the AI.
+1. Open the Scene Builder and press **Work with an AI**. It copies instructions for the AI.
 2. Paste them to your AI and say what you want.
 3. Its changes show in your window as it makes them. Change things yourself in between; Undo takes its last step back.
 
@@ -78,11 +77,74 @@ opensix gta6 anim-wait live --since 4
 
 opensix gta6 anim-new wave.o6anim --ped lucia --last-frame 90
 opensix gta6 anim-apply wave.o6anim edits.json
-opensix gta6 anim-build wave.o6anim --out wave.zcd
+opensix gta6 anim-build wave.o6anim --out wave.o6mod
+
+# The pose of frame 0 again at frame 30, left and right swapped
+opensix gta6 anim-copy wave.o6anim 0 30
+opensix gta6 anim-mirror wave.o6anim --frame 30
+
+# The head follows the other one's from frame 10 to 50
+opensix gta6 anim-new handshake.o6anim --template handshake
+opensix gta6 anim-look handshake.o6anim ped2/Head --from 10 --to 50
+
+# A pose of your own, used in another animation
+opensix gta6 anim-save-pose wave.o6anim greeting 15
+opensix gta6 anim-pose handshake.o6anim greeting 0 --who ped2
+
+# An object whose lid opens
+opensix gta6 anim-props --filter chest --with-parts
+opensix gta6 anim-new open_chest.o6anim
+opensix gta6 anim-add open_chest.o6anim prop --model prop_am_con_chest_lockup_01a --name chest --at 0,-0.8,0
+opensix gta6 anim-key open_chest.o6anim Lid 10 --who chest
+opensix gta6 anim-key open_chest.o6anim Lid 40 --who chest --turn-by -80,0,0
+# It goes to again at the end, to play over and over
+opensix gta6 anim-loop open_chest.o6anim
+# Someone who opens it, ready made
+opensix gta6 anim-new chest.o6anim --template open-chest
+
+# Someone at the wheel, as the game's own people sit there
+opensix gta6 anim-new drive.o6anim
+opensix gta6 anim-add drive.o6anim vehicle --model asterope2 --name car --engine on
+opensix gta6 anim-place drive.o6anim ped1 --seat car
+opensix gta6 anim-pose drive.o6anim in-seat 0
+
+# The vehicles you ported, to use like the game's own
+opensix gta6 anim-vehicles --filter ported
+
+# A flight to change, with cameras that go along
+opensix gta6 anim-new flight.o6anim --template fly-plane
+opensix gta6 anim-view flight.o6anim film.png --camera cuts --frames 0,60,90,150
+
+# A right hand that makes a fist, and a left one that closes round a stick
+opensix gta6 anim-pose wave.o6anim relaxed 0 --bone R_Hand
+opensix gta6 anim-pose wave.o6anim fist 20 --bone R_Hand
+opensix gta6 anim-add wave.o6anim box --name stick --size 0.035,0.035,0.25 --at 0.5,-0.4,0
+opensix gta6 anim-carry wave.o6anim stick --on ped1 --spot L_Hand --hand grip --turn -90,0,0 --point 0.057,-0.1,0.033 --from 20 --to 60
+opensix gta6 anim-view wave.o6anim hand.png --near ped1/R_Hand --frames 0,10,20
+
+# Smoke on the right hand from frame 10 on
+opensix gta6 particle-list smoke
+opensix gta6 anim-add wave.o6anim effect --effect anm_fire/anm_fire_smoke_bbq --on ped1 --spot R_Hand --from 10
+
+# A pistol in both hands that shoots three times
+opensix gta6 anim-weapons --filter pistol
+opensix gta6 anim-new shots.o6anim
+opensix gta6 anim-add shots.o6anim weapon --model pistol_service --name gun --on ped1
+opensix gta6 anim-pose shots.o6anim aim-pistol-2h 0
+opensix gta6 anim-hold shots.o6anim L_Hand --on gun
+opensix gta6 anim-shoot shots.o6anim gun 10 --times 3 --every 12
+
+# A camera that comes nearer, and one from the side after it. Then a look at the film
+opensix gta6 anim-add wave.o6anim camera --at 1,-4,1.6 --look-at ped1
+opensix gta6 anim-key wave.o6anim PLACE 0 --who camera
+opensix gta6 anim-key wave.o6anim PLACE 40 --who camera --at 0.6,-2.2,1.7 --look-at ped1/Head
+opensix gta6 anim-add wave.o6anim camera --name side --at 3,0,1.5 --look-at ped1 --frame 45
+opensix gta6 anim-view wave.o6anim film.png --camera cuts --frames 0,20,40,60
 ```
 
-`anim-build --install` adds the clip to the mods folder, and `anim-uninstall <dictionary>` takes it out. `anim-help` explains the rest,
-with the JSON for `anim-apply`. Only programs running as you can reach the window. Clips made with it have been played in the game.
+`anim-build --out wave.o6mod` makes one file of the scene to share: others open it with OpenSix or use `package-install`. `anim-build --install`
+adds the scene to your own mods folder, and `anim-uninstall <dictionary>` takes it out. In the game, type `animscene <name>` in the [console](console.md). `anim-help` explains the rest, with the JSON for `anim-apply`. Only programs running as
+you can reach the window.
 
 ## Ped porter
 
@@ -121,10 +183,11 @@ money isn't refunded.
 Each one gets its own name (from the mod's text), its own weapon wheel slot and pictures, its range, damage, clip size and rate of fire (one shot a
 pull or automatic), and the mod's own model with the parts it comes with (magazine, barrel, sights, stock), held by its grip. From
 your GTA V it also gets its own gunshot, and the parts the mod leaves to GTA V: the installation is looked for in the usual Epic,
-Rockstar and Steam folders, and `--gtav <GTA V folder>` names another one. It is held, aimed and
+Rockstar and Steam folders, and `--gtav <GTA V folder>` names another one. `--shot <file.wav>` gives it a gunshot of your own instead, which a pack can share too (use only a sound you may share). It is held, aimed and
 reloaded like the GTA VI weapon it is made from: the one of its kind most like it in how it is held (one hand or both), fed
 (a magazine or not) and fired. It keeps that one when it is ported again; `--donor WEAPON_...` picks another. Give one in game with the console: `weapon weapon_pistol44`. A gun from the console or a menu, or one an enemy dropped, counts as unowned, and the game drops unowned guns when you load a save, its own too; just give it again. The game says you can stow a few unowned long guns in the trunk of your personal vehicle to keep them; that hasn't been tried with ported guns. You carry two sidearms and two long guns at most, and small SMGs count as sidearms. If a new gun doesn't show up, drop one of the same kind first: hold Tab, point at it in the weapon wheel and hold R. `weapon-list` lists them and
-`weapon-uninstall <WEAPON_...>` takes one out. A replace mod (models only, for a weapon GTA V already has)
+`weapon-uninstall <WEAPON_...>` takes one out; `weapon-install <file.o6weapon>` installs a pack made with `--pack-only`, which
+goes on the GTA VI weapon it was made from or, when that has no room left, not at all. A replace mod (models only, for a weapon GTA V already has)
 needs your GTA V: it comes over as the GTA V weapon it is for, with that weapon's name, damage and sound. Close the game first. The first install copies the story pack
 (`pack\story000\story000.rpf`, 19 GB) into the mods folder, as the item catalog lives there.
 
@@ -169,7 +232,7 @@ their textures and collision. Spawn them with the console: `obj <name>` holds it
 `obj <name> loose` lets it fall. An object is named after its model; if the game has a prop of that name already, it gets
 `_addon` behind it, and the output says so. `--object <model>` takes one model of a pack, `--name <name>` gives it another name, and
 `--replace <game prop>` shows it instead of a prop of the game. `object-list` lists them and `object-uninstall <name>` takes
-one out, or all those of the mod it names. Only props that don't move or break can be replaced, and the new model vanishes at
+one out, or all those of the mod it names; `object-install <file.o6prop>` installs a pack made with `--pack-only`. Only props that don't move or break can be replaced, and the new model vanishes at
 the old one's distance. Close the game first. Objects fall and are pushed if they do in GTA V, which the mod's `.ytyp` tells,
 or GTA V itself; `--movable` makes them if neither does. An object whose collision is flat always
 stays where it is put; the output names it. It also names what an object loses: lights, animation, coming apart. A sign or flag that comes in several colours gets the first one; `--colours` adds

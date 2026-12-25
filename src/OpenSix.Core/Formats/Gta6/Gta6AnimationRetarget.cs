@@ -7,11 +7,44 @@ namespace OpenSix.Core.Formats.Gta6;
 /// <summary>The GTA VI skeleton an animation is retargeted onto: bone names, parents and rest pose relative to the parent.</summary>
 public sealed record Gta6TargetSkeleton(string[] Bones, int[] Parents, Quaternion[] RestRotation, Vector3[] RestTranslation)
 {
+    /// <summary>
+    /// How high a ped's origin is over what it stands on, in metres, when it has the size of the standard body: where the game plays a clip from
+    /// that is given a point. What a ped is bigger or smaller than that comes on top of it.
+    /// </summary>
+    public const float StandardHeight = 0.973f;
+
     /// <summary>The index of <c>SKEL_ROOT</c>.</summary>
     public int Root { get; } = Array.IndexOf(Bones, "SKEL_ROOT");
 
+    /// <summary>
+    /// How big the ped is next to the standard body, which clips are made for. The game takes the places of a clip's bones that much farther
+    /// apart for it, but not the way that the clip's mover goes.
+    /// </summary>
+    public float Size { get; private init; } = 1;
+
+    /// <summary>How high the ped's origin is over what it stands on, in metres.</summary>
+    public float Stands { get; private init; } = 1;
+
+    IReadOnlyDictionary<string, Quaternion>? hanging;
+
+    /// <summary>How the joints of the fingers are turned from rest where nothing poses them: as those of a hand that hangs by itself. At rest they are stiff and spread.</summary>
+    public IReadOnlyDictionary<string, Quaternion> Hanging => hanging ??= Gta6HandPose.Find("relaxed").Turns(this);
+
+    /// <summary>A bone's rotation relative to its parent where nothing poses it.</summary>
+    public Quaternion Still(int bone) => Hanging.TryGetValue(Bones[bone], out var turn) ? Quaternion.Normalize(RestRotation[bone] * turn) : RestRotation[bone];
+
+    /// <summary>The standard body's skeleton in the size of a ped.</summary>
+    public Gta6TargetSkeleton Sized(float size) => this with { RestTranslation = [.. RestTranslation.Select(place => place * size)], Size = size, Stands = StandardHeight + size - 1 };
+
+    /// <summary>A ped's skeleton in its size.</summary>
+    public static Gta6TargetSkeleton From(Gta6Ped ped) => From(ped.ViewSkeleton).Sized(ped.Size);
+
     /// <summary>A ped skeleton (parents before children), such as <see cref="Gta6Ped.ViewSkeleton"/>.</summary>
-    public static Gta6TargetSkeleton From(Skeleton skeleton)
+    public static Gta6TargetSkeleton From(Skeleton skeleton) =>
+        Of(skeleton) is { Root: >= 0 } target ? target : throw new InvalidDataException("The target skeleton has no SKEL_ROOT.");
+
+    /// <summary>The skeleton of any model, such as a prop's with a lid or a car's with its doors.</summary>
+    public static Gta6TargetSkeleton Of(Skeleton skeleton)
     {
         int count = skeleton.Bones.Count;
         var rotation = new Quaternion[count];
@@ -22,10 +55,22 @@ public sealed record Gta6TargetSkeleton(string[] Bones, int[] Parents, Quaternio
                 throw new InvalidDataException($"The skeleton bone {skeleton.Bones[i].Name} has no usable rest transform.");
             rotation[i] = Quaternion.Normalize(rotation[i]);
         }
-        var target = new Gta6TargetSkeleton(skeleton.Bones.Select(b => b.Name).ToArray(), skeleton.Bones.Select(b => b.Parent).ToArray(), rotation, translation);
-        if (Array.IndexOf(target.Bones, "SKEL_ROOT") < 0)
-            throw new InvalidDataException("The target skeleton has no SKEL_ROOT.");
-        return target;
+        return new Gta6TargetSkeleton(skeleton.Bones.Select(b => b.Name).ToArray(), skeleton.Bones.Select(b => b.Parent).ToArray(), rotation, translation);
+    }
+
+    /// <summary>The height of a body's lowest bone, of those that a clip can turn: a foot's as a rule.</summary>
+    /// <param name="places">Where each of the skeleton's bones is.</param>
+    internal float Lowest(Vector3[] places) => places.Where((_, bone) => Gta6ScenePed.IsPosable(Bones[bone])).Min(place => place.Z);
+
+    /// <summary>Some bones and all that they carry.</summary>
+    public IReadOnlySet<string> Carried(IEnumerable<string> bones)
+    {
+        var carried = bones.ToHashSet();
+        // Parents stand before their children.
+        for (int i = 0; i < Bones.Length; i++)
+            if (Parents[i] is >= 0 and var parent && carried.Contains(Bones[parent]))
+                carried.Add(Bones[i]);
+        return carried;
     }
 }
 
@@ -67,11 +112,10 @@ public static class Gta6AnimationRetarget
 
         var names = target.Bones;
         var par = target.Parents;
-        var lr = target.RestRotation;
         var g = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < names.Length; i++)
             g.TryAdd(names[i], i);
-        var (W, P) = Forward(par, lr, target.RestTranslation);
+        var (W, P) = Forward(par, target.RestRotation, target.RestTranslation);
 
         var pairs = Gta6AnimationBoneMap.Pairs.Where(p => sn.ContainsKey(p.Source) && g.ContainsKey(p.Target)).ToList();
         var srcmap = new Dictionary<int, int>();
@@ -156,7 +200,7 @@ public static class Gta6AnimationRetarget
                     (local[i] ??= new Quaternion[frames])[f] = Quaternion.Normalize(Quaternion.Conjugate(pw) * world[i]);
                 }
                 else
-                    world[i] = Quaternion.Normalize(pw * lr[i]);
+                    world[i] = Quaternion.Normalize(pw * target.Still(i));
             }
         }
         if (options.InPlace)

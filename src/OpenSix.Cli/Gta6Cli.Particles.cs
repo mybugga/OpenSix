@@ -1,8 +1,8 @@
 using System.Text.Json;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
-using OpenSix.Core.Formats.Gta6.Packages;
 using OpenSix.Core.Formats.Gta6.Port;
+using OpenSix.Core.Mods;
 
 // Particle effects from the command line: finds the game's, and makes addon ones from them.
 static partial class Gta6Cli
@@ -76,7 +76,7 @@ static partial class Gta6Cli
         var built = Gta6ParticleAddon.Build(data, flags, effect, name, effectName, changes);
         PrintLog(built.Log);
         string label = options.GetValueOrDefault("label") ?? name;
-        if (output != null && Path.GetExtension(output).Equals(Gta6ModPackage.Extension, StringComparison.OrdinalIgnoreCase))
+        if (IsPackage(output))
         {
             Gta6ParticleAddon.WritePackage(output, built, label, options.GetValueOrDefault("author") ?? "Unknown");
             Console.WriteLine($"Wrote {output}: open it with OpenSix, or install it with opensix gta6 package-install.");
@@ -107,7 +107,7 @@ static partial class Gta6Cli
     static int NameParticles(Dictionary<string, string> options, Rpf9Keys keys)
     {
         var (game, mods) = Folders(options);
-        Gta6ParticleInstaller.WriteConsoleNames(mods, Gta6ParticleInstaller.ReadAll(game, keys));
+        Gta6Console.WriteNames(mods, "particle", Gta6ParticleInstaller.ReadAll(game, keys).SelectMany(dictionary => dictionary.EffectRules.Select(rule => $"{dictionary.Name} {rule.Name}")));
         Console.WriteLine("The in-game console knows the game's particle effects from its next start: particle list <text>.");
         return 0;
     }

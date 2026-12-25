@@ -8,7 +8,8 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 
 /// <summary>Where the hands hold a weapon, in the space of its frame; the second is null when another part has that grip.</summary>
 /// <param name="Whole">Whether the weapon is of one part, as a melee weapon is: its frame has the root bone itself.</param>
-public readonly record struct Gta6WeaponGrips(Vector3 Primary, Vector3? Secondary, bool Whole = false);
+/// <param name="Magazine">Where its magazine hangs; null when its frame has no place for one.</param>
+public readonly record struct Gta6WeaponGrips(Vector3 Primary, Vector3? Secondary, bool Whole = false, Vector3? Magazine = null);
 
 /// <summary>A GTA VI weapon's magazine: its bounding box, and how the bone the hand takes it by is turned in it.</summary>
 public readonly record struct Gta6DonorMagazine(Vector3 Minimum, Vector3 Maximum, Quaternion Hand);
@@ -46,7 +47,7 @@ public sealed record Gta6WeaponPiece(string Name, Drawable Model, IReadOnlyList<
 /// (<see cref="Gta6PedPartConverter"/>, rigid to the root bone), and the diffuse embedded, painted with the shader's
 /// palette when it has one (<see cref="Painted"/>).
 /// </summary>
-public static class Gta6WeaponModels
+public static partial class Gta6WeaponModels
 {
     public const string NestedPath = "models/weapons";
     public const string ArchetypeFile = "weapons.psin";
@@ -128,7 +129,8 @@ public static class Gta6WeaponModels
     /// <param name="grips">Where the hands hold the model, in the space it is drawn in (the donor's, <see cref="DonorGrips"/>):
     /// the GTA V model is moved so that the middle of its own grip (found from its bone <c>Gun_GripR</c>) lies there, and
     /// the grip bones the template brings, a revolver's, are moved there too. A weapon of one part is held by them.</param>
-    /// <param name="magazine">Where its magazine, a model of its own (<see cref="BuildMagazine"/>), hangs in the GTA V weapon's space.</param>
+    /// <param name="magazine">Where its magazine, a model of its own (<see cref="BuildMagazine"/>), hangs in the GTA V weapon's space;
+    /// null when it has none, and its donor's, which is hidden then, hangs where it does in the donor.</param>
     /// <param name="watch">Told of its steps.</param>
     internal static Gta6WeaponModel Build(string gameFolder, Rpf9Keys keys, IReadOnlyList<Gta6WeaponPiece> pieces, string name, List<string> log, Gta6WeaponGrips? grips = null,
         Vector3? magazine = null, Gta6PortWatch? watch = null)
@@ -144,11 +146,11 @@ public static class Gta6WeaponModels
         {
             if (grips is { } places)
                 MoveGrips(data, flags, places);
-            if (magazine is not { } hangs)
+            if ((magazine is { } own ? own + move : grips?.Magazine) is not { } hangs)
                 return;
             // The template's socket for a frame, which a model in the frame's place has no use for.
             Gta6Skeleton.RenameBones(data, flags, ("WAP_Frame", MagazineBoneName, false));
-            Gta6Skeleton.MoveBone(data, flags, MagazineBone, hangs + move);
+            Gta6Skeleton.MoveBone(data, flags, MagazineBone, hangs);
         }, watch: watch);
     }
 
@@ -642,7 +644,8 @@ public static class Gta6WeaponModels
     /// <summary>
     /// Where the hands hold a weapon made of <paramref name="parts"/>, in the space of its frame (where a ported model
     /// goes): the frame's grip bone, or the receiver's socket with the grip bone of the pistol grip or stock it holds there,
-    /// and the frame's or receiver's second grip bone, if it has one. Null when the parts can't be read.
+    /// and the frame's or receiver's second grip bone and the bone its magazine hangs from, if it has them. Null when the
+    /// parts can't be read.
     /// </summary>
     public static Gta6WeaponGrips? DonorGrips(string gameFolder, Rpf9Keys keys, Gta6HeldParts parts)
     {
@@ -657,13 +660,13 @@ public static class Gta6WeaponModels
         var pso = Gta6Pso.Load(archive.Extract(psinEntry));
         var frame = Skeleton(archive, pso, parts.Frame);
         Vector3? At(uint bone) => frame != null && frame.IndexOf(bone) is >= 0 and var index ? frame.ToSkeleton().Bones[index].Global.Translation : null;
-        var second = At(SecondGripBone);
+        var (second, magazine) = (At(SecondGripBone), At(MagazineBone));
         if (At(GripBone) is { } grip)
-            return new Gta6WeaponGrips(grip, second, frame!.IndexOf(RootBone) == 0);
+            return new Gta6WeaponGrips(grip, second, frame!.IndexOf(RootBone) == 0, magazine);
         if (frame?.Bones.FirstOrDefault(b => b.Id == parts.Socket || (parts.Socket == Gta6WeaponMetadata.GripSocket && b.Id == Gta6WeaponMetadata.OtherGripSocket)) is not { } socket || parts.Grip is not { } gripPart
             || Skeleton(archive, pso, gripPart)?.Bones.FirstOrDefault(b => b.Id == GripBone) is not { } held)
             return null;
-        return new Gta6WeaponGrips(socket.Translation + Vector3.Transform(held.Translation, socket.Rotation), second);
+        return new Gta6WeaponGrips(socket.Translation + Vector3.Transform(held.Translation, socket.Rotation), second, Magazine: magazine);
     }
 
     /// <summary>The bone of the weapon's root the part <paramref name="model"/> hangs from, by its archetype in <paramref name="psin"/>.</summary>
@@ -709,16 +712,7 @@ public static class Gta6WeaponModels
     static Gta6Skeleton? Skeleton(Rpf9Archive archive, Gta6Pso pso, ulong model)
     {
         var archetype = Gta6WeaponMetadata.Items(pso).FirstOrDefault(item => item.Type == ArchetypeType && U64(pso, item.Block, item.Offset + NameAt) == model);
-        if (archetype == null || pso.Resolve(U64(pso, archetype.Block, archetype.Offset + LevelsAt)) is not { } levels)
-            return null;
-        var names = pso.Struct(pso.Blocks[levels.Block - 1].TypeHash)!.Members.First(member => member.Offset == LevelNamesAt);
-        int pointerAt = names.Type is Gta6PsoType.AtArray32 or Gta6PsoType.AtArray32Owned ? 8 : 0;
-        if (pso.Resolve(U64(pso, levels.Block, levels.Offset + LevelNamesAt + pointerAt)) is not { } first)
-            return null;
-        ulong file = U64(pso, first.Block, first.Offset);
-        var entry = archive.Entries.FirstOrDefault(e => e.IsResource && e.NameHash == file);
-        return entry == null ? null
-            : Gta6DrawableFile.Load(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF).Drawables.FirstOrDefault()?.Skeleton;
+        return archetype == null || FirstLevel(pso, archetype) is not { } file ? null : Load(archive, file)?.Skeleton;
     }
 
     /// <summary>

@@ -22,14 +22,12 @@ namespace OpenSix.App.Tools;
 public partial class ParticleBuilderWindow : Window
 {
     const int MostUndoSteps = 200;
-    const string Archive = "data.rpf", BuilderName = "Particle Builder";
-    const string ProjectFilter = "Particle project (*" + Gta6ParticleProject.Extension + ")|*" + Gta6ParticleProject.Extension;
-    const string PackageFilter = "OpenSix mod package (*" + Gta6ModPackage.Extension + ")|*" + Gta6ModPackage.Extension;
+    const string BuilderName = "Particle Builder";
+    internal const string ProjectFilter = "Particle project (*" + Gta6ParticleProject.Extension + ")|*" + Gta6ParticleProject.Extension;
+    internal const string PackageFilter = "OpenSix mod package (*" + Gta6ModPackage.Extension + ")|*" + Gta6ModPackage.Extension;
 
     // What the window opens with: small, once played, and nothing in it depends on the game.
     static readonly Gta6ParticleProject First = new() { Dictionary = "scr_css_fmm", Effect = "scr_css_fmm_fist_impact" };
-
-    sealed record EffectRow(string Dictionary, string Effect);
 
     /// <param name="Name">The layer; null for the whole effect.</param>
     sealed record LayerRow(string? Name, string Label, string Tip, bool On);
@@ -62,12 +60,13 @@ public partial class ParticleBuilderWindow : Window
     readonly Rpf9Keys keys;
     readonly ToolJob job;
     readonly CancellationTokenSource closed = new();
-    readonly Dictionary<string, Gta6ParticleEffects> dictionaries = new(StringComparer.OrdinalIgnoreCase);
+    readonly Gta6ParticleLibrary library;
     readonly List<(Setting Setting, Slider Slider, TextBox Box)> rows = [];
     readonly LinkedList<Gta6ParticleProject> undo = [];
     readonly Stack<Gta6ParticleProject> redo = [];
-    IReadOnlyList<EffectRow> effects = [];
     Gta6ParticleProject project = First;
+    // It is a scene's effect that is changed here, and goes back there; that has not all of its changes yet.
+    bool forScene, unused;
     Gta6ParticleEffectParts? parts;
     string? path, layer;
     bool changed, updating;
@@ -77,15 +76,29 @@ public partial class ParticleBuilderWindow : Window
     int revision;
     string? changedBy;
 
-    public ParticleBuilderWindow(string gameFolder, Rpf9Keys keys)
+    public ParticleBuilderWindow(string gameFolder, Rpf9Keys keys) : this(gameFolder, keys, new Gta6ParticleLibrary(gameFolder, keys))
+    {
+    }
+
+    ParticleBuilderWindow(string gameFolder, Rpf9Keys keys, Gta6ParticleLibrary library)
     {
         InitializeComponent();
+        this.FitOnScreen();
         this.gameFolder = gameFolder;
         this.keys = keys;
+        this.library = library;
         job = new ToolJob(this, Status, Progress, Log, LogToggle, SetBusy);
         foreach (var setting in Settings)
             AddRow(setting);
-        Picture.Source = bitmap;
+    }
+
+    /// <summary>Lets the user change an effect of a scene; null when they leave it as it is.</summary>
+    internal static Gta6ParticleProject? Change(Window owner, string gameFolder, Rpf9Keys keys, Gta6ParticleLibrary library, Gta6ParticleProject effect)
+    {
+        var window = new ParticleBuilderWindow(gameFolder, keys, library) { Owner = owner, project = effect, forScene = true };
+        window.UseButton.Visibility = Visibility.Visible;
+        window.InstallButton.Visibility = Visibility.Collapsed;
+        return window.ShowDialog() == true ? window.project : null;
     }
 
     void AddRow(Setting setting)
@@ -124,73 +137,24 @@ public partial class ParticleBuilderWindow : Window
 
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        var read = new List<Gta6ParticleEffects>();
-        if (!await job.Run("Reading the game's particle effects", (_, cancellation) => Task.Run(() =>
-            {
-                foreach (var dictionary in Gta6ParticleInstaller.ReadAll(gameFolder, keys))
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    read.Add(dictionary);
-                }
-            }, cancellation)))
+        IReadOnlyCollection<Gta6ParticleEffects> read = [];
+        if (!await job.Run("Reading the game's particle effects", async (_, cancellation) => read = await Task.Run(() => library.ReadAll(cancellation), cancellation)))
             return;
-        foreach (var dictionary in read)
-            dictionaries[dictionary.Name] = dictionary;
-        var all = read.SelectMany(dictionary => dictionary.EffectRules.Select(effect => (Row: new EffectRow(dictionary.Name, effect.Name),
-            Models: DrawsModels(dictionary, effect), Shows: Gta6ParticlePreview.ShowsAnything(dictionary, effect)))).ToList();
-        effects = [.. all.Where(effect => effect.Shows && !effect.Models).Select(effect => effect.Row).OrderBy(row => row.Effect, StringComparer.OrdinalIgnoreCase)];
-        job.Write($"Left out of the list: {all.Count(effect => effect.Models):N0} effects that draw models (a copy may not find them), and " +
-            $"{all.Count(effect => !effect.Models && !effect.Shows):N0} that make nothing until the game sets one of their values, such as a pressure.");
-        ListEffects();
+        var (drawModels, silent) = Effects.Fill(read, withModels: false);
+        job.Write($"Left out of the list: {drawModels:N0} effects that draw models (a copy may not find them), and " +
+            $"{silent:N0} that make nothing until the game sets one of their values, such as a pressure.");
         SetBusy(false);
         ShowProject();
-        Status.Text = "Pick an effect on the left, then change it on the right. Each change shows at once.";
-        RunPreview();
+        Status.Text = forScene ? "Change it on the right, then use it in the scene. Each change shows at once." : "Pick an effect on the left, then change it on the right. Each change shows at once.";
         Listen();
     }
 
-    static bool DrawsModels(Gta6ParticleEffects dictionary, Gta6ParticleEffectRule effect) => dictionary.ParticleRules.Any(particle =>
-        particle.Models.Count > 0 && effect.Emitters.Any(emitter => emitter.ParticleRule.Equals(particle.Name, StringComparison.OrdinalIgnoreCase)));
-
-    Gta6ParticleEffects DictionaryOf(string name) => dictionaries.GetValueOrDefault(name) ?? throw new ArgumentException($"The game has no particle dictionary {name}.");
-
-    void ListEffects()
+    void Effects_Picked(string dictionary, string effect)
     {
-        string[] words = EffectFilter.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var shown = effects.Where(row => words.All(word => row.Effect.Contains(word, StringComparison.OrdinalIgnoreCase) || row.Dictionary.Contains(word, StringComparison.OrdinalIgnoreCase))).ToList();
-        updating = true;
-        Effects.ItemsSource = shown;
-        updating = false;
-        EffectCount.Text = $"{shown.Count:N0} of {effects.Count:N0} effects";
-        ShowPicked();
-    }
-
-    void ShowPicked()
-    {
-        updating = true;
-        var picked = Effects.Items.OfType<EffectRow>().FirstOrDefault(IsShown);
-        if (picked != Effects.SelectedItem as EffectRow)
-        {
-            Effects.SelectedItem = picked;
-            if (picked != null)
-                Effects.ScrollIntoView(picked);
-        }
-        updating = false;
-    }
-
-    bool IsShown(EffectRow row) =>
-        row.Effect.Equals(project.Effect, StringComparison.OrdinalIgnoreCase) && row.Dictionary.Equals(project.Dictionary, StringComparison.OrdinalIgnoreCase);
-
-    void EffectFilter_Changed(object sender, TextChangedEventArgs e) => ListEffects();
-
-    void Effects_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (updating || Effects.SelectedItem is not EffectRow row || IsShown(row))
-            return;
         bool lost = project.Changes != First.Changes;
         layer = null;
-        Edit(project with { Dictionary = row.Dictionary, Effect = row.Effect, Changes = First.Changes });
-        Status.Text = $"Started from {row.Effect}.{(lost ? " Undo brings back what you had." : "")}";
+        Edit(project with { Dictionary = dictionary, Effect = effect, Changes = First.Changes });
+        Status.Text = $"Started from {effect}.{(lost ? " Undo brings back what you had." : "")}";
     }
 
     // ------------------------------------------------------------------ showing
@@ -198,8 +162,8 @@ public partial class ParticleBuilderWindow : Window
     // Everything after a change of the project or the picked layer.
     void ShowProject()
     {
-        parts = Gta6ParticleAddon.Parts(DictionaryOf(project.Dictionary), project.Effect, project.Changes);
-        var found = Gta6ParticleAddon.Layers(Gta6ParticleEdit.FindEffect(DictionaryOf(project.Dictionary), project.Effect));
+        parts = Gta6ParticleAddon.Parts(library.Read(project.Dictionary), project.Effect, project.Changes);
+        var found = Gta6ParticleAddon.Layers(Gta6ParticleEdit.FindEffect(library.Read(project.Dictionary), project.Effect));
         if (layer != null && found.All(other => other.Name != layer))
             layer = null;
         Title = $"{(path == null ? project.Name : Path.GetFileNameWithoutExtension(path))}{(changed ? "*" : "")} - {BuilderName}";
@@ -215,12 +179,12 @@ public partial class ParticleBuilderWindow : Window
         Layers.SelectedItem = layers.First(row => row.Name == layer);
         LayerTitle.Text = layers.First(row => row.Name == layer).Label;
         updating = false;
-        ShowPicked();
+        Effects.Select(project.Dictionary, project.Effect);
         ShowSettings();
         ShowNotes();
         UndoButton.IsEnabled = undo.Count > 0;
         RedoButton.IsEnabled = redo.Count > 0;
-        RefreshPreview();
+        Stage.Show(parts, $"{project.Dictionary}/{project.Effect}");
     }
 
     void ShowSettings()
@@ -245,13 +209,6 @@ public partial class ParticleBuilderWindow : Window
         var names = Gta6ParticleAddon.Layers(parts!.Effect).Select(other => other.Name + ": ").ToList();
         LayerNotes.Text = string.Join(Environment.NewLine, parts.NoEffect.Where(note => layer == null ? !names.Any(note.StartsWith) : note.StartsWith(start, StringComparison.Ordinal))
             .Select(note => note[start.Length..]));
-        var notes = new List<string>();
-        if (Gta6ParticlePreview.NotShown(parts) is { Count: > 0 } missing)
-            notes.Add($"Not in the preview: {string.Join(", ", missing)}.");
-        if (parts.Effect.SetByTheGame is { Count: > 0 } values)
-            notes.Add($"The game itself sets {string.Join(", ", values)} while it plays, so from the console it may look different.");
-        PreviewNotes.Text = string.Join(" ", notes);
-        PreviewNotes.Visibility = notes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // How much of the start all the names share, up to a "_": the rest tells them apart.
@@ -269,11 +226,14 @@ public partial class ParticleBuilderWindow : Window
 
     static Color ToColor(System.Numerics.Vector3 colour) => Color.FromRgb((byte)(colour.X * 255 + 0.5f), (byte)(colour.Y * 255 + 0.5f), (byte)(colour.Z * 255 + 0.5f));
 
-    // A field being typed in keeps its text when the effect is changed from outside.
+    // Something was typed into a field: it shows something else than was written there.
+    static bool IsTyped(TextBox box) => box.IsKeyboardFocused && box.Text != box.Tag as string;
+
+    // What is being typed into a field stays there when the effect is changed from outside.
     void Write(TextBox box, string text)
     {
-        if (!fromOutside || !box.IsKeyboardFocused)
-            box.Text = text;
+        if (!fromOutside || !IsTyped(box))
+            box.Tag = box.Text = text;
     }
 
     // ------------------------------------------------------------------ editing
@@ -295,7 +255,7 @@ public partial class ParticleBuilderWindow : Window
     void Show(Gta6ParticleProject shown, string by)
     {
         project = shown;
-        changed = true;
+        changed = unused = true;
         changedBy = by;
         revision++;
         ShowProject();
@@ -434,15 +394,32 @@ public partial class ParticleBuilderWindow : Window
     bool LeaveProject()
     {
         CommitField();
+        if (forScene)
+            return !unused || DialogResult == true || AskToUse();
         if (!changed)
             return true;
         var answer = AppMessageBox.Show(this, $"Save the changes to {project.Name}?", BuilderName, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         return answer == MessageBoxResult.No || answer == MessageBoxResult.Yes && SaveProject(path);
     }
 
+    bool AskToUse()
+    {
+        var answer = AppMessageBox.Show(this, $"Use the changes to {project.Name} in the scene?", BuilderName, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (answer == MessageBoxResult.Yes)
+            DialogResult = true;
+        return answer != MessageBoxResult.Cancel;
+    }
+
+    void Use_Click(object sender, RoutedEventArgs e)
+    {
+        CommitField();
+        DialogResult = true;
+    }
+
     void Open_Click(object sender, RoutedEventArgs e)
     {
-        if (!LeaveProject())
+        // The window is closed when the effect goes to the scene as it is.
+        if (!LeaveProject() || DialogResult == true)
             return;
         var dialog = new OpenFileDialog { Title = "Open a particle project", Filter = ProjectFilter };
         if (dialog.ShowDialog(this) != true)
@@ -451,7 +428,7 @@ public partial class ParticleBuilderWindow : Window
         {
             var opened = Gta6ParticleProject.Load(File.ReadAllText(dialog.FileName));
             // Fails for an effect or a layer this game doesn't have, before anything is replaced.
-            Gta6ParticleAddon.Parts(DictionaryOf(opened.Dictionary), opened.Effect, opened.Changes);
+            Gta6ParticleAddon.Parts(library.Read(opened.Dictionary), opened.Effect, opened.Changes);
             undo.Clear();
             redo.Clear();
             path = dialog.FileName;
@@ -508,31 +485,20 @@ public partial class ParticleBuilderWindow : Window
         CommitField();
         var made = project;
         Gta6BuiltParticles? built = null;
-        await job.Run($"Building {made.Name}", async (_, cancellation) =>
+        bool finished = await job.Load($"Building {made.Name}", async (_, cancellation) =>
         {
-            built = await Task.Run(() =>
-            {
-                Gta6ParticleInstaller.RequireNewName(gameFolder, keys, made.Name);
-                var (data, flags) = Gta6ParticleInstaller.Extract(gameFolder, keys, made.Dictionary);
-                return made.Build(data, flags);
-            }, cancellation);
+            built = await Task.Run(() => Gta6ParticleInstaller.Build(gameFolder, keys, made), cancellation);
             job.WriteAll(built.Log);
         });
-        return built;
+        return finished ? built : null;
     }
 
     async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (await Build() is not { } built || !ClipDictionaryOutput.ConfirmCopy(this, gameFolder, Archive))
+        if (await Build() is not { } built || !ParticleOutput.ConfirmCopy(this, gameFolder))
             return;
         string label = project.Label ?? project.Name;
-        if (await job.Run($"Installing {built.Dictionary}", async (progress, cancellation) =>
-            {
-                await ClipDictionaryOutput.CopyArchive(gameFolder, Archive, progress, cancellation);
-                progress.Report(new($"Adding {built.Dictionary} to {Archive}", 0.9));
-                string mods = Path.Combine(gameFolder, ModsFolder.FolderName);
-                job.WriteAll(await Task.Run(() => Gta6ParticleInstaller.Install(mods, keys, built, label), cancellation));
-            }))
+        if (await job.Run($"Installing {built.Dictionary}", (progress, cancellation) => ParticleOutput.Install(job, gameFolder, keys, built, label, progress, cancellation)))
             Status.Text = $"Installed. Restart the game, then type in its console: {ConsoleBox.Text}";
     }
 
@@ -561,12 +527,13 @@ public partial class ParticleBuilderWindow : Window
     void CommitField()
     {
         if (Keyboard.FocusedElement is TextBox)
-            PauseButton.Focus();
+            Stage.TakeFocus();
     }
 
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (job.IsRunning)
+        // While a slider is held, undo would take away what it changes.
+        if (job.IsRunning || sliding)
             return;
         bool typing = e.OriginalSource is TextBoxBase;
         if (typing && e.Key == Key.Enter)
@@ -582,8 +549,8 @@ public partial class ParticleBuilderWindow : Window
             _ when typing => null,
             (ModifierKeys.Control, Key.Z) => Undo_Click,
             (ModifierKeys.Control, Key.Y) or (ModifierKeys.Control | ModifierKeys.Shift, Key.Z) => Redo_Click,
-            (ModifierKeys.None, Key.Space) => Pause_Click,
-            (ModifierKeys.None, Key.R) => PlayAgain_Click,
+            (ModifierKeys.None, Key.Space) => (_, _) => Stage.TogglePause(),
+            (ModifierKeys.None, Key.R) => (_, _) => Stage.PlayAgain(),
             _ => null,
         };
         if (command == null)
@@ -595,7 +562,7 @@ public partial class ParticleBuilderWindow : Window
     void SetBusy(bool busy)
     {
         CancelButton.IsEnabled = busy;
-        Editor.IsEnabled = InstallButton.IsEnabled = ExportButton.IsEnabled = !busy && effects.Count > 0;
+        Editor.IsEnabled = InstallButton.IsEnabled = UseButton.IsEnabled = ExportButton.IsEnabled = !busy && !Effects.IsEmpty;
     }
 
     void LogToggle_Changed(object sender, RoutedEventArgs e) => job.ShowLog();

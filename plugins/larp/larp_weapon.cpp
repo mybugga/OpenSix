@@ -4,38 +4,19 @@
 
 #include <windows.h>
 
-#include <cstring>
 #include <memory>
 
 #include "larp_console.h"
 #include "larp_console_text.h"
+#include "larp_give.h"
 #include "larp_names.h"
 #include "larp_natives.h"
 #include "larp_script.h"
 
 namespace
 {
-constexpr uint64_t kGetPlayerPed = 0x2DFE46C8D8A0DAA1ull, kGiveItem = 0xF6B90B9A3B4F8493ull, kIsWeaponValid = 0xA30CCB4C6C838EE9ull,
-    kHasPedGotWeapon = 0x770BD74372134FD0ull;
-// The class of the task object the giving native returns, a type id of the game's "native" script module.
-constexpr int kGiveTask = 2244;
-constexpr uint32_t kGiveReason = 0xE4DF46D5;
+constexpr uint64_t kGetPlayerPed = 0x2DFE46C8D8A0DAA1ull, kIsWeaponValid = 0xA30CCB4C6C838EE9ull, kHasPedGotWeapon = 0x770BD74372134FD0ull;
 constexpr unsigned kArrivalMs = 5000;
-
-// The item request VI_GIVE_ITEM_TO_PED_ASYNC takes, as three 16-byte arguments.
-struct alignas(16) GiveRequest
-{
-    uint8_t container[16] = {};  // none: the game picks
-    uint32_t item = 0;
-    int32_t slot = 0;            // none: the game picks
-    int32_t count = 1;
-    int32_t ammo = -1;
-    int32_t unknown20 = 0;
-    uint32_t reason = kGiveReason;
-    int32_t equip = 0;
-    int32_t unknown2C = 0;
-};
-static_assert(sizeof(GiveRequest) == 0x30);
 
 Guid Player()
 {
@@ -66,12 +47,8 @@ bool Has(uint32_t spec)
 
 void WeaponCommand(const Args& args)
 {
-    std::wstring why;
-    if (!GameReady(why))
-    {
-        ConsolePrint(Tone::Error, L"That needs the game, which isn't ready: %s.", why.c_str());
+    if (!GameNow())
         return;
-    }
     std::wstring word = args[0];
     uint32_t hash = 0;
     std::wstring label = word;
@@ -107,11 +84,7 @@ void WeaponCommand(const Args& args)
         }
         *spec = SpecOf(ToUtf8(label));
         bool had = *spec && Has(*spec);
-        GiveRequest request;
-        request.item = hash;
-        Guid slots[3];
-        std::memcpy(slots, &request, sizeof(request));
-        Native<uint64_t>(kGiveItem, Player(), slots[0], slots[1], slots[2], uint64_t(0), kGiveTask);
+        GiveWeapon(Player(), hash, false);
         *asked = true;
         if (had)
             ConsolePrint(Tone::Good, L"You already have %s.", label.c_str());

@@ -18,7 +18,8 @@ public static class Gta6WeaponPictures
     public const string GameDatabase = @"data\ttdb\ui\ttdb_ui.ttpf";
     /// <summary>The database as it was before the weapons' pictures; empty when the mods folder had no copy of it.</summary>
     const string BeforeSuffix = ".opensix-before-weapons";
-    static readonly string[] Files = ["picture_colour.png", "picture_grey.png", "picture_inhand.png"];
+    /// <summary>What a weapon's pictures are kept as, beside its model.</summary>
+    internal static readonly string[] Files = ["picture_colour.png", "picture_grey.png", "picture_inhand.png"];
 
     /// <summary>The names of the pictures of the weapon spec <paramref name="spec"/>: the one in colour is named after the spec, as the game's are.</summary>
     public static Gta6CatalogPictures NamesOf(string spec) => new(spec.ToLowerInvariant(), spec.ToLowerInvariant() + "_o6_grey", spec.ToLowerInvariant() + "_o6_inhand");

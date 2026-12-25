@@ -179,19 +179,14 @@ public static class Gta6AddonPeds
         if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.Blocks[1].Length % RowSize != 0)
             throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
         var rows = pso.Blocks[1];
-        int count = rows.Length / RowSize;
-        int Row(ulong hash) => Enumerable.Range(0, count).FirstOrDefault(i =>
-            BinaryPrimitives.ReadUInt64LittleEndian(original.AsSpan(rows.Offset + i * RowSize)) == hash, -1);
-        int own = Row(Rpf9Names.Hash(name)), donorRow = Row(Rpf9Names.Hash(donor));
-        if (own < 0)
+        if (RowOf(original, rows, name) is not (>= 0 and var at))
             throw new InvalidOperationException($"{name} is not a ped model.");
-        if (donorRow < 0)
+        if (RowOf(original, rows, donor) is not (>= 0 and var donorRow))
             throw new InvalidOperationException($"{donor} is not a ped model.");
-        var row = original.AsSpan(rows.Offset + donorRow * RowSize, RowSize).ToArray();
+        var row = original.AsSpan(donorRow, RowSize).ToArray();
         BinaryPrimitives.WriteUInt64LittleEndian(row, Rpf9Names.Hash(name));
         BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(8), GtaHash.Joaat(name));
         BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(12), GtaHash.Joaat(name));
-        int at = rows.Offset + own * RowSize;
         if (original.AsSpan(at, RowSize).SequenceEqual(row))
             return null;
         var data = (byte[])original.Clone();
@@ -213,11 +208,9 @@ public static class Gta6AddonPeds
         int rowCount = rows.Length / RowSize, rootAt = pso.Blocks[0].Offset;
         if (BinaryPrimitives.ReadUInt16LittleEndian(original.AsSpan(rootAt + 8)) != rowCount)
             throw new InvalidDataException("metapeds.psin's rows are not where expected.");
-        int donorRow = Enumerable.Range(0, rowCount).FirstOrDefault(i =>
-            BinaryPrimitives.ReadUInt64LittleEndian(original.AsSpan(rows.Offset + i * RowSize)) == Rpf9Names.Hash(donor), -1);
-        if (donorRow < 0)
+        if (RowOf(original, rows, donor) is not (>= 0 and var donorRow))
             throw new InvalidOperationException($"{donor} is not a ped model.");
-        var row = original.AsSpan(rows.Offset + donorRow * RowSize, RowSize).ToArray();
+        var row = original.AsSpan(donorRow, RowSize).ToArray();
         BinaryPrimitives.WriteUInt64LittleEndian(row, Rpf9Names.Hash(name));
         BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(8), GtaHash.Joaat(owner));
         BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(12), GtaHash.Joaat(name));
@@ -233,6 +226,28 @@ public static class Gta6AddonPeds
     }
 
     /// <summary>
+    /// How big the game makes a ped model next to the standard body that parts and clips are made for: +0x13C of its row (Jason 1.027, Lucia
+    /// 0.942, as measured in the game). 1 without a row. Most people of the street have a 1 there too, but the game gives each another size.
+    /// </summary>
+    public static float SizeOf(byte[] metapeds, string name)
+    {
+        const int SizeAt = 0x13C;
+        var pso = Gta6Pso.Load(metapeds);
+        return pso.Blocks.Count == 2 && pso.Blocks[1].Length % RowSize == 0 && RowOf(metapeds, pso.Blocks[1], name) is >= 0 and var row &&
+            BinaryPrimitives.ReadSingleLittleEndian(metapeds.AsSpan(row + SizeAt)) is > 0.5f and < 2 and var size ? size : 1;
+    }
+
+    // Where the row of a ped model begins in metapeds.psin; -1 when it has none.
+    static int RowOf(byte[] metapeds, Gta6PsoBlock rows, string name)
+    {
+        ulong hash = Rpf9Names.Hash(name);
+        for (int at = rows.Offset; at < rows.Offset + rows.Length; at += RowSize)
+            if (BinaryPrimitives.ReadUInt64LittleEndian(metapeds.AsSpan(at)) == hash)
+                return at;
+        return -1;
+    }
+
+    /// <summary>
     /// metapeds.psin with the asset owner (+0x8) of <paramref name="name"/>'s row set to <paramref name="owner"/>; null when it is
     /// already. The row must exist.
     /// </summary>
@@ -241,23 +256,16 @@ public static class Gta6AddonPeds
         var pso = Gta6Pso.Load(original);
         if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.Blocks[1].Length % RowSize != 0)
             throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
-        var rows = pso.Blocks[1];
-        ulong hash = Rpf9Names.Hash(name);
-        for (int i = 0; i < rows.Length / RowSize; i++)
-        {
-            int at = rows.Offset + i * RowSize;
-            if (BinaryPrimitives.ReadUInt64LittleEndian(original.AsSpan(at)) != hash)
-                continue;
-            if (BinaryPrimitives.ReadUInt32LittleEndian(original.AsSpan(at + 8)) == GtaHash.Joaat(owner))
-                return null;
-            var data = (byte[])original.Clone();
-            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at + 8), GtaHash.Joaat(owner));
-            WriteChecksum(data);
-            if (Gta6Pso.Load(data).ChecksumValid != true)
-                throw new InvalidDataException("The edited metapeds.psin did not verify.");
-            return data;
-        }
-        throw new InvalidOperationException($"{name} is not a ped model.");
+        if (RowOf(original, pso.Blocks[1], name) is not (>= 0 and var at))
+            throw new InvalidOperationException($"{name} is not a ped model.");
+        if (BinaryPrimitives.ReadUInt32LittleEndian(original.AsSpan(at + 8)) == GtaHash.Joaat(owner))
+            return null;
+        var data = (byte[])original.Clone();
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at + 8), GtaHash.Joaat(owner));
+        WriteChecksum(data);
+        if (Gta6Pso.Load(data).ChecksumValid != true)
+            throw new InvalidDataException("The edited metapeds.psin did not verify.");
+        return data;
     }
 
     /// <summary>kitped_definitions.psin with <paramref name="name"/> mapped to <paramref name="donor"/>'s outfit list, its checksum unchanged.</summary>

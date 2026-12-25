@@ -2,7 +2,7 @@
 // arguments as the game's code reads them (game_scarlett_master 930.048.020). An effect lives in a dictionary (.zpt),
 // which has to be asked for from inside a game script: the dictionary is noted among the calling script's resources, and
 // the game crashes (+0x446BBB8) when there is no such script.
-#include "larp_game_commands.h"
+#include "larp_particles.h"
 
 #include <windows.h>
 
@@ -10,8 +10,8 @@
 
 #include "larp_console.h"
 #include "larp_console_text.h"
+#include "larp_game_commands.h"
 #include "larp_names.h"
-#include "larp_natives.h"
 #include "larp_script.h"
 
 namespace
@@ -20,9 +20,9 @@ constexpr uint64_t kGetPlayerPed = 0x2DFE46C8D8A0DAA1ull, kGetEntityCoords = 0x6
     kGetForwardVector = 0xA44F6468DBED263Full, kGetGroundZ = 0xE1CEBD1DD4CBAE05ull, kIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;
 constexpr uint64_t kRequestDictionary = 0x43F2B1700D4DCAC4ull, kHasDictionaryLoaded = 0x6EC70A299A448D0Dull,
     kUseDictionary = 0x3DCB22ED5EF24F80ull;
-// Both (effect, position, rotation, scale, 0, 0, 0, 1, 0). The first gives nothing back, whether it started or not; the
-// second gives the loop's handle, 0 for an effect that ends by itself or isn't in the dictionary.
-constexpr uint64_t kPlayAt = 0xAEF262DAD70A4BA1ull, kLoopAt = 0x98DF1D7AC33CD18Cull;
+// The first two (effect, position, rotation, scale, 0, 0, 0, 1, 0), the others (effect, entity, bone, offset, rotation,
+// scale, 0, 0, 0, 1, 0). Those that play give nothing back, whether it started or not.
+constexpr uint64_t kPlayAt = 0xAEF262DAD70A4BA1ull, kLoopAt = 0x98DF1D7AC33CD18Cull, kPlayOn = 0x57CE79C1E5D77DA6ull, kLoopOn = 0x4F8D9BFB6F7973B3ull;
 constexpr uint64_t kDoesLoopExist = 0x9E1770D5622A500Aull, kStopLoop = 0xF774ECC4DD68F0C5ull;
 
 constexpr unsigned kLoadMs = 10000;
@@ -57,18 +57,15 @@ Vec3 PlaceInFront()
 void StopLoops()
 {
     for (int loop : g_loops)
-        if (Native<bool>(kDoesLoopExist, loop))
-            Native(kStopLoop, loop, 0);
+        StopEffect(loop);
     g_loops.clear();
     g_stops++;
 }
 
 void Start(const Request& request)
 {
-    int effect = static_cast<int>(Joaat(ToUtf8(request.effect)));
-    // Holds for the next start only.
-    Native(kUseDictionary, static_cast<int>(Joaat(ToUtf8(request.dictionary))));
-    int loop = Native<int>(request.loop ? kLoopAt : kPlayAt, effect, PlaceInFront(), Vec3{}, request.scale, 0, 0, 0, 1, 0);
+    int loop = StartEffect(static_cast<int>(Joaat(ToUtf8(request.dictionary))), static_cast<int>(Joaat(ToUtf8(request.effect))), {PlaceInFront(), {}, request.scale},
+        request.loop);
     const wchar_t *dictionary = request.dictionary.c_str(), *name = request.effect.c_str();
     if (!request.loop)
         ConsolePrint(Tone::Good, L"Played %s / %s in front of you.", dictionary, name);
@@ -95,9 +92,7 @@ void Load(const Request& request)
             *state = {true, g_stops};
         else if (request.loop && state->stops != g_stops)
             return true;
-        int dictionary = static_cast<int>(Joaat(ToUtf8(request.dictionary)));
-        Native(kRequestDictionary, dictionary);
-        if (!Native<bool>(kHasDictionaryLoaded, dictionary))
+        if (!EffectsReady(static_cast<int>(Joaat(ToUtf8(request.dictionary)))))
             return false;
         Start(request);
         return true;
@@ -140,14 +135,33 @@ bool Read(const Args& args, Request& request)
     request.effect = args[first + 1];
     if (args.size() == first + 2)
         return true;
-    wchar_t* end = nullptr;
-    request.scale = wcstof(args[first + 2].c_str(), &end);
-    if (*end == 0 && request.scale > 0 && request.scale <= kLargestScale)
+    if (ParseFloat(args[first + 2], request.scale) && request.scale > 0 && request.scale <= kLargestScale)
         return true;
     ConsolePrint(Tone::Error, L"The scale is a number up to %.0f (1 is the effect's own size).", kLargestScale);
     return false;
 }
 } // namespace
+
+bool EffectsReady(int dictionary)
+{
+    Native(kRequestDictionary, dictionary);
+    return Native<bool>(kHasDictionaryLoaded, dictionary);
+}
+
+int StartEffect(int dictionary, int effect, const EffectPlace& place, bool loop)
+{
+    // Holds for the next start only.
+    Native(kUseDictionary, dictionary);
+    if (place.on.Valid())
+        return Native<int>(loop ? kLoopOn : kPlayOn, effect, place.on, place.bone, place.at, place.turn, place.scale, 0, 0, 0, 1, 0);
+    return Native<int>(loop ? kLoopAt : kPlayAt, effect, place.at, place.turn, place.scale, 0, 0, 0, 1, 0);
+}
+
+void StopEffect(int loop)
+{
+    if (Native<bool>(kDoesLoopExist, loop))
+        Native(kStopLoop, loop, 0);
+}
 
 void ParticleCommand(const Args& args)
 {
@@ -156,12 +170,8 @@ void ParticleCommand(const Args& args)
         List(args.size() > 1 ? args[1] : L"");
         return;
     }
-    std::wstring why;
-    if (!GameReady(why))
-    {
-        ConsolePrint(Tone::Error, L"That needs the game, which isn't ready: %s.", why.c_str());
+    if (!GameNow())
         return;
-    }
     if (SameText(args[0], L"stop"))
     {
         PostJob([]

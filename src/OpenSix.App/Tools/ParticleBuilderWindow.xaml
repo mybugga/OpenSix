@@ -2,21 +2,12 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:tools="clr-namespace:OpenSix.App.Tools"
-        Title="Particle Builder" Width="1240" Height="840" MinWidth="980" MinHeight="720"
+        Title="Particle Builder" Width="1240" Height="840" MinWidth="980" MinHeight="560"
         WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
         Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}"
         Loaded="Window_Loaded" Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="ToolStyles.xaml"/>
-            </ResourceDictionary.MergedDictionaries>
-            <Style x:Key="Command" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Setter Property="Height" Value="25"/>
-                <Setter Property="Padding" Value="10,0"/>
-                <Setter Property="Margin" Value="0,0,4,0"/>
-            </Style>
-        </ResourceDictionary>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
     </Window.Resources>
     <DockPanel>
         <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
@@ -25,6 +16,8 @@
                 <Button x:Name="ExportButton" DockPanel.Dock="Left" Content="Save .o6mod..." Height="25" Padding="12,0" IsEnabled="False" Click="Export_Click"
                         ToolTip="Save the effect as a mod package that anyone can install"/>
                 <Button DockPanel.Dock="Right" Content="Close" Width="76" Height="28" Margin="6,0,0,0" Click="Close_Click"/>
+                <Button x:Name="UseButton" DockPanel.Dock="Right" Content="Use in the scene" Height="28" Padding="16,0" FontWeight="Bold" IsEnabled="False" Click="Use_Click"
+                        Visibility="Collapsed" ToolTip="Put the effect as it is now into the Scene Builder's scene, which installs it with its clips"/>
                 <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="Install to mods" Height="28" Padding="16,0"
                         FontWeight="Bold" IsEnabled="False" Click="Install_Click"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
@@ -65,39 +58,15 @@
 
                 <DockPanel Margin="0,0,6,0">
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Section}" Margin="0,0,0,2" Text="Start from one of the game's effects"/>
-                    <TextBox x:Name="EffectFilter" DockPanel.Dock="Top" tools:FieldHint.Text="Search, e.g. smoke, fire, water" Style="{StaticResource Field}" Margin="0,2,0,4"
-                             VerticalContentAlignment="Center" TextChanged="EffectFilter_Changed"/>
-                    <TextBlock x:Name="EffectCount" DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
-                    <ListBox x:Name="Effects" SelectionChanged="Effects_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel ToolTip="{Binding Effect}">
-                                    <TextBlock Text="{Binding Effect}" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding Dictionary}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource AppMutedTextBrush}" FontSize="10"/>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                    <tools:ParticleEffectList x:Name="Effects" Picked="Effects_Picked"/>
                 </DockPanel>
                 <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"/>
 
-                <DockPanel Grid.Column="2">
-                    <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-                        <Button x:Name="PauseButton" DockPanel.Dock="Left" Style="{StaticResource Command}" Width="70" Content="Pause" Click="Pause_Click" ToolTip="Space"/>
-                        <Button DockPanel.Dock="Left" Style="{StaticResource Command}" Content="Play again" Click="PlayAgain_Click" ToolTip="Play the effect from its start (R)"/>
-                        <Button DockPanel.Dock="Left" Style="{StaticResource Command}" Content="Whole effect in view" Click="ResetView_Click"/>
-                        <TextBlock x:Name="PreviewInfo" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource AppMutedTextBrush}"/>
-                    </DockPanel>
-                    <TextBlock x:Name="PreviewNotes" DockPanel.Dock="Bottom" Style="{StaticResource Hint}"/>
-                    <TextBlock DockPanel.Dock="Bottom" Margin="0,6,0,0" FontWeight="Bold" TextWrapping="Wrap" Text="Approximate preview. The game will look different."/>
-                    <Border x:Name="Stage" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}" Background="#24272B" ClipToBounds="True" Cursor="SizeAll"
-                            ToolTip="Drag to look around, wheel to go nearer" ToolTipService.InitialShowDelay="1500"
-                            MouseLeftButtonDown="Stage_MouseDown" MouseMove="Stage_MouseMove" MouseLeftButtonUp="Stage_MouseUp" MouseWheel="Stage_MouseWheel">
-                        <Image x:Name="Picture" Stretch="Uniform"/>
-                    </Border>
-                </DockPanel>
+                <tools:ParticleStage x:Name="Stage" Grid.Column="2"/>
 
-                <DockPanel Grid.Column="3" Margin="12,0,0,0">
+                <!-- As high as there is room, and scrolled where that is too little for it. -->
+                <ScrollViewer Grid.Column="3" Margin="12,0,0,0" VerticalScrollBarVisibility="Auto">
+                <DockPanel Margin="0,0,12,0" Height="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" MinHeight="540">
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Style="{StaticResource Section}" Margin="0,0,0,2" Text="Your effect"/>
                         <Grid>
@@ -164,6 +133,7 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </DockPanel>
+                </ScrollViewer>
             </Grid>
         </DockPanel>
     </DockPanel>

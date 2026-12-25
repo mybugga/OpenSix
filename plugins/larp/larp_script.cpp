@@ -4,7 +4,9 @@
 
 #include <intrin.h>
 
+#include <algorithm>
 #include <atomic>
+#include <utility>
 #include <vector>
 
 #include "MinHook.h"
@@ -71,14 +73,41 @@ void RunJobs()
     g_running->swap(left);
 }
 
+bool InGameImage(const void* address)
+{
+    auto at = static_cast<const uint8_t*>(address);
+    return at >= GameBase() && at < GameBase() + GameSize();
+}
+
+// Whether a native was called by the game's own script code, directly or through other mods' hooks of the same native: each
+// of those mods then has one function on the way. Another mod calling it from its own code (with a script context it
+// borrowed for that call) has none of a running script's state: things built from there (vehicle and ped tasks) came from
+// no script heap, and the game crashed allocating them.
+bool CalledByGame(void* returnAddress)
+{
+    if (InGameImage(returnAddress))
+        return true;
+    void* callers[8];
+    void** end = callers + RtlCaptureStackBackTrace(0, 8, callers, nullptr);
+    void** at = std::find(callers, end, returnAddress);
+    for (void* before = nullptr; at != end && !InGameImage(*at); ++at)
+    {
+        void* module = nullptr;
+        RtlPcToFileHeader(*at, &module);
+        if (!module || module == std::exchange(before, module))
+            return false;
+    }
+    return at != end;
+}
+
 // Once per game frame (once per 15 ms when the update hook couldn't go in), on whichever script thread comes first.
-void Tick()
+void Tick(void* returnAddress)
 {
     if (t_ours || !InGameScript())
         return;
     uint64_t frame = g_frame.load();
     ULONGLONG now = GetTickCount64();
-    if (g_countsFrames ? frame == g_tickedFrame : now - g_tickedAt < 15)
+    if ((g_countsFrames ? frame == g_tickedFrame : now - g_tickedAt < 15) || !CalledByGame(returnAddress))
         return;
     if (g_ticking.exchange(true))
         return;
@@ -94,27 +123,16 @@ void Tick()
     g_ticking = false;
 }
 
-// Whether a native was called by the game's own script code. Another mod calling it from its own thread (with a script
-// context it borrowed for that call) has none of a running script's state: things built from there (vehicle and ped
-// tasks) came from no script heap, and the game crashed allocating them.
-bool CalledByGame(const void* returnAddress)
-{
-    auto at = static_cast<const uint8_t*>(returnAddress);
-    return at >= GameBase() && at < GameBase() + GameSize();
-}
-
 void HookedGetPlayerPed(void* context)
 {
     g_getPlayerPed(context);
-    if (CalledByGame(_ReturnAddress()))
-        Tick();
+    Tick(_ReturnAddress());
 }
 
 void HookedPlayerPedId(void* context)
 {
     g_playerPedId(context);
-    if (CalledByGame(_ReturnAddress()))
-        Tick();
+    Tick(_ReturnAddress());
 }
 
 void HookedUpdateAll(void* threads)

@@ -28,15 +28,29 @@ files inside them: models, textures, animations, audio, text tables and metadata
 folder tree and file list over the game folder, read-only by default, an **Edit mode** for changing archives in place,
 a **mods folder** so the original game files stay untouched, an **ASI manager** and an **`.oiv` package installer**.
 For GTA VI it also comes with the **OpenSix mod loader**, tools that port GTA V vehicles, weapons, clothes, props, peds
-and any 3D model, builders for your own animations and particle effects, animation and sound import, and `.o6mod` files
-to share the result; see [GTA VI modding](#gta-vi-modding).
+and any 3D model, builders for your own scenes and particle effects, animation and sound import, and `.o6mod` files to
+share the result; see [GTA VI modding](#gta-vi-modding).
 
-**New in 0.7.0:** [weapons](#weapons-early), [clothes](#clothes-early), [props](#props-early), the
-[Animation Builder](#animation-builder), the [Particle Builder](#particle-builder),
-[ScriptHookVI scripts](#scripts-for-scripthookvi) and a much better [vehicle porter](#vehicle-porter-beta).
+**New in 0.8.0:** the Animation Builder is now the [Scene Builder](#scene-builder), with several people, vehicles, moving
+props, effects and film cameras. [`.o6mod` packages](#mod-packages-o6mod) carry clothes, props and weapons too, and a
+ported gun can have [a gunshot of your own](#weapons-early).
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.
+
+## Make it with an AI
+
+![Jason climbs a wall: first in the Scene Builder, where an AI makes the scene, then in GTA VI](docs/images/ai-wall-climb.webp)
+
+*"Make Jason climb a wall, and film it with two cameras."* Press **Work with an AI** in the [Scene Builder](#scene-builder)
+or the [Particle Builder](#particle-builder) and paste the copied text to an AI that can run commands on your PC, such as
+Claude Code. It works in your open window: you see each change as it is made, can change things in between, and can undo
+what you don't like. These are recordings of the real windows, with the AI's work sped up, and of the result in the game.
+
+| | |
+|---|---|
+| ![Jason lifts a car: an AI opens its door and trunk in the Scene Builder, then the scene plays in GTA VI](docs/images/ai-car-lift.webp) | ![An AI makes a blue shock wave in the Particle Builder, then it goes off in GTA VI](docs/images/ai-blue-smash.webp) |
+| *"Open the door and the trunk while he lifts the car, and film it from two sides."* | *"Turn the game's punch dust into a big blue shock wave."* |
 
 ## GTA VI modding
 
@@ -71,14 +85,17 @@ any model file: FBX, glTF/GLB, VRM, .blend, OBJ, Collada, USD, 3DS, PLY or STL, 
 matched to GTA V's by its bone names (Mixamo, Unreal, VRoid, Rigify, Daz, Character Creator, Biped, MMD and more); a
 model without one gets a new skeleton with skin weights from the auto-rigger. Ported peds spawn as addon peds.
 
-![A glTF model fitted to GTA VI in the model porter's Advanced Port tab](docs/images/model-porter-gta6.png)
+| | |
+|---|---|
+| ![CJ from San Andreas beside Jason in GTA VI](docs/images/ped-cj-ingame.jpg) | ![Three peds from GTA V mods on a beach in GTA VI](docs/images/peds-ingame.jpg) |
+| CJ beside Jason (ped by EZEKIEL_RN) | Coast guard (Evolution Gaming), state trooper (badass22) and navy officer (Hong Yi Team) |
 
 ### Weapons (early)
 
 **Tools > Port Weapon to GTA VI** takes a GTA V weapon mod as you downloaded it (`.zip`, `.rar`, `.7z`, `dlc.rpf` or a
 folder). Each weapon comes over as a new one with its own name, weapon wheel slot, pictures, damage, range, clip size and
-rate of fire. With GTA V on the same PC it gets its own gunshot too, and mods that replace a GTA V weapon can be ported.
-The preview shows the model step by step as it is made.
+rate of fire. With GTA V on the same PC it gets its own gunshot too, or you give it one of yours (a WAV file). Mods that
+replace a GTA V weapon can be ported as well. The preview shows the model step by step as it is made.
 
 | | |
 |---|---|
@@ -115,13 +132,21 @@ plays on the ped before you install it, and installed clips show in the in-game 
 
 ![GTA V nightclub dances playing on Jason in the animation importer](docs/images/animation-importer-gta6.png)
 
-### Animation Builder
+### Scene Builder
 
-**Tools > Animation Builder for GTA VI** makes an animation of your own: pick a bone of Jason or Lucia, go to a frame, drag
-its rings, and the frames between are filled in. **Work with an AI** lets an AI that can run commands on your PC, such as
-Claude Code, pose with you in the open window. See [the guide](docs/user-guide/cli.md#animation-builder).
+**Tools > Scene Builder for GTA VI** makes animations and whole scenes of your own. Pick a bone of Jason or Lucia, go to a
+frame, drag its rings, and the frames between are filled in. Add up to four people, vehicles, the game's props with
+their moving parts, particle effects and film cameras. Hands and feet hold on to a wall, a steering wheel or each other
+while the rest moves.
 
-![Jason in a flying pose in the Animation Builder](docs/images/animation-builder-gta6.png)
+Start from a walk, a handshake, a drive, a flight, a climb or one of the game's own movements. In the game,
+`animscene <name>` in the console plays the scene, and one `.o6mod` file shares it. Scenes with guns can be made too, but
+nobody has played one in the game yet. See [the guide](docs/user-guide/animations.md).
+
+| | |
+|---|---|
+| ![A propeller plane flown by Jason in a scene in GTA VI](docs/images/scene-plane.webp) | ![A helicopter flown by Jason in a scene in GTA VI](docs/images/scene-helicopter.webp) |
+| A flight: the plane rolls into a turn and out of it | A helicopter with turning rotors, from outside and from the cockpit |
 
 ### Particle Builder
 
@@ -141,12 +166,13 @@ in them playable by name.
 
 ### Mod packages (`.o6mod`)
 
-A whole mod fits in one `.o6mod` file: ped and vehicle packs, replacements of game files, textures, animation
-dictionaries and ASI plugins. Players install it with a double-click or by dropping it on OpenSix. The installer says in
+A whole mod fits in one `.o6mod` file: the peds, vehicles, clothes, props and weapons you ported, your scenes and effects,
+replacements of game files, textures, animation dictionaries and ASI plugins. Players install it with a double-click or by dropping it on OpenSix. The installer says in
 plain words what the package installs, warns when it holds ASI plugins and checks it against the player's game first; a
 failed or cancelled install takes out what it had put in, and **Tools > Installed GTA VI packages** uninstalls it again.
-Packages are made in **Tools > GTA VI package builder**, and the vehicle porter's **Add to package** puts a ported
-vehicle straight into it.
+Packages are made in **Tools > GTA VI package builder**, and **Add to package** in the windows that port vehicles,
+clothes, props and weapons puts the finished port straight into it. Packages with weapons,
+props or scenes need OpenSix 0.8.0.
 
 | | |
 |---|---|
@@ -187,7 +213,7 @@ example script, and `shv` in the console lists, unloads and reloads scripts.
 | Red Dead Redemption 2 | PC | RPF8 | Browse nested archives, search, extract; textures, audio, metadata and YLDB text tables |
 | GTA IV / Episodes from Liberty City | PC | IMG3, RPF2, RPF3 | Browse, search, extract, edit; GXT text, textures, models, animations, collisions, `.oiv` 1.x packages |
 | Max Payne 3 | PC | RPF4 | Browse, search, extract, edit; textures, models, audio, text |
-| GTA VI | Xbox Series | RPF9 | Browse and extract; textures, models, audio, animations and more open in viewers; experimental: mods folder, in-place archive editing, the [GTA VI mod loader and tools](#gta-vi-modding) (vehicle, weapon, clothes, prop, ped and model porters, animation and particle builders, animation and sound import, `.o6mod` packages, in-game console, ScriptHookVI scripts) |
+| GTA VI | Xbox Series | RPF9 | Browse and extract; textures, models, audio, animations and more open in viewers; experimental: mods folder, in-place archive editing, the [GTA VI mod loader and tools](#gta-vi-modding) (vehicle, weapon, clothes, prop, ped and model porters, scene and particle builders, animation and sound import, `.o6mod` packages, in-game console, ScriptHookVI scripts) |
 
 The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and what is still missing for each game.
 
@@ -203,7 +229,7 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
 - **GTA VI modding** (experimental): a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives,
   the OpenSix mod loader for larp and VODKA (in the download and as its own `OpenSix-GTA6-Mod-Loader` zip), porters for
-  GTA V vehicles, weapons, clothes, props, peds and any 3D model, animation and sound import, animation and particle
+  GTA V vehicles, weapons, clothes, props, peds and any 3D model, animation and sound import, scene and particle
   builders, `.o6mod` packages, an in-game console and scripts written for ScriptHookVI. See
   [GTA VI modding](#gta-vi-modding).
 - **Package installer** for `.oiv` packages (format 2.x for GTA V, 1.x for GTA IV, EFLC and Max Payne 3), with

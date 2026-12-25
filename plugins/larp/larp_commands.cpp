@@ -29,6 +29,8 @@ enum class Source
     Keys,
     Weather,
     Animations,
+    Scenes,
+    Walks,
     Sounds,
     Particles,
     OnOff,
@@ -94,8 +96,15 @@ constexpr Command kCommands[] = {
     {L"Player", L"weapon", L"weapon <name|0xhash>", L"gives you a weapon", Source::Weapons, 1, &WeaponCommand},
     {L"Player", L"setmodel", L"setmodel [ped]", L"plays as a ped model; alone, back to your own", Source::Peds, 0, &SetModelCommand},
     {L"Player", L"wear", L"wear <clothes|0xkit> | wear off | wear list", L"puts clothes on you (off: back to what you wore before; list: which clothes you wear)", Source::Clothes, 1, &WearCommand},
-    {L"Testing", L"anim", L"anim <dictionary> <clip> [loop]", L"plays an animation on you", Source::Animations, 2, &AnimCommand},
-    {L"Testing", L"stopanim", L"stopanim", L"stops what you are playing", Source::None, 0, &StopAnimCommand},
+    {L"Testing", L"anim", L"anim <dictionary> <clip> [words]", L"plays an animation on you, the way it was made to be played; or the way these words say: loop, keep (the last pose), "
+        L"walk, arms, rightarm, leftarm, head (only these play, you walk on), untilmove, speed <times>, blend <seconds>, mask <body mask>, flags <play> <task> <limbs> <physics>. "
+        L"on last, on aimed: what you spawned last or aim at plays it, a ped, an object or a vehicle.",
+        Source::Animations, 2, &AnimCommand},
+    {L"Testing", L"animscene", L"animscene <name> [with <ped>] | animscene stop", L"plays an animation of OpenSix's builder with all its peds, vehicles and props; "
+        L"what isn't there is brought and goes again (with: another ped as the second one)", Source::Scenes, 1, &SceneCommand},
+    {L"Testing", L"animwalk", L"animwalk <walk> [run <run>] [idle <idle>] | animwalk off", L"you walk, run and stand with animations of OpenSix's builder, as fast as you go", Source::Walks, 1, &WalkCommand},
+    {L"Testing", L"stopanim", L"stopanim", L"stops what anim, animscene and animwalk started", Source::None, 0, &StopAnimCommand},
+    {L"Models", L"near", L"near [text]", L"the objects, vehicles and peds around you, the nearest first: model, distance and place from you", Source::None, 0, &NearCommand},
     {L"Testing", L"sound", L"sound <event> <soundset>", L"plays a frontend sound", Source::Sounds, 2, &SoundCommand},
     {L"Testing", L"particle", L"particle [loop] <dictionary> <effect> [scale] | particle stop | particle list [text]", L"plays a particle effect in front of you (loop: until particle stop; list: the effects known by name)", Source::Particles, 1, &ParticleCommand},
     {L"Testing", L"seat", L"seat", L"where your body, the seat and the steering wheel are in the vehicle (on foot: from the last one)", Source::None, 0, &SeatCommand},
@@ -288,6 +297,18 @@ std::vector<std::wstring> FilesIn(const std::wstring& folder, const wchar_t* pat
     return files;
 }
 
+// The animations of OpenSix's builder that are installed, by the names they were given there, after `names`.
+std::vector<std::wstring> SceneNames(std::vector<std::wstring> names = {})
+{
+    constexpr std::wstring_view kPrefix = L"builder_", kEnding = L".txt";
+    for (const std::wstring& file : FilesIn(ConsoleGameFolder() + L"\\mods\\opensix\\scenes", L"*.txt"))
+    {
+        std::wstring_view name = std::wstring_view(file).substr(0, file.size() - kEnding.size());
+        names.emplace_back(name.substr(name.starts_with(kPrefix) ? kPrefix.size() : 0));
+    }
+    return names;
+}
+
 void Mods(const Args&)
 {
     std::wstring mods = ConsoleGameFolder() + L"\\mods";
@@ -417,7 +438,11 @@ std::vector<std::wstring> CompletionsFor(const std::vector<std::wstring>& before
     case Source::Animations:
         if (argument == 0)
             return NamesOf(NameKind::Animation);
-        return argument == 1 ? ExtrasOf(NameKind::Animation, before[1]) : std::vector<std::wstring>{L"loop"};
+        return argument == 1 ? ExtrasOf(NameKind::Animation, before[1]) : AnimWords(before.back());
+    case Source::Scenes:
+        return argument == 0 ? SceneNames({L"stop"}) : argument == 1 ? std::vector<std::wstring>{L"with"} : NamesOf(NameKind::Ped);
+    case Source::Walks:
+        return argument % 2 ? std::vector<std::wstring>{L"run", L"idle"} : argument == 0 ? SceneNames({L"off"}) : SceneNames();
     case Source::Sounds:
         if (argument == 0)
             return NamesOf(NameKind::Sound);

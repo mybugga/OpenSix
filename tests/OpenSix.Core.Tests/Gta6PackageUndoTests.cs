@@ -83,11 +83,12 @@ public class Gta6PackageUndoTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.Combine(mods, Gta6ModsPaths.EditData)));
     }
 
-    // An anim.rpf copy with one clip archive stored in it, and that archive's path.
-    string MakeAnim()
+    string MakeAnim() => MakeAnim(Path.Combine(mods, "anim.rpf"));
+
+    /// <summary>Writes an anim.rpf with one clip archive stored in it, and gives that archive's path.</summary>
+    internal static string MakeAnim(string anim)
     {
         byte[] nested = Rpf9ArchiveTests.BuildArchive(2, NestedId, new Rpf9ArchiveTests.Payload(new byte[64], 64, 0));
-        string anim = Path.Combine(mods, "anim.rpf");
         File.WriteAllBytes(anim, Rpf9ArchiveTests.BuildArchive(6, TopId, new Rpf9ArchiveTests.Payload(nested, nested.Length, 0)));
         using var archive = Rpf9Archive.Open(anim, Keys);
         return archive.Entries.Single().Path;

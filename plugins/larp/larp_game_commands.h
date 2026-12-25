@@ -23,6 +23,9 @@ void SetModelCommand(const Args& args);
 void WearCommand(const Args& args);
 void AnimCommand(const Args& args);
 void StopAnimCommand(const Args& args);
+void NearCommand(const Args& args);
+void SceneCommand(const Args& args);
+void WalkCommand(const Args& args);
 void SoundCommand(const Args& args);
 void ParticleCommand(const Args& args);
 void InfoCommand(const Args& args);
@@ -47,6 +50,8 @@ void ForgetOutfit(const Guid& ped);
 void OutfitFrame();
 // Once a frame, before the jobs: ends the effects `particle loop` started when a save is loaded.
 void ParticleFrame();
+// The words that can come after an animation's clip, or after one of these words.
+std::vector<std::wstring> AnimWords(const std::wstring& before);
 // The weather names `weather` knows.
 std::vector<std::wstring> WeatherNames();
 // Per-frame work: god mode kept on, noclip movement.

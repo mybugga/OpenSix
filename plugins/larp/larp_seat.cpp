@@ -155,11 +155,7 @@ bool Measure()
 
 void SeatCommand(const Args&)
 {
-    std::wstring why;
-    if (!GameReady(why))
-    {
-        ConsolePrint(Tone::Error, L"That needs the game, which isn't ready: %s.", why.c_str());
+    if (!GameNow())
         return;
-    }
     PostJob(&Measure);
 }

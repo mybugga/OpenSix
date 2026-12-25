@@ -117,8 +117,16 @@ public sealed partial class CommandLineTests
     [InlineData("gta6 vehicle-port a.rar --dry", null)]
     [InlineData("gta6 object-list --dry", "no option --dry-run")]
     [InlineData("gta6 weapon-port a.rar b.rar --install yes --donor WEAPON_X", null)]
+    [InlineData("gta6 anim-pose a.o6anim fist 20 --bone R_Hand --who ped2", null)]
+    [InlineData("gta6 anim-hold a.o6anim L_Hand --on car --hand grip", null)]
+    [InlineData("gta6 anim-carry a.o6anim ball --on ped1 --hand", "--hand needs a value")]
+    [InlineData("gta6 anim-key a.o6anim R_Finger21 20 --hand grip", "no option --hand")]
     [InlineData("gta6 not-a-command --what x", null)]
     [InlineData("find a.rpf x --limit 3", null)]
+    // Two commands' options that were called the same once, one with a value and one without.
+    [InlineData("gta6 anim-props --with-parts", null)]
+    [InlineData("gta6 kit-albedo-test a b c --parts body=0", null)]
+    [InlineData("gta6 kit-albedo-test a b c --parts", "--parts needs a value")]
     public void OptionsACommandDoesntHaveAreRefused(string line, string? problem)
     {
         if (problem == null)

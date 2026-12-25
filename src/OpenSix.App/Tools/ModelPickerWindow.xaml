@@ -1,0 +1,64 @@
+<Window x:Class="OpenSix.App.Tools.ModelPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:tools="clr-namespace:OpenSix.App.Tools"
+        xmlns:viewers="clr-namespace:OpenSix.App.Viewers"
+        Width="1100" Height="720" MinWidth="820" MinHeight="520"
+        WindowStartupLocation="CenterOwner" FontFamily="Tahoma" FontSize="11" ShowInTaskbar="False"
+        Background="{DynamicResource AppSurfaceBrush}" Foreground="{DynamicResource AppTextBrush}"
+        Loaded="Window_Loaded" Closing="Window_Closing">
+    <Window.Resources>
+        <ResourceDictionary Source="ToolStyles.xaml"/>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Height="44" BorderThickness="0,1,0,0"
+                Background="{DynamicResource DialogFooterBrush}" BorderBrush="{DynamicResource DialogFooterBorderBrush}">
+            <DockPanel Margin="8,0,8,0">
+                <Button DockPanel.Dock="Right" Content="Cancel" Width="76" Height="28" Margin="6,0,0,0" IsCancel="True"/>
+                <Button x:Name="TakeButton" DockPanel.Dock="Right" Content="Take it" Height="28" Padding="22,0" FontWeight="Bold" IsEnabled="False" IsDefault="True" Click="Take_Click"/>
+                <TextBlock x:Name="Status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="400" MinWidth="260"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="*" MinWidth="320"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBox x:Name="WordsBox" DockPanel.Dock="Top" Height="22" VerticalContentAlignment="Center"
+                         tools:FieldHint.Text="Words of its name or kind" TextChanged="Words_Changed"/>
+                <CheckBox x:Name="MovingBox" DockPanel.Dock="Top" Style="{StaticResource Option}" Content="Only those with parts that move by themselves, such as a lid or door" Click="Moving_Click"/>
+                <TextBlock x:Name="FoundText" DockPanel.Dock="Bottom" Margin="0,6,0,0" Foreground="{DynamicResource AppMutedTextBrush}"/>
+                <ListBox x:Name="Models" Margin="0,8,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="Models_SelectionChanged" MouseDoubleClick="Models_MouseDoubleClick">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Margin="8,0,0,0" Text="{Binding Class}" Opacity="0.65"/>
+                                <TextBlock DockPanel.Dock="Right" Margin="8,0,0,0" Text="{Binding Title}"/>
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"/>
+            <DockPanel Grid.Column="2">
+                <DockPanel DockPanel.Dock="Bottom" Height="150" Margin="0,8,0,0">
+                    <TextBlock x:Name="PartsTitle" DockPanel.Dock="Top" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="AxisText" DockPanel.Dock="Bottom" Margin="0,4,0,0" Foreground="{DynamicResource AppMutedTextBrush}"/>
+                    <ListBox x:Name="Parts" Margin="0,6,0,0" DisplayMemberPath="Label" SelectionChanged="Parts_SelectionChanged"/>
+                </DockPanel>
+                <viewers:AnimationTransportBar x:Name="Transport" DockPanel.Dock="Bottom" Visibility="Collapsed"/>
+                <Border BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
+                    <viewers:AnimatedModelViewport x:Name="Preview"/>
+                </Border>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

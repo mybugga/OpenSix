@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using OpenSix.Core.Formats.Gta6;
 
 namespace OpenSix.App.Tools;
@@ -72,10 +74,11 @@ public partial class ParticleBuilderWindow
     // All or none: a list with a mistake in it changes nothing.
     void ShowEdits(IReadOnlyList<Gta6ParticleEdit> edits)
     {
-        var edited = Gta6ParticleEdit.ApplyAll(project, edits, DictionaryOf);
-        if (FollowBox.IsChecked == true)
+        var edited = Gta6ParticleEdit.ApplyAll(project, edits, library.Read);
+        // What the user types or chooses is for the layer that is picked now.
+        if (FollowBox.IsChecked == true && OwnedWindows.Count == 0 && !(Keyboard.FocusedElement is TextBox box && IsTyped(box)))
         {
-            var layers = Gta6ParticleAddon.Layers(Gta6ParticleEdit.FindEffect(DictionaryOf(edited.Dictionary), edited.Effect));
+            var layers = Gta6ParticleAddon.Layers(Gta6ParticleEdit.FindEffect(library.Read(edited.Dictionary), edited.Effect));
             layer = edits[^1].Layer is { } last ? Gta6ParticleEdit.FindLayer(layers, last) : null;
         }
         Edit(edited, "cli");

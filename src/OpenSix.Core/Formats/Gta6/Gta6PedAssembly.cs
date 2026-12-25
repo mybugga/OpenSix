@@ -43,6 +43,8 @@ public sealed class Gta6Ped
     public IReadOnlyList<string> Issues { get; }
     /// <summary>The part drawables as read, which name the textures the install's texture database holds for them.</summary>
     public IReadOnlyList<Gta6Drawable> Sources { get; }
+    /// <summary>How big the game makes the ped: its skeleton and parts are those of the standard body.</summary>
+    public float Size { get; internal init; } = 1;
 }
 
 /// <summary>
@@ -148,11 +150,11 @@ public static class Gta6PedAssembly
     /// </summary>
     public static Gta6Ped LoadDefault(string gameFolder, Rpf9Keys keys, bool female, Gta6BoneNames? names = null, Gta6TextureDatabase? textures = null)
     {
-        string body = female ? Gta6ClipMatch.DefaultFemaleBody : Gta6ClipMatch.DefaultMaleBody;
+        string body = female ? Gta6ClipMatch.DefaultFemaleBody : Gta6ClipMatch.DefaultMaleBody, model = female ? LuciaModel : JasonModel;
         string? failure;
         try
         {
-            var ped = LoadDressed(gameFolder, keys, female ? LuciaModel : JasonModel, body, names: names, textures: textures);
+            var ped = LoadDressed(gameFolder, keys, model, body, names: names, textures: textures);
             if (ped.Drawables.Count > 0)
                 return ped;
             failure = "Its kits dress it in nothing.";
@@ -162,7 +164,8 @@ public static class Gta6PedAssembly
             failure = error.Message;
         }
         var fallback = Load(gameFolder, keys, body, female ? DefaultFemaleParts : DefaultMaleParts, names);
-        return WithIssues(fallback, [$"The default outfit could not be read from the kits: {failure}"]);
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
+        return WithIssues(fallback, [$"The default outfit could not be read from the kits: {failure}"], SizeOf(packs, model));
     }
 
     /// <summary>
@@ -230,7 +233,7 @@ public static class Gta6PedAssembly
             foreach (var (garment, encloses) in garments)
                 masks.AddGarment(garment, encloses);
         }
-        return WithIssues(Assemble(model, skeleton, drawables, names, masks, categories), issues);
+        return WithIssues(Assemble(model, skeleton, drawables, names, masks, categories, SizeOf(packs, model)), issues);
     }
 
     static readonly string[] FaceSuffixes = ["_eyes", "_full"];
@@ -332,6 +335,17 @@ public static class Gta6PedAssembly
         return LoadBody(packs, body);
     }
 
+    /// <summary>Jason's or Lucia's skeleton, as big as the game makes them.</summary>
+    public static Gta6TargetSkeleton LoadPlayerSkeleton(string gameFolder, Rpf9Keys keys, bool female)
+    {
+        using var packs = Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys);
+        return Gta6TargetSkeleton.From(LoadBody(packs, female ? Gta6ClipMatch.DefaultFemaleBody : Gta6ClipMatch.DefaultMaleBody).ToSkeleton())
+            .Sized(SizeOf(packs, female ? LuciaModel : JasonModel));
+    }
+
+    static float SizeOf(Rpf9Archive packs, string model) =>
+        packs.Entries.FirstOrDefault(entry => !entry.IsArchive && entry.NameHash == Rpf9Names.Hash(Gta6AddonPeds.MetapedsPath)) is { } peds ? Gta6AddonPeds.SizeOf(packs.Extract(peds), model) : 1;
+
     /// <summary>
     /// Ped parts whose shader samples a diffuse texture: GTA V-era peds brought into GTA VI whole ("legacy" peds, shader
     /// <c>0x7574B09B</c>), with <c>+hi</c> and <c>+lo</c> variants. Parts converted from GTA V with their own colour textures
@@ -390,9 +404,9 @@ public static class Gta6PedAssembly
             ?? throw new InvalidDataException($"The ped body {body} has no skeleton.");
     }
 
-    static Gta6Ped WithIssues(Gta6Ped ped, IReadOnlyList<string> issues) => issues.Count == 0 ? ped :
+    static Gta6Ped WithIssues(Gta6Ped ped, IReadOnlyList<string> issues, float? size = null) => issues.Count == 0 ? ped :
         new Gta6Ped(ped.Name, ped.Skeleton, ped.ViewSkeleton, ped.Drawables, ped.Parts, ped.BoundBones, ped.ProxyBones,
-            [.. issues, .. ped.Issues], ped.Sources);
+            [.. issues, .. ped.Issues], ped.Sources) { Size = size ?? ped.Size };
 
     /// <summary>
     /// A ped of the given body fragment and parts, read from a GTA VI game folder's <c>packs.rpf</c>, or from the copy at
@@ -584,7 +598,7 @@ public static class Gta6PedAssembly
 
     // As above; body parts (by their kit categories, one per part) lose the triangles the garments' masks hide.
     static Gta6Ped Assemble(string name, Gta6Skeleton skeleton, IEnumerable<Gta6Drawable> parts, Gta6BoneNames? names,
-        Gta6BodyMasks? masks, IReadOnlyList<uint>? categories)
+        Gta6BodyMasks? masks, IReadOnlyList<uint>? categories, float size = 1)
     {
         var view = skeleton.ToSkeleton();
         var segments = BoneSegments(skeleton, view);
@@ -661,7 +675,7 @@ public static class Gta6PedAssembly
         }
         Gta6Fur.ColourFromSkin(partList, drawables);
         return new Gta6Ped(name, skeleton, view, drawables, partList.Select(part => part.Name).ToArray(), bound.Count, proxies.Count, issues,
-            partList);
+            partList) { Size = size };
     }
 
     // A body bone as a line from its joint to its first child's, which the bone moves; garment bones without a known name

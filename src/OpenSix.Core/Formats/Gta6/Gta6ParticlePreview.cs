@@ -8,6 +8,17 @@ namespace OpenSix.Core.Formats.Gta6;
 /// <summary>Where a particle preview is looked at from: a point, the distance to it, and the camera's angles in degrees.</summary>
 public readonly record struct Gta6ParticleView(Vector3 Target, float Distance, float Yaw = 35, float Pitch = 12);
 
+/// <summary>Where and how an effect plays.</summary>
+/// <param name="Place">Where it is and how it is turned at a time, in seconds since it started.</param>
+/// <param name="Scale">How many times larger it is.</param>
+/// <param name="Floor">The height of the ground particles fall on.</param>
+/// <param name="End">When it is stopped, in seconds: it makes no more particles from then on.</param>
+public sealed record Gta6ParticleStage(Func<float, Gta6Placement> Place, float Scale, float Floor, float End)
+{
+    /// <summary>By itself: at the origin, on a floor.</summary>
+    public static readonly Gta6ParticleStage Alone = new(_ => Gta6Placement.None, 1, 0, float.PositiveInfinity);
+}
+
 /// <summary>
 /// An effect played roughly, to see what its settings do: how many particles there are, where they go, how large they are
 /// and their colours. The game's textures, light, wind and models are missing, so it looks different there. The same
@@ -115,29 +126,31 @@ public sealed class Gta6ParticlePreview
     }
 
     readonly Gta6ParticleEffectParts parts;
+    readonly Gta6ParticleStage stage;
     readonly float duration;
+    readonly Lazy<(float Length, Gta6ParticleView View)> measured;
     readonly List<Emitter> emitters = [];
     readonly List<Particle> particles = [];
     int steps;
 
-    public Gta6ParticlePreview(Gta6ParticleEffectParts parts)
+    public Gta6ParticlePreview(Gta6ParticleEffectParts parts, Gta6ParticleStage? stage = null)
     {
-        this.parts = parts;
+        (this.parts, this.stage) = (parts, stage ?? Gta6ParticleStage.Alone);
         var (least, most) = parts.Effect.Duration;
         float middle = (least + most) / 2;
         duration = float.IsFinite(middle) ? Math.Clamp(middle, LeastDuration, MostDuration) : 1;
+        measured = new(() => new Gta6ParticlePreview(parts, stage).Measure());
         Restart();
-        Frame();
     }
 
     /// <summary>It goes on until it is stopped.</summary>
     public bool Loops => parts.Effect.Loops;
 
     /// <summary>How long it plays until its last particle is gone; for one that goes on, how long shows it well.</summary>
-    public float Length { get; private set; }
+    public float Length => measured.Value.Length;
 
     /// <summary>A view with the whole effect in it.</summary>
-    public Gta6ParticleView View { get; private set; }
+    public Gta6ParticleView View => measured.Value.View;
 
     public float Time => steps * Step;
 
@@ -185,13 +198,16 @@ public sealed class Gta6ParticlePreview
     void Advance()
     {
         float time = Time;
-        if (Loops || time < duration)
+        if (time < stage.End && (Loops || time < duration))
+        {
+            var place = stage.Place(time);
             foreach (var emitter in emitters)
-                Emit(emitter, time % duration / duration);
+                Emit(emitter, time % duration / duration, place);
+        }
         for (int i = particles.Count - 1; i >= 0; i--)
         {
             var particle = particles[i];
-            if (Move(ref particle))
+            if (Move(ref particle, stage.Floor))
                 particles[i] = particle;
             else
             {
@@ -202,7 +218,7 @@ public sealed class Gta6ParticlePreview
         steps++;
     }
 
-    void Emit(Emitter emitter, float time)
+    void Emit(Emitter emitter, float time, Gta6Placement place)
     {
         float rate = emitter.Pick(emitter.Rate, time, 0);
         if (!(rate > 0))
@@ -215,11 +231,11 @@ public sealed class Gta6ParticlePreview
             var particle = new Particle
             {
                 From = emitter,
-                Position = from,
-                Velocity = (to - from) * emitter.Pick(emitter.Speed, time, 1),
+                Position = place.Apply(from * stage.Scale),
+                Velocity = Vector3.Transform((to - from) * emitter.Pick(emitter.Speed, time, 1) * stage.Scale, place.Turn),
                 Life = emitter.Pick(emitter.Life, time, 1),
                 Mix = emitter.Random.NextSingle(),
-                Size = emitter.Pick(emitter.SizeScale, time, 100) * Percent,
+                Size = emitter.Pick(emitter.SizeScale, time, 100) * Percent * stage.Scale,
                 Pull = emitter.Pick(emitter.PullScale, time, 100) * Percent,
                 Drag = emitter.Pick(emitter.DragScale, time, 100) * Percent,
             };
@@ -229,7 +245,7 @@ public sealed class Gta6ParticlePreview
     }
 
     // False when its life is over.
-    static bool Move(ref Particle particle)
+    static bool Move(ref Particle particle, float floor)
     {
         const float Bounce = 0.3f, Slide = 0.6f;
         particle.Age += Step;
@@ -240,19 +256,19 @@ public sealed class Gta6ParticlePreview
         particle.Velocity += pull * Step;
         particle.Velocity *= new Vector3(MathF.Exp(-drag.X * Step), MathF.Exp(-drag.Y * Step), MathF.Exp(-drag.Z * Step));
         particle.Position += particle.Velocity * Step;
-        if (particle.From.Lands && particle.Position.Z < 0 && particle.Velocity.Z < 0)
+        if (particle.From.Lands && particle.Position.Z < floor && particle.Velocity.Z < 0)
         {
-            particle.Position.Z = 0;
+            particle.Position.Z = floor;
             particle.Velocity = new Vector3(particle.Velocity.X * Slide, particle.Velocity.Y * Slide, -particle.Velocity.Z * Bounce);
         }
         return float.IsFinite(particle.Position.LengthSquared());
     }
 
     // Plays it once, to know how long it is and how far it goes.
-    void Frame()
+    (float Length, Gta6ParticleView View) Measure()
     {
         const int Every = 4, MostPoints = 200_000;
-        const float Left = 0.02f, FieldAngle = 25, Room = 1.2f, Nearest = 1.2f;
+        const float Left = 0.02f, Room = 1.2f, Nearest = 1.2f;
         float longest = Loops ? LoopShown : LongestPlay;
         var seen = new List<(Vector3 At, float Reach)> { (Vector3.Zero, 0.01f) };
         while (Time < longest && (Time < duration || particles.Count > 0))
@@ -261,7 +277,7 @@ public sealed class Gta6ParticlePreview
             if (steps % Every == 0 && seen.Count < MostPoints)
                 seen.AddRange(particles.Where(particle => !particle.From.Marks).Select(particle => (particle.Position, SizeOf(particle) / 2)));
         }
-        Length = Loops ? LoopShown : Math.Max(Time, Step);
+        float length = Loops ? LoopShown : Math.Max(Time, Step);
         var low = Vector3.Zero;
         var high = Vector3.Zero;
         // Large particles count for more: a few grains that fall for seconds don't make the rest tiny.
@@ -283,8 +299,7 @@ public sealed class Gta6ParticlePreview
         // Grains that fall past where the ground would be are not followed.
         low.Z = Math.Max(low.Z, -Math.Max(high.Z, Math.Max(high.X - low.X, high.Y - low.Y)));
         float half = (high - low).Length() / 2;
-        View = new Gta6ParticleView((low + high) / 2, Math.Max(Nearest, half * Room / MathF.Tan(FieldAngle * Degree)));
-        Restart();
+        return (length, new Gta6ParticleView((low + high) / 2, Math.Max(Nearest, half * Room / MathF.Tan(Gta6PictureCamera.FieldAngle * Degree))));
     }
 
     // ------------------------------------------------------------------ values
@@ -326,48 +341,25 @@ public sealed class Gta6ParticlePreview
 
     readonly record struct Disc(float X, float Y, float Radius, float Depth, Vector3 Colour, float Alpha, bool Glows);
 
-    /// <summary>The view's directions and scale on a picture of a size.</summary>
-    readonly struct Camera
-    {
-        const float FieldAngle = 25, Near = 0.05f;
-        readonly Vector3 eye, right, up, forward;
-        readonly float scale, middleX, middleY;
-
-        public Camera(Gta6ParticleView view, int width, int height)
-        {
-            float yaw = view.Yaw * Degree, pitch = view.Pitch * Degree;
-            forward = new Vector3(-MathF.Sin(yaw) * MathF.Cos(pitch), MathF.Cos(yaw) * MathF.Cos(pitch), -MathF.Sin(pitch));
-            right = new Vector3(MathF.Cos(yaw), MathF.Sin(yaw), 0);
-            up = Vector3.Cross(right, forward);
-            eye = view.Target - forward * view.Distance;
-            scale = Math.Min(width, height) / 2f / MathF.Tan(FieldAngle * Degree);
-            (middleX, middleY) = (width / 2f, height / 2f);
-        }
-
-        /// <summary>Where a point is on the picture and how many pixels a metre is there; false behind the camera.</summary>
-        public bool Project(Vector3 point, out Vector2 at, out float metre, out float depth)
-        {
-            var from = point - eye;
-            depth = Vector3.Dot(from, forward);
-            metre = scale / Math.Max(depth, Near);
-            at = new Vector2(middleX + Vector3.Dot(from, right) * metre, middleY - Vector3.Dot(from, up) * metre);
-            return depth > Near;
-        }
-    }
-
     /// <summary>Draws the effect as it is now, as soft round particles over a floor with a line each metre.</summary>
     /// <param name="pixels">The picture's pixels (BGRA), row by row.</param>
     public void Draw(uint[] pixels, int width, int height, Gta6ParticleView view)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, width * height);
+        var camera = Gta6PictureCamera.Of(view, width, height);
+        Array.Fill(pixels, Background, 0, width * height);
+        DrawFloor(pixels, width, height, camera);
+        Draw(pixels, width, height, camera);
+    }
+
+    /// <summary>Draws the particles over a picture that is there. Where it is see-through its colours are multiplied by how solid they are.</summary>
+    /// <param name="depths">How far what the picture shows is along the camera's way: particles behind that aren't seen.</param>
+    public void Draw(uint[] pixels, int width, int height, Gta6PictureCamera camera, float[]? depths = null)
     {
         // A texture covers a part of its particle only: without this, many of them would be one solid ball.
         const float Covered = 0.6f, CoveredByGlow = 0.35f;
         const float SmallestShown = 0.4f, FaintestShown = 0.004f, LeastRadius = 0.8f, Small = 3;
         const int BandHeight = 16;
-        ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, width * height);
-        var camera = new Camera(view, width, height);
-        Array.Fill(pixels, Background, 0, width * height);
-        DrawFloor(pixels, width, height, camera);
-
         var discs = new List<Disc>(particles.Count);
         foreach (var particle in particles)
         {
@@ -390,13 +382,13 @@ public sealed class Gta6ParticlePreview
         {
             int top = band * BandHeight, end = Math.Min(height, top + BandHeight);
             foreach (var disc in discs)
-                DrawDisc(pixels, width, top, end, disc);
+                DrawDisc(pixels, depths, width, top, end, disc);
         });
     }
 
     // Compiled at its best at once: the preview would stutter for its first seconds.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    static void DrawDisc(uint[] pixels, int width, int top, int end, in Disc disc)
+    static void DrawDisc(uint[] pixels, float[]? depths, int width, int top, int end, in Disc disc)
     {
         int first = Math.Max(top, (int)(disc.Y - disc.Radius)), last = Math.Min(end - 1, (int)(disc.Y + disc.Radius));
         int left = Math.Max(0, (int)(disc.X - disc.Radius)), right = Math.Min(width - 1, (int)(disc.X + disc.Radius));
@@ -408,11 +400,14 @@ public sealed class Gta6ParticlePreview
             for (int x = left; x <= right; x++)
             {
                 float across = x + 0.5f - disc.X, inside = 1 - (across * across + down * down) * part;
-                if (inside <= 0)
+                if (inside <= 0 || depths != null && depths[y * width + x] < disc.Depth)
                     continue;
                 float alpha = disc.Alpha * inside * inside;
                 uint under = pixels[y * width + x];
-                pixels[y * width + x] = 0xFF000000 | Mixed(under >> 16 & 0xFF, disc.Colour.X) << 16 | Mixed(under >> 8 & 0xFF, disc.Colour.Y) << 8 | Mixed(under & 0xFF, disc.Colour.Z);
+                // Light makes nothing more solid. (Rounded: what is solid has to stay so.)
+                uint solid = glows ? under >> 24 : (uint)((under >> 24) * (1 - alpha) + 255 * alpha + 0.5f);
+                pixels[y * width + x] = solid << 24 | Mixed(under >> 16 & 0xFF, disc.Colour.X) << 16 |
+                    Mixed(under >> 8 & 0xFF, disc.Colour.Y) << 8 | Mixed(under & 0xFF, disc.Colour.Z);
                 // Light adds up, but never past white.
                 uint Mixed(uint below, float above) => (uint)(glows ? below + (255 - below) * above / 255 * alpha : below * (1 - alpha) + above * alpha);
             }
@@ -420,7 +415,7 @@ public sealed class Gta6ParticlePreview
     }
 
     // A line each metre (each ten when it is seen from far), and a post as tall as a person to compare sizes with.
-    static void DrawFloor(uint[] pixels, int width, int height, in Camera camera)
+    static void DrawFloor(uint[] pixels, int width, int height, in Gta6PictureCamera camera)
     {
         const int Lines = 10;
         const float PersonHeight = 1.8f, LeastGap = 12;
@@ -436,7 +431,7 @@ public sealed class Gta6ParticlePreview
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    static void Line(uint[] pixels, int width, int height, in Camera camera, Vector3 from, Vector3 to, uint colour)
+    static void Line(uint[] pixels, int width, int height, in Gta6PictureCamera camera, Vector3 from, Vector3 to, uint colour)
     {
         const int Parts = 40;
         bool started = camera.Project(from, out var last, out _, out _);

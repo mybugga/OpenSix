@@ -48,6 +48,14 @@ public static class Gta6ParticleInstaller
         RequireNewName(particles, dictionary);
     }
 
+    /// <summary>The addon dictionary of a project, whose name must be new to the game.</summary>
+    public static Gta6BuiltParticles Build(string gameFolder, Rpf9Keys keys, Gta6ParticleProject project)
+    {
+        RequireNewName(gameFolder, keys, project.Name);
+        var (data, flags) = Extract(gameFolder, keys, project.Dictionary);
+        return project.Build(data, flags);
+    }
+
     static void RequireNewName(Rpf9Archive particles, string dictionary)
     {
         ulong hash = Rpf9Names.Hash(dictionary);
@@ -120,21 +128,6 @@ public static class Gta6ParticleInstaller
         return File.Exists(path)
             ? [.. Entries(JsonNode.Parse(File.ReadAllText(path))).Select(entry => new Installed(Text(entry, "dictionary"), Text(entry, "effect"), Text(entry, "label")))]
             : [];
-    }
-
-    /// <summary>
-    /// Has the in-game console know the game's effects by name (<c>particle list</c>, Tab), with the other names its
-    /// <c>names.txt</c> has.
-    /// </summary>
-    public static void WriteConsoleNames(string modsFolder, IEnumerable<Gta6ParticleEffects> dictionaries)
-    {
-        const string kind = "particle ";
-        string path = Path.Combine(modsFolder, Gta6ModsPaths.Console, "names.txt");
-        var lines = File.Exists(path) ? File.ReadAllLines(path).Where(line => !line.StartsWith(kind, StringComparison.OrdinalIgnoreCase)) : [];
-        var effects = dictionaries.SelectMany(dictionary => dictionary.EffectRules.Select(rule => $"{kind}{dictionary.Name} {rule.Name}"));
-        string[] all = [.. lines, .. effects.Order(StringComparer.Ordinal)];
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllLines(path, all);
     }
 
     // The dictionary's name must be new, and the plugin's table must have room for it.

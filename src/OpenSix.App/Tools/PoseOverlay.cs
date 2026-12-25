@@ -11,7 +11,8 @@ namespace OpenSix.App.Tools;
 
 /// <summary>
 /// A posed skeleton drawn over a viewport: a dot for each bone to pick it by, and around the picked one a ring to drag for
-/// each axis it turns about (for the root also an arrow for each way it moves). Elsewhere the mouse goes to the viewport.
+/// each axis it turns about, and for one that can be put somewhere (the root, a hand or foot, an object or a part of it) an arrow
+/// for each way it moves. Elsewhere the mouse goes to the viewport.
 /// </summary>
 sealed class PoseOverlay : FrameworkElement
 {
@@ -20,10 +21,11 @@ sealed class PoseOverlay : FrameworkElement
 
     static readonly Vector3[] Axes = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
     static readonly Brush[] AxisBrushes = [Frozen(0xFFF05050), Frozen(0xFF62C860), Frozen(0xFF5A96FF)];
-    static readonly Brush BoneBrush = Frozen(0xFFE8EDF2), SelectedBrush = Frozen(0xFFFFC83C), HoverBrush = Frozen(0xFFFFFFFF), Outline = Frozen(0xC0202428);
+    static readonly Brush HoverBrush = Frozen(0xFFFFFFFF), Outline = Frozen(0xC0202428);
+    internal static readonly Brush BoneBrush = Frozen(0xFFE8EDF2), SelectedBrush = Frozen(0xFFFFC83C);
     static readonly Pen LinkPen = FrozenPen(Frozen(0x90E8EDF2), 1.2), OutlinePen = FrozenPen(Outline, 1);
 
-    // A drag handle: a ring about one of the bone's axes, or an arrow along one of the model's.
+    // A drag handle: a ring about one of the bone's axes, or an arrow along one of the space's it moves in.
     readonly record struct Handle(bool Moves, int Axis);
 
     PerspectiveCamera? camera;
@@ -31,6 +33,8 @@ sealed class PoseOverlay : FrameworkElement
     Gta6TargetSkeleton? skeleton;
     Quaternion[] rotation = [];
     Vector3[] position = [];
+    Func<string, bool> shows = Gta6ScenePed.IsPosable, moves = _ => false;
+    Quaternion space = Quaternion.Identity;
     int selected = -1, hoveredBone = -1;
     Handle? hovered, dragged;
     Point dragStart;
@@ -48,7 +52,7 @@ sealed class PoseOverlay : FrameworkElement
     public event Action<string>? BonePicked;
     public event Action? DragStarted;
 
-    /// <summary>The picked bone was turned about one of its axes, or moved along one of the model's: radians or metres since the drag started.</summary>
+    /// <summary>The picked bone was turned about one of its axes, or moved along one of its space's: radians or metres since the drag started.</summary>
     public event Action<Vector3, float>? Turned, Moved;
 
     /// <summary>Draws over a viewport as its camera sees; the wheel zooms it over the handles too.</summary>
@@ -59,17 +63,17 @@ sealed class PoseOverlay : FrameworkElement
         camera.Changed += (_, _) => InvalidateVisual();
     }
 
-    public void SetPose(Gta6TargetSkeleton shown, Quaternion[] worldRotation, Vector3[] worldPosition)
+    /// <param name="picked">The bone with the handles.</param>
+    /// <param name="showsBone">Which bones are drawn and can be picked.</param>
+    /// <param name="movesBone">Which bones have arrows to move them by.</param>
+    /// <param name="moveSpace">How the space they move in is turned.</param>
+    public void SetPose(Gta6TargetSkeleton shown, Quaternion[] worldRotation, Vector3[] worldPosition, string? picked, Func<string, bool> showsBone, Func<string, bool> movesBone, Quaternion moveSpace)
     {
+        (shows, moves, space) = (showsBone, movesBone, moveSpace);
         skeleton = shown;
         rotation = worldRotation;
         position = worldPosition;
-        InvalidateVisual();
-    }
-
-    public void Select(string? bone)
-    {
-        selected = skeleton == null || bone == null ? -1 : Array.IndexOf(skeleton.Bones, bone);
+        selected = picked == null ? -1 : Array.IndexOf(shown.Bones, picked);
         InvalidateVisual();
     }
 
@@ -78,20 +82,9 @@ sealed class PoseOverlay : FrameworkElement
     // Where a point is on screen and how many pixels a metre is there; null behind the camera.
     (Point Screen, double Scale)? Project(Vector3 point)
     {
-        if (camera == null || ActualWidth <= 0)
+        if (camera == null || ActualWidth <= 0 || !camera.On(ActualWidth, ActualHeight).Project(point, out var at, out float metre, out _))
             return null;
-        var forward = camera.LookDirection;
-        forward.Normalize();
-        var right = Vector3D.CrossProduct(forward, camera.UpDirection);
-        right.Normalize();
-        var up = Vector3D.CrossProduct(right, forward);
-        var offset = new Point3D(point.X, point.Y, point.Z) - camera.Position;
-        double depth = Vector3D.DotProduct(offset, forward);
-        if (depth < camera.NearPlaneDistance)
-            return null;
-        // The field of view is the horizontal one.
-        double scale = ActualWidth / 2 / Math.Tan(camera.FieldOfView * Math.PI / 360) / depth;
-        return (new Point(ActualWidth / 2 + Vector3D.DotProduct(offset, right) * scale, ActualHeight / 2 - Vector3D.DotProduct(offset, up) * scale), scale);
+        return (new Point(at.X, at.Y), metre);
     }
 
     bool HasHandles => selected >= 0 && selected < position.Length;
@@ -100,7 +93,7 @@ sealed class PoseOverlay : FrameworkElement
     {
         for (int axis = 0; axis < 3; axis++)
             yield return new Handle(false, axis);
-        if (selected == skeleton!.Root)
+        if (moves(skeleton!.Bones[selected]))
             for (int axis = 0; axis < 3; axis++)
                 yield return new Handle(true, axis);
     }
@@ -113,8 +106,8 @@ sealed class PoseOverlay : FrameworkElement
             return [];
         if (handle.Moves)
         {
-            var end = Axes[handle.Axis] * (float)(ArrowLength / at.Scale);
-            return [(center, Axes[handle.Axis]), (center + end, Axes[handle.Axis])];
+            var way = Vector3.Transform(Axes[handle.Axis], space);
+            return [(center, way), (center + way * (float)(ArrowLength / at.Scale), way)];
         }
         float radius = (float)(RingRadius / at.Scale);
         var u = Vector3.Transform(Axes[(handle.Axis + 1) % 3], rotation[selected]) * radius;
@@ -134,15 +127,16 @@ sealed class PoseOverlay : FrameworkElement
     {
         if (skeleton == null)
             return (null, -1);
+        var dots = Enumerable.Range(0, position.Length).Where(i => shows(skeleton.Bones[i])).Select(i => (Bone: i, At: Project(position[i])?.Screen)).Where(dot => dot.At != null)
+            .Select(dot => (dot.Bone, At: dot.At!.Value, Distance: (dot.At.Value - mouse).Length)).Where(dot => dot.Distance < BoneReach).ToArray();
         int bone = -1;
         double nearest = BoneReach;
-        for (int i = 0; i < position.Length; i++)
+        if (dots.Length > 0)
         {
-            if (!Gta6AnimationProject.IsPosable(skeleton.Bones[i]) || Project(position[i]) is not { } at)
-                continue;
-            double distance = (at.Screen - mouse).Length;
-            if (distance < nearest)
-                (nearest, bone) = (distance, i);
+            var under = dots.MinBy(dot => dot.Distance);
+            // Of several in one place, such as an object and the door it is, each click picks the next.
+            var same = dots.Where(dot => (dot.At - under.At).Length < 1).ToArray();
+            (bone, _, nearest) = same[(Array.FindIndex(same, dot => dot.Bone == selected) + 1) % same.Length];
         }
         // A dot right under the mouse wins over the handles of the bone picked before.
         if (bone >= 0 && bone != selected && nearest < BoneReach / 2)
@@ -259,7 +253,7 @@ sealed class PoseOverlay : FrameworkElement
     {
         if (skeleton == null)
             return;
-        var screen = position.Select((point, i) => Gta6AnimationProject.IsPosable(skeleton.Bones[i]) ? Project(point)?.Screen : null).ToArray();
+        var screen = position.Select((point, i) => shows(skeleton.Bones[i]) ? Project(point)?.Screen : null).ToArray();
         for (int i = 0; i < screen.Length; i++)
             if (screen[i] is { } at && skeleton.Parents[i] is >= 0 and var parent && screen[parent] is { } from)
                 drawing.DrawLine(LinkPen, from, at);
@@ -273,7 +267,7 @@ sealed class PoseOverlay : FrameworkElement
             foreach (var handle in Handles())
                 DrawHandle(drawing, handle);
         if (hoveredBone >= 0 && hoveredBone < screen.Length && screen[hoveredBone] is { } label)
-            DrawLabel(drawing, label, BoneLabel(skeleton.Bones[hoveredBone]));
+            DrawLabel(this, drawing, new Point(label.X + 10, label.Y - 4), BoneLabel(skeleton.Bones[hoveredBone]));
     }
 
     void DrawHandle(DrawingContext drawing, Handle handle)
@@ -294,28 +288,35 @@ sealed class PoseOverlay : FrameworkElement
             drawing.DrawEllipse(brush, OutlinePen, points[^1], 5, 5);
     }
 
-    void DrawLabel(DrawingContext drawing, Point at, string name)
+    /// <summary>A text on a dark ground; its lower left corner is at a point of what it is drawn on.</summary>
+    internal static void DrawLabel(Visual on, DrawingContext drawing, Point at, string text)
     {
-        var text = new FormattedText(name, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, HoverBrush,
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        var place = new Point(at.X + 10, at.Y - text.Height - 4);
-        drawing.DrawRectangle(Outline, null, new Rect(place.X - 4, place.Y - 2, text.Width + 8, text.Height + 4));
-        drawing.DrawText(text, place);
+        var shown = new FormattedText(text, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, HoverBrush,
+            VisualTreeHelper.GetDpi(on).PixelsPerDip);
+        var place = new Point(at.X, at.Y - shown.Height);
+        drawing.DrawRectangle(Outline, null, new Rect(place.X - 4, place.Y - 2, shown.Width + 8, shown.Height + 4));
+        drawing.DrawText(shown, place);
     }
 
     static bool IsFinger(string bone) => bone.Contains("Finger", StringComparison.Ordinal);
 
-    /// <summary>A bone's name as shown: without the prefix every one of them has.</summary>
-    internal static string BoneLabel(string bone) => bone.StartsWith("SKEL_", StringComparison.Ordinal) ? bone[5..].Replace('_', ' ') : bone;
+    /// <summary>The name of a bone, an object's part or what a camera has keys for, as shown: without the prefix every bone of a ped has.</summary>
+    internal static string BoneLabel(string bone) => bone switch
+    {
+        Gta6SceneObject.Track => "Place",
+        Gta6SceneObject.Shot => "Shots",
+        Gta6SceneCamera.Zoom => "Field of view",
+        _ => Gta6AnimationEdit.ShortName(bone).Replace('_', ' '),
+    };
 
-    static SolidColorBrush Frozen(uint argb)
+    internal static SolidColorBrush Frozen(uint argb)
     {
         var brush = new SolidColorBrush(Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
         brush.Freeze();
         return brush;
     }
 
-    static Pen FrozenPen(Brush brush, double width)
+    internal static Pen FrozenPen(Brush brush, double width)
     {
         var pen = new Pen(brush, width);
         pen.Freeze();

@@ -51,6 +51,11 @@ public sealed class Gta6WeaponAddon
     /// kept under the mods folder; null when it sounds like its donor.
     /// </summary>
     public string? Sound { get; set; }
+    /// <summary>
+    /// Whether its pack brings a gunshot (<see cref="Gta6WeaponSounds.ShotFile"/>): one given for it when it was packed, as GTA V's
+    /// can't be shared. Its bank is built from that when the pack is installed.
+    /// </summary>
+    public bool OwnShot { get; set; }
     /// <summary>Whether it has pictures of its own (<see cref="Gta6WeaponPictures"/>), drawn when it is installed and kept beside its model; else it shows its donor's.</summary>
     public bool Pictures { get; set; }
 
@@ -97,7 +102,7 @@ public sealed class Gta6WeaponAddonState
 /// kept in the mods folder: added to a mods copy of a small texture database, and named by its catalog item.</item>
 /// </list>
 /// </summary>
-public static class Gta6WeaponPort
+public static partial class Gta6WeaponPort
 {
     public const string StateFile = Gta6ModsPaths.WeaponState;
     public const string OwnerPrefix = "weapon:";
@@ -148,17 +153,31 @@ public static class Gta6WeaponPort
     /// of its group unless <paramref name="donor"/> names one, then rebuilds all addon weapons once. With
     /// <paramref name="gtavFolder"/> (a GTA V installation) each gets the gunshot its mod gives it, and the parts it comes
     /// with that are GTA V's own; a replace mod, which has only models, gives the GTA V weapons they are for. With
-    /// <paramref name="buildOnly"/> their models, pictures and gunshots are only made, in that folder.
+    /// <paramref name="shot"/> (a WAV file) that is their gunshot instead, in a pack too. With
+    /// <paramref name="buildOnly"/> their models, pictures and gunshots are only made, in that folder; with
+    /// <paramref name="pack"/> only a pack of them to share (<see cref="Gta6WeaponPack"/>), without the gunshots and parts that
+    /// are GTA V's own.
     /// </summary>
     public static IReadOnlyList<string> Install(IReadOnlyList<string> sources, string gameFolder, string modsFolder, Rpf9Keys keys, GtaVKeys? gtavKeys = null,
-        string? donor = null, string? only = null, string? gtavFolder = null, string? buildOnly = null, Action<Gta6PortStage>? watch = null)
+        string? donor = null, string? only = null, string? gtavFolder = null, string? buildOnly = null, Action<Gta6PortStage>? watch = null, string? pack = null,
+        string? shot = null)
     {
+        if (pack != null)
+            return MakePack(pack, folder => Port(sources, gameFolder, modsFolder, keys, gtavKeys, donor, only, gtavFolder, folder, watch, new(), sharing: true, shot));
+        return Port(sources, gameFolder, modsFolder, keys, gtavKeys, donor, only, gtavFolder, buildOnly, watch, Load(modsFolder), sharing: false, shot).Log;
+    }
+
+    // What is GTA V's own (parts, gunshots) is left out of weapons for `sharing`.
+    static (IReadOnlyList<string> Log, IReadOnlyList<Gta6WeaponAddon> Added) Port(IReadOnlyList<string> sources, string gameFolder, string modsFolder, Rpf9Keys keys, GtaVKeys? gtavKeys,
+        string? donor, string? only, string? gtavFolder, string? buildOnly, Action<Gta6PortStage>? watch, Gta6WeaponAddonState state, bool sharing, string? shot)
+    {
+        var ownShot = shot == null ? null : Gta6WeaponSounds.OwnShot(File.ReadAllBytes(shot));
         if (buildOnly == null)
             Gta6ModsLayout.Prepare(modsFolder);
         string built = buildOnly ?? modsFolder;
         var log = new List<string>();
         var told = watch == null ? null : new Gta6PortWatch(watch, log);
-        var state = Load(modsFolder);
+        string? partsFolder = sharing ? null : gtavFolder;
         var mods = new List<(string Source, IReadOnlyDictionary<string, byte[]> Files, List<(Gta6WeaponAddon Addon, Gta6WeaponSourceWeapon Weapon)> Added)>();
         var usual = new Lazy<IReadOnlyDictionary<string, float>?>(() => gtavFolder == null ? null : Gta6WeaponSource.UsualSpreads(gtavFolder, gtavKeys));
         foreach (string source in sources)
@@ -166,11 +185,10 @@ public static class Gta6WeaponPort
             var models = Gta6WeaponSource.ModelFiles(source, gtavKeys);
             var weapons = WeaponsOf(source, models, gtavFolder, gtavKeys, log)
                 .Where(w => only == null || string.Equals(w.Name, only, StringComparison.OrdinalIgnoreCase)).Select(w => WithSpread(w, usual, log)).ToList();
-            var files = WithGameParts(models, weapons, gtavFolder, gtavKeys, log);
+            var files = WithGameParts(models, weapons, partsFolder, gtavKeys, log);
             mods.Add((source, files, AddWeapons(source, weapons, files, state, donor, only, log)));
         }
-        bool sounding = state.Weapons.Any(w => w.Sound != null) || (gtavFolder != null && mods.Any(mod => mod.Added.Any(a => a.Weapon.Audio != null)));
-        string[] archives = ["packs.rpf", "data.rpf", Gta6ItemCatalog.Archive, .. sounding ? ["audio.rpf"] : Array.Empty<string>()];
+        var archives = Archives(state.Weapons.Any(w => w.Sound != null) || ownShot != null || (partsFolder != null && mods.Any(mod => mod.Added.Any(a => a.Weapon.Audio != null))));
         if (buildOnly == null)
             Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, archives);
         var stock = new Gta6StockWeapons(gameFolder, keys);
@@ -179,17 +197,26 @@ public static class Gta6WeaponPort
         foreach (var (source, files, added) in mods)
         {
             foreach (var (addon, weapon) in added.Where(a => a.Addon.Model != null))
-                if (BuildModel(addon, addon.Model!, weapon.Parts, files, gtavFolder, stock, gameFolder, built, keys, log, told) is { } pieces)
+                if (BuildModel(addon, addon.Model!, weapon.Parts, files, partsFolder, stock, gameFolder, built, keys, log, told, sharing) is { } pieces)
                     drawn.Add((addon, pieces));
-            BuildSounds(added, source, gtavFolder, gtavKeys, gameFolder, built, keys, log);
+            if (ownShot != null)
+                GiveShot([.. added.Select(a => a.Addon)], ownShot, sharing, gameFolder, built, keys, log);
+            else if (sharing)
+                log.AddRange(added.Where(a => a.Weapon.Audio != null).Select(a => $"{a.Addon.Name}: its gunshot is GTA V's own, which a pack can't share: with the pack it sounds like {a.Addon.Donor}."));
+            else
+                BuildSounds(added, source, gtavFolder, gtavKeys, gameFolder, built, keys, log);
         }
         BuildPictures(drawn, originals, gameFolder, built, keys, log);
+        var ported = mods.SelectMany(mod => mod.Added.Select(a => a.Addon)).ToList();
         if (buildOnly != null)
-            return [.. log, Gta6ModsWriter.Plan(gameFolder, modsFolder, archives)];
+            return ([.. log, Gta6ModsWriter.Plan(gameFolder, modsFolder, archives)], ported);
         log.AddRange(Rebuild(stock, gameFolder, modsFolder, keys, state));
         Save(modsFolder, state);
-        return log;
+        return (log, ported);
     }
+
+    /// <summary>The game's archives that installed weapons change, with gunshots of their own or without.</summary>
+    internal static string[] Archives(bool sounding) => ["packs.rpf", "data.rpf", Gta6ItemCatalog.Archive, .. sounding ? ["audio.rpf"] : Array.Empty<string>()];
 
     // `weapon` with its spread against that of GTA V's usual gun of its group, which its donor's is scaled by.
     static Gta6WeaponSourceWeapon WithSpread(Gta6WeaponSourceWeapon weapon, Lazy<IReadOnlyDictionary<string, float>?> usual, List<string> log)
@@ -295,7 +322,7 @@ public static class Gta6WeaponPort
     // on and kept under the mods folder; the donor's look when it can't be built. The magazine is part of the weapon's model
     // when the donor has none to take the place of. Gives all it is made of; null when it can't be built.
     static List<Gta6WeaponPiece>? BuildModel(Gta6WeaponAddon addon, string model, IReadOnlyList<Gta6WeaponSourcePart> parts, IReadOnlyDictionary<string, byte[]> files, string? gtavFolder,
-        Gta6StockWeapons stock, string gameFolder, string modsFolder, Rpf9Keys keys, List<string> log, Gta6PortWatch? watch)
+        Gta6StockWeapons stock, string gameFolder, string modsFolder, Rpf9Keys keys, List<string> log, Gta6PortWatch? watch, bool sharing)
     {
         string name = model.ToLowerInvariant();
         try
@@ -329,7 +356,8 @@ public static class Gta6WeaponPort
                         pieces.Add(piece);
                 }
                 else
-                    log.Add($"{addon.Name}: its part {part.Model.ToLowerInvariant()} is not in the mod{(gtavFolder == null ? " (GTA V's own are taken with --gtav)" : " or in GTA V")}; it is left out.");
+                    log.Add($"{addon.Name}: its part {part.Model.ToLowerInvariant()} is not in the mod{(sharing ? ", and GTA V's own can't be shared in a pack"
+                        : gtavFolder == null ? " (GTA V's own are taken with --gtav)" : " or in GTA V")}; it is left out.");
             }
             (addon.ModelFlags, addon.ModelMinimum, addon.ModelMaximum) = Keep(Gta6WeaponModels.Build(gameFolder, keys, pieces, name, log, DonorGrips(addon, stock, gameFolder, keys), hangs, watch));
             addon.Model = name;
@@ -423,12 +451,30 @@ public static class Gta6WeaponPort
         {
             if (Gta6WeaponSounds.RenderShot(gtav, weapon.Audio!, addon.Name, log) is not { } shot)
                 continue;
-            string bank = Gta6WeaponSounds.BankName(addon.Name);
-            string folder = Path.Combine(modsFolder, Gta6ModsPaths.WeaponModels, addon.Name);
-            Directory.CreateDirectory(folder);
-            File.WriteAllBytes(Path.Combine(folder, bank + ".awc"), Gta6WeaponSounds.Bank(template, shot));
-            addon.Sound = bank;
+            addon.Sound = Gta6WeaponSounds.BankName(addon.Name);
+            KeepSound(modsFolder, addon.Name, addon.Sound + ".awc", Gta6WeaponSounds.Bank(template, shot));
         }
+    }
+
+    // The gunshot given for these weapons: in a bank of its own for each, or for `sharing` as it is.
+    static void GiveShot(IReadOnlyList<Gta6WeaponAddon> weapons, Gta6Sound shot, bool sharing, string gameFolder, string modsFolder, Rpf9Keys keys, List<string> log)
+    {
+        byte[] data = sharing ? Gta6WeaponSounds.Wave(shot) : Gta6WeaponSounds.Bank(Gta6WeaponSounds.Template(gameFolder, keys), shot);
+        foreach (var addon in weapons)
+        {
+            if (sharing)
+                addon.OwnShot = true;
+            else
+                addon.Sound = Gta6WeaponSounds.BankName(addon.Name);
+            KeepSound(modsFolder, addon.Name, sharing ? Gta6WeaponSounds.ShotFile : addon.Sound + ".awc", data);
+            log.Add($"{addon.Name}: its gunshot is the one given, {shot.Frames / (double)shot.Rate:0.00} s.");
+        }
+    }
+
+    static void KeepSound(string modsFolder, string weapon, string file, byte[] data)
+    {
+        Directory.CreateDirectory(KeptFolder(modsFolder, weapon));
+        File.WriteAllBytes(Path.Combine(KeptFolder(modsFolder, weapon), file), data);
     }
 
     // Where the hand holds the weapon's model: its donor's grip.
@@ -453,15 +499,33 @@ public static class Gta6WeaponPort
     }
 
     /// <summary>Removes the addon weapon <paramref name="name"/> and rebuilds the others.</summary>
-    public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys)
+    public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys) =>
+        Uninstall([name], gameFolder, modsFolder, keys);
+
+    /// <summary>Removes the addon weapons <paramref name="names"/> with their kept files and rebuilds the others once.</summary>
+    public static IReadOnlyList<string> Uninstall(IReadOnlyCollection<string> names, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
         var state = Load(modsFolder);
-        if (state.Weapons.RemoveAll(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase)) == 0)
-            throw new InvalidOperationException($"No addon weapon {name} is installed.");
+        var gone = state.Weapons.Where(w => names.Contains(w.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (gone.Count == 0)
+            throw new InvalidOperationException($"No addon weapon {string.Join(", ", names)} is installed.");
+        state.Weapons.RemoveAll(gone.Contains);
         var log = Rebuild(new Gta6StockWeapons(gameFolder, keys), gameFolder, modsFolder, keys, state);
         Save(modsFolder, state);
-        log.Add($"{name} removed.");
+        foreach (var weapon in gone)
+        {
+            DeleteKept(modsFolder, weapon.Name);
+            log.Add($"{weapon.Name} removed.");
+        }
         return log;
+    }
+
+    static string KeptFolder(string modsFolder, string weapon) => Path.Combine(modsFolder, Gta6ModsPaths.WeaponModels, weapon);
+
+    static void DeleteKept(string modsFolder, string weapon)
+    {
+        if (Directory.Exists(KeptFolder(modsFolder, weapon)))
+            Directory.Delete(KeptFolder(modsFolder, weapon), recursive: true);
     }
 
     /// <summary>
@@ -558,7 +622,7 @@ public static class Gta6WeaponPort
                 tried.Add(donor);
                 var (_, data) = Original(donor);
                 var list = placed.GetValueOrDefault(donor) ?? [];
-                var edited = Gta6WeaponMetadata.AddWeapons(data, GtaHash.Joaat(donor), [.. list.Append(weapon).Select(Clone)], stock.Surfaces, timed, accurate);
+                var edited = Gta6WeaponMetadata.AddWeapons(data, GtaHash.Joaat(donor), [.. list.Append(weapon).Select(Clone)], stock.Looks, timed, accurate);
                 if (!Gta6WeaponMetadata.FitsChunks(data, edited))
                     continue;
                 placed[donor] = [.. list, weapon];

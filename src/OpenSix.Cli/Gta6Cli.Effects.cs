@@ -1,7 +1,6 @@
 using System.Globalization;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
-using OpenSix.Core.Formats.Gta6.Packages;
 using OpenSix.Core.Formats.Gta6.Port;
 
 // The Particle Builder from the command line: makes and changes particle projects (.o6fx), or the effect in an open
@@ -115,17 +114,7 @@ static partial class Gta6Cli
         return PrintEffect(effect with { Project = edited }, source);
     }
 
-    static Func<string, Gta6ParticleEffects> EffectSource(Dictionary<string, string> options, Rpf9Keys keys)
-    {
-        var loaded = new Dictionary<string, Gta6ParticleEffects>(StringComparer.OrdinalIgnoreCase);
-        return dictionary =>
-        {
-            if (loaded.TryGetValue(dictionary, out var effects))
-                return effects;
-            var (data, flags) = Gta6ParticleInstaller.Extract(Folders(options).Game, keys, dictionary);
-            return loaded[dictionary] = Gta6ParticleEffects.Load(data, flags);
-        };
-    }
+    static Func<string, Gta6ParticleEffects> EffectSource(Dictionary<string, string> options, Rpf9Keys keys) => new Gta6ParticleLibrary(Folders(options).Game, keys).Read;
 
     static int NewEffect(string file, string dictionary, string effect, Dictionary<string, string> options, Rpf9Keys keys)
     {
@@ -221,12 +210,10 @@ static partial class Gta6Cli
             throw new InvalidOperationException("Give --out <name.o6mod> to write a package to share, --install to add the effect to the mods folder, or both.");
         var project = FindEffect(target).Project;
         var (game, mods) = Folders(options);
-        Gta6ParticleInstaller.RequireNewName(game, keys, project.Name);
-        var (data, flags) = Gta6ParticleInstaller.Extract(game, keys, project.Dictionary);
-        var built = project.Build(data, flags);
+        var built = Gta6ParticleInstaller.Build(game, keys, project);
         var log = new List<string>(built.Log);
         string label = project.Label ?? project.Name;
-        if (output != null && Path.GetExtension(output).Equals(Gta6ModPackage.Extension, StringComparison.OrdinalIgnoreCase))
+        if (IsPackage(output))
             Gta6ParticleAddon.WritePackage(output, built, label, project.Author ?? "Unknown");
         else if (output != null)
             File.WriteAllBytes(output, built.Data);

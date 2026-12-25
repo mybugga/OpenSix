@@ -12,7 +12,9 @@ namespace OpenSix.App.Tools;
 /// <summary>An item of the package builder: the manifest item, and the file on disk behind each package file it names.</summary>
 sealed record PackageBuilderItem(Gta6ModPackageItem Item, IReadOnlyDictionary<string, string> Sources)
 {
-    public string Type => InterfaceLocalization.Text($"Ui.PackageBuilder.Type.{Item.Type}");
+    /// <summary>What the builder calls its type: clothes are a type of their own there.</summary>
+    public string Kind => Item is Gta6PackagePedItem { Clothes: true } ? PackageItemDialog.Clothes : Item.Type;
+    public string Type => InterfaceLocalization.Text($"Ui.PackageBuilder.Type.{Kind}");
     public string Label => Gta6PackageItemLabels.Label(Item, null);
     public string Files => string.Join(", ", Item.PackageFiles().Select(Path.GetFileName));
 }
@@ -23,8 +25,10 @@ sealed record PackageBuilderItem(Gta6ModPackageItem Item, IReadOnlyDictionary<st
 /// </summary>
 sealed class PackageItemDialog : Window
 {
+    public const string Clothes = "clothes";
+
     /// <summary>The item types the builder adds, in the order of its Add menu.</summary>
-    public static readonly string[] Types = ["ped", "vehicle", "replace", "texture", "animation", "particles", "asi"];
+    public static readonly string[] Types = ["ped", Clothes, "vehicle", "prop", "weapon", "replace", "texture", "animation", "particles", "asi"];
 
     readonly Grid form = new();
     readonly TextBlock problems = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
@@ -87,11 +91,17 @@ sealed class PackageItemDialog : Window
         switch (type)
         {
             case "ped":
-            {
-                var file = dialog.FileField("Ped", "PedFile", $"Ped pack (*{Gta6ModelPack.Extension})|*{Gta6ModelPack.Extension}", Source((old?.Item as Gta6PackagePedItem)?.File));
-                dialog.build = () => dialog.Files(file) is not [var path] ? null : Make(name => new Gta6PackagePedItem(name(path)), path);
+                PackItem("Ped", "PedFile", Gta6ModelPack.Extension, (old?.Item as Gta6PackagePedItem)?.File, name => new Gta6PackagePedItem(name));
                 break;
-            }
+            case Clothes:
+                PackItem("Clothes", "ClothesFile", Gta6ModelPack.Extension, (old?.Item as Gta6PackagePedItem)?.File, name => new Gta6PackagePedItem(name, true));
+                break;
+            case "prop":
+                PackItem("Props", "PropFile", Gta6ObjectPack.Extension, (old?.Item as Gta6PackagePropItem)?.File, name => new Gta6PackagePropItem(name));
+                break;
+            case "weapon":
+                PackItem("Weapon", "WeaponFile", Gta6WeaponPack.Extension, (old?.Item as Gta6PackageWeaponItem)?.File, name => new Gta6PackageWeaponItem(name));
+                break;
             case "vehicle":
             {
                 var item = old?.Item as Gta6PackageVehicleItem;
@@ -129,15 +139,16 @@ sealed class PackageItemDialog : Window
                 var dictionary = dialog.TextField("DictionaryName", "DictionaryNameExample", item?.Dictionary);
                 var flags = dialog.TextField("Flags", "AnimationFlagsExample", item?.Flags is { } f and > 0 ? f.ToString(CultureInfo.InvariantCulture) : null);
                 var clips = dialog.LinesField("Clips", "ClipsExample", item?.Clips == null ? null : string.Join(Environment.NewLine, item.Clips.Select(c => $"{c.Clip} = {c.Label}")));
+                var scene = dialog.FileField("Scene", "SceneOptional", "Scene files (*.txt)|*.txt", Source(item?.Scene));
                 var nested = dialog.TextField("ClipArchive", "ClipArchiveOptional", item?.Archive);
                 dialog.build = () =>
                 {
-                    if (dialog.Files(file) is not [var path] || !dialog.Flags(flags, optional: false, out ulong? value))
+                    if (dialog.Files(file) is not [var path] || dialog.Files(scene, optional: true) is not { } scenes || !dialog.Flags(flags, optional: false, out ulong? value))
                         return null;
                     var list = Lines(clips).Select(line => line.Split('=', 2, StringSplitOptions.TrimEntries))
                         .Select(parts => new Gta6PackageClip(parts[0], parts.Length > 1 ? parts[1] : "")).ToList();
                     return Make(name => new Gta6PackageAnimationItem(dictionary.Text.Trim(), name(path), value ?? 0, list,
-                        string.IsNullOrWhiteSpace(nested.Text) ? null : Clean(nested)), path);
+                        string.IsNullOrWhiteSpace(nested.Text) ? null : Clean(nested), scenes is [var together] ? name(together) : null), [path, .. scenes]);
                 };
                 break;
             }
@@ -166,6 +177,13 @@ sealed class PackageItemDialog : Window
                 throw new ArgumentOutOfRangeException(nameof(type));
         }
         return dialog.ShowDialog() == true ? dialog.Result : null;
+
+        // An item that is a pack and nothing else.
+        void PackItem(string label, string hint, string extension, string? pack, Func<string, Gta6ModPackageItem> item)
+        {
+            var file = dialog.FileField(label, hint, $"{Text($"Ui.PackageBuilder.Field.{label}")} (*{extension})|*{extension}", Source(pack));
+            dialog.build = () => dialog.Files(file) is not [var path] ? null : Make(name => item(name(path)), path);
+        }
     }
 
     PackageBuilderItem? Result { get; set; }

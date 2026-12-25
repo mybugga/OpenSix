@@ -8,7 +8,7 @@ It needs nothing else installed. The zip also holds:
 - `cli\opensix.exe`, the [command line](cli.md);
 - `plugins\`, the game plugins the [ASI Manager](mods.md) installs.
 
-To build from source instead, see the main [README](../../README.md#building).
+To build from source instead, see the main [README](../../README.md#building-from-source).
 
 ## Choose a game
 
@@ -32,8 +32,7 @@ Rockstar's archives are encrypted. OpenSix ships no keys: it reads them from you
   and `gtav_ng_decrypt_tables.dat`, or CodeWalker's `magic.dat`. A banner offers **Import keys...** until they are in.
 - **GTA VI**: OpenSix looks for them in the folder's `game_scarlett_master.exe` by itself; **Import keys...** in the banner
   takes them from another copy of it, or from `tables.bin` and `keys.bin` you provide.
-- **RDR2**: import from a local OpenIV 4.1 install or a compatible key file
-  (see [RPF8 support](../formats/rpf8.md)).
+- **RDR2**: import from a local OpenIV 4.1 install or a compatible key file.
 
 ## Where OpenSix keeps its files
 

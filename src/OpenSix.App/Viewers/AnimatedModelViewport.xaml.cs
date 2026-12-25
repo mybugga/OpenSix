@@ -28,6 +28,7 @@ public partial class AnimatedModelViewport : UserControl
     // Once the user moves the camera, another clip no longer frames the model again.
     bool cameraMoved;
     double time, motionDuration;
+    (Model3DGroup? Group, int Vertices, int Triangles) ownModel;
     // The space the model takes over the clip, found once per model and clip.
     Rect3D? motionBounds;
 
@@ -43,6 +44,7 @@ public partial class AnimatedModelViewport : UserControl
                 return;
             cameraControls = new ViewportCameraControls(window, ViewportHost, Camera, CameraMode, freeCamera: false);
             cameraControls.HelpChanged += () => CameraHelp.Text = cameraControls.MouseHelp;
+            cameraControls.Moved += () => ViewMoved?.Invoke();
             if (settings != null)
                 cameraControls.SetLayout(settings.ModelCameraLayout);
             CameraHelp.Text = cameraControls.MouseHelp;
@@ -59,12 +61,37 @@ public partial class AnimatedModelViewport : UserControl
     /// <summary>Raised when posing fails, such as on a clip with non-finite values; the argument says why.</summary>
     public event Action<string>? PoseFailed;
 
+    /// <summary>The user moved the view, or is about to have it framed around the model again.</summary>
+    internal event Action? ViewMoved, ViewResetting;
+
     internal AnimationModel? Model => model;
     internal Skeleton? Skeleton => model?.Skeleton;
 
     /// <summary>The camera and the element that takes the mouse, for a control drawn over the render.</summary>
     internal PerspectiveCamera ViewCamera => Camera;
     internal UIElement MouseHost => ViewportHost;
+
+    /// <summary>How far ahead what the view goes round is.</summary>
+    internal double ViewDistance => cameraControls?.Distance ?? 1;
+
+    /// <summary>Takes another view over, which the user goes on from. One that is the same already goes on being dragged.</summary>
+    /// <param name="ahead">How far ahead of it what it goes round is.</param>
+    internal void LookAs(PerspectiveCamera view, double ahead)
+    {
+        const double Same = 1e-4;
+        static Vector3D Unit(Vector3D way)
+        {
+            way.Normalize();
+            return way;
+        }
+        cameraMoved = true;
+        if ((view.Position - Camera.Position).Length < Same && (Unit(view.LookDirection) - Unit(Camera.LookDirection)).Length < Same &&
+            (Unit(Vector3D.CrossProduct(view.LookDirection, view.UpDirection)) - Unit(Vector3D.CrossProduct(Camera.LookDirection, Camera.UpDirection))).Length < Same &&
+            Math.Abs(view.FieldOfView - Camera.FieldOfView) < Same)
+            return;
+        Camera.FieldOfView = view.FieldOfView;
+        cameraControls?.AdoptView(view, ahead);
+    }
 
     public bool IsLoading => LoadingBox.Visibility == Visibility.Visible;
 
@@ -141,6 +168,7 @@ public partial class AnimatedModelViewport : UserControl
     internal void ShowTime(double seconds)
     {
         time = seconds;
+        ShowCompanions(seconds);
         if (pose == null)
             return;
         try
@@ -162,6 +190,8 @@ public partial class AnimatedModelViewport : UserControl
         pose = null;
         change = null;
         blended.Clear();
+        companions.Clear();
+        ownModel = (null, 0, 0);
         Scene.Content = null;
         overlays.SetScene(new Model3DGroup());
         ModelName.Text = name ?? "";
@@ -187,19 +217,40 @@ public partial class AnimatedModelViewport : UserControl
                 SetNote(error.Message);
             }
         }
+        ownModel = BuildModel(model, pose, null);
+        for (int i = 0; i < companions.Count; i++)
+            companions[i] = Build(companions[i].Companion);
+        ShowScene();
+    }
+
+    // The model and its companions as they are built.
+    void ShowScene()
+    {
+        if (ownModel.Group == null)
+            return;
+        var scene = new Model3DGroup();
+        scene.Children.Add(ownModel.Group);
+        foreach (var companion in companions)
+            scene.Children.Add(companion.Group);
+        Scene.Content = scene;
+        overlays.SetScene(scene);
+        motionBounds = null;
+        GeometryText.Text = $"{ownModel.Vertices + companions.Sum(companion => companion.Vertices):N0} vertices   {ownModel.Triangles + companions.Sum(companion => companion.Triangles):N0} triangles";
+        ShowTime(time);
+    }
+
+    // A model's meshes, attached to the bones that move them; in one material when it is given.
+    (Model3DGroup Group, int Vertices, int Triangles) BuildModel(AnimationModel built, ModelViewerWindow.VehiclePose? posed, Material? look)
+    {
         var group = new Model3DGroup();
         int triangles = 0, vertices = 0;
-        foreach (var drawable in model.Drawables)
+        foreach (var drawable in built.Drawables)
         {
             AddDrawable(drawable, drawable, null, -1, skinned: true);
             foreach (var part in drawable.Parts)
                 AddDrawable(part.Drawable, drawable, ModelViewerWindow.ToMatrix3D(part.Transform), part.BoneIndex, skinned: false);
         }
-        Scene.Content = group;
-        overlays.SetScene(group);
-        motionBounds = null;
-        GeometryText.Text = $"{vertices:N0} vertices   {triangles:N0} triangles";
-        ShowTime(time);
+        return (group, vertices, triangles);
 
         // As the model viewer's scene, at the most detailed level: skinned geometry follows its bones, rigid geometry and
         // fragment parts the bone they sit on.
@@ -214,20 +265,20 @@ public partial class AnimatedModelViewport : UserControl
                 var positions = geometry.Positions();
                 var normals = geometry.Normals();
                 var mesh = ModelViewerWindow.CreateMesh(geometry, positions, normals, out _);
-                bool animateSkin = skinned && pose != null && geometry.RigidBoneIndex == null && geometry.HasPackedBoneWeights;
+                bool animateSkin = skinned && posed != null && geometry.RigidBoneIndex == null && geometry.HasPackedBoneWeights;
                 // Geometry skinned wholly to one bone (hair cards on the head) moves as a part of it: its vertices aren't sent again.
-                int? skinBone = animateSkin ? pose!.RigidSkinBone(geometry, []) : null;
+                int? skinBone = animateSkin ? posed!.RigidSkinBone(geometry, []) : null;
                 if (animateSkin && skinBone == null)
-                    pose!.AttachSkin(mesh, geometry, positions, normals, []);
+                    posed!.AttachSkin(mesh, geometry, positions, normals, []);
                 else
                     mesh.Freeze();
                 BitmapSource? bitmap = null;
-                if (showTextures && geometry.ShaderIndex < shaders.Count && shaders[geometry.ShaderIndex].DiffuseTexture is { } texture &&
+                if (look == null && showTextures && geometry.ShaderIndex < shaders.Count && shaders[geometry.ShaderIndex].DiffuseTexture is { } texture &&
                     mesh.TextureCoordinates.Count > 0)
-                    bitmap = model!.Textures.FindComponent(texture, source, root);
+                    bitmap = built.Textures.FindComponent(texture, source, root);
                 if (bitmap != null && !AlphaShows)
                     bitmap = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr32, null, 0);
-                var material = ModelViewerWindow.CreateMaterial(bitmap);
+                var material = look ?? ModelViewerWindow.CreateMaterial(bitmap);
                 triangles += geometry.Indices.Length / 3;
                 vertices += geometry.VertexCount;
                 if (change != null)
@@ -238,12 +289,12 @@ public partial class AnimatedModelViewport : UserControl
                 }
                 var shown = new GeometryModel3D(mesh, material) { BackMaterial = material };
                 if (skinBone is int skinnedBone)
-                    pose!.AttachRigidSkin(shown, skinnedBone);
+                    posed!.AttachRigidSkin(shown, skinnedBone);
                 else if (skinned && geometry.RigidBoneIndex is int bone)
-                    pose?.AttachRigid(shown, bone, Matrix3D.Identity);
+                    posed?.AttachRigid(shown, bone, Matrix3D.Identity);
                 partGroup.Children.Add(shown);
             }
-            if (transform is { } matrix && (pose == null || !pose.AttachRigid(partGroup, partBone, matrix)))
+            if (transform is { } matrix && (posed == null || !posed.AttachRigid(partGroup, partBone, matrix)))
                 partGroup.Transform = new MatrixTransform3D(matrix);
             if (partGroup.Children.Count > 0)
                 group.Children.Add(partGroup);
@@ -256,12 +307,29 @@ public partial class AnimatedModelViewport : UserControl
             return;
         var size = new Vector3D(bounds.SizeX, bounds.SizeY, bounds.SizeZ);
         var center = new Point3D(bounds.X, bounds.Y, bounds.Z) + size / 2;
-        double radius = Math.Max(0.1, size.Length / 2);
+        cameraControls.Frame(center, DistanceFor(Math.Max(0.1, size.Length / 2)));
+        framed = true;
+    }
+
+    // From how far away a ball of a radius fills the view.
+    double DistanceFor(double radius)
+    {
         double halfAngle = Camera.FieldOfView * Math.PI / 360;
         if (Viewport.ActualWidth > 0 && Viewport.ActualHeight > 0)
             halfAngle = Math.Atan(Math.Tan(halfAngle) * Math.Min(1, Viewport.ActualHeight / Viewport.ActualWidth));
-        cameraControls.Frame(center, radius / Math.Sin(halfAngle) * 1.05);
-        framed = true;
+        return radius / Math.Sin(halfAngle) * 1.05;
+    }
+
+    /// <summary>Goes so close to a point that what is within a radius of it fills the view, on the side the view is on.</summary>
+    /// <param name="way">Where to look; null for the way it is looked now.</param>
+    internal void GoCloser(Point3D middle, double radius, Vector3D? way = null)
+    {
+        var view = Camera.Clone();
+        var ahead = view.LookDirection = way ?? Camera.LookDirection;
+        ahead.Normalize();
+        double distance = DistanceFor(radius);
+        view.Position = middle - ahead * distance;
+        LookAs(view, distance);
     }
 
     /// <summary>
@@ -304,6 +372,7 @@ public partial class AnimatedModelViewport : UserControl
 
     void ResetCamera_Click(object sender, RoutedEventArgs e)
     {
+        ViewResetting?.Invoke();
         cameraMoved = false;
         FrameModel();
     }

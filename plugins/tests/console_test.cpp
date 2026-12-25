@@ -1,10 +1,17 @@
-// Tests the in-game console's text handling (larp/larp_console_text.cpp) without the game: prints "ok"/"FAIL" lines
-// for run.ps1 and exits non-zero on a failure.
+// Tests the in-game console's text handling (larp/larp_console_text.cpp) and the names it knows (larp/larp_names.cpp)
+// without the game: prints "ok"/"FAIL" lines for run.ps1 and exits non-zero on a failure.
+#include <windows.h>
+
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
+#include "../larp/larp_console.h"
 #include "../larp/larp_console_text.h"
+#include "../larp/larp_names.h"
+#include "../larp/larp_natives.h"
 
 namespace
 {
@@ -18,7 +25,27 @@ void Check(const char* name, bool condition)
 }
 
 using Words = std::vector<std::wstring>;
+
+std::wstring g_folder;
+
+void TestNames()
+{
+    namespace fs = std::filesystem;
+    g_folder = (fs::temp_directory_path() / (L"opensix-names-" + std::to_wstring(GetCurrentProcessId()))).wstring();
+    fs::create_directories(g_folder + L"\\mods\\opensix\\state");
+    auto write = [](const wchar_t* name, const char* text) { std::ofstream(g_folder + L"\\" + name, std::ios::binary) << text; };
+    write(L"names.txt", "# mine\r\nvehicle contender\r\nobject prop_chest\r\nparticle core spark\r\nweapon 1CDD313E Hillinger Heathen\r\n");
+    write(L"mods\\opensix\\state\\vehicles.json", R"({"vehicles": [{"name": "sierra25", "donor": "contender"}, {"name": "contender", "donor": "bison"}]})");
+    const Name *chest = FindModel(ModelHash("prop_chest")), *contender = FindModel(ModelHash("contender")), *heathen = FindWeapon(L"hillinger heathen");
+    Check("console names what a model is", chest && chest->name == L"prop_chest" && chest->source.empty() && !FindModel(ModelHash("prop_box")));
+    Check("console names an addon before the game's own", contender && contender->source == L"addon vehicle (donor bison)");
+    Check("console names effects and weapons", ExtrasOf(NameKind::Particle, L"CORE") == Words{L"spark"} && heathen && heathen->hash == 0x1CDD313E);
+    fs::remove_all(g_folder);
+}
 } // namespace
+
+std::wstring ConsoleFolder() { return g_folder; }
+std::wstring ConsoleGameFolder() { return g_folder; }
 
 int main()
 {
@@ -49,7 +76,14 @@ int main()
     Check("console completion of nothing lists all", Matches(L"", names).size() == 4);
     Check("console completion common start", CommonStart(Matches(L"s", names)) == L"S" && CommonStart({L"sierra25", L"sierra7"}) == L"sierra");
 
+    Check("console lines whatever ends them", SplitLines(L"one\r\n\ntwo\r\n") == Words{L"one", L"", L"two"} && SplitLines(L"one") == Words{L"one"} && SplitLines(L"").empty());
+
+    float number = 0;
+    Check("console numbers are whole words", ParseFloat(L"-1.5", number) && number == -1.5f && !ParseFloat(L"2x", number) && !ParseFloat(L"", number));
+
     Check("console utf-8", FromUtf8("caf\xC3\xA9") == L"caf\x00E9" && ToUtf8(L"caf\x00E9") == "caf\xC3\xA9");
+
+    TestNames();
 
     if (g_failures)
         std::printf("%d failed\n", g_failures);

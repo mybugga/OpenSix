@@ -5,7 +5,7 @@ namespace OpenSix.Core.Formats.Gta6.Packages;
 
 /// <summary>Something an installed package's item made, as <see cref="Gta6PackageInstaller"/> takes it out again.</summary>
 /// <param name="Type">The item's type.</param>
-/// <param name="Name">What it made: the ped's, vehicle's or dictionary's name, the replaced entry's path, the texture's name
+/// <param name="Name">What it made: the ped's, vehicle's, prop's, weapon's or dictionary's name, the replaced entry's path, the texture's name
 /// hash, the ASI folder file's name.</param>
 /// <param name="File">The file it changed, relative to the mods folder (a replacement's archive copy, a texture's database copy).</param>
 /// <param name="Offset">Where a texture's saved blocks go back in <paramref name="File"/>.</param>

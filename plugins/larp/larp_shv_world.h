@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "larp_pools.h"
 #include "scripthook_vi.h"
 
 // The game functions and data behind ScriptHookVI's world calls (entity pools, the control lock, the render camera,
@@ -10,11 +11,16 @@
 // third_party/scripthookvi/LICENSE). Each is optional: a call whose part was not found does nothing and returns zero.
 // Every call into the game is guarded, so a game build where one is wrong faults no further than that call.
 
-// Looks for every part. Call after NativesInit; says which parts were found ("pools ready, control lock off, ...").
+// Looks for every part, the first time it is called. Call after NativesInit; says which parts were found ("entity pools
+// found, control lock not found, ...").
 std::wstring FindWorld();
 
-// Handles of the live entities of an entity type (2 vehicles, 3 peds, 4 objects), up to `count`. Script thread.
+// Handles of the live entities of an entity type (2 vehicles, 3 peds, 4 objects), up to `count`, as far as the game has
+// handles to spare (see larp_pools). Script thread.
 int32_t WorldEntities(uint32_t type, ShviGuid* out, int32_t count);
+// Those around a place, whether they have a handle or not, and the handle of one of them: none when the game has none left.
+int32_t WorldNearby(uint32_t type, const Around& around, Nearby* out, int32_t count);
+ShviGuid WorldHandle(const Nearby& entity);
 // How many entities of a type are alive.
 int32_t WorldLiveCount(uint32_t type);
 bool WorldPoolsFound();

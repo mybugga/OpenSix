@@ -135,7 +135,7 @@ static class Cli
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException
-            or ArgumentException or KeyNotFoundException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+            or ArgumentException or KeyNotFoundException or TimeoutException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine("error: " + e.Message);
             return 1;

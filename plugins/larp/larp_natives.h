@@ -51,6 +51,11 @@ uint8_t* RipTarget(const uint8_t* at, int instructionEnd);
 
 // Whether `address` lies in the image's code.
 bool InGameCode(const void* address);
+// Whether `value` can be the address of something that is aligned to `alignment` bytes.
+inline bool PlausiblePointer(uint64_t value, uint64_t alignment)
+{
+    return value >= 0x10000 && value < 0x7FFFFFFFFFFF && (value & (alignment - 1)) == 0;
+}
 // Whether the bytes at `at` match `pattern` (as ScanImage takes it); false where they can't be read.
 bool MatchesAt(const void* at, const char* pattern);
 
@@ -63,7 +68,8 @@ size_t NativeCount();
 bool InGameScript();
 
 // While one lives, natives run as one of the game's C++ script threads, from a call frame of the game's "native"
-// script module: what natives that build things (CREATE_PED, give item, play anim) need. Only inside a game script.
+// script module: what natives that build things (CREATE_PED, give item, play anim) need. Only inside a game script. It is
+// the same thread each time, until that one ends.
 class ScriptCaller
 {
 public:

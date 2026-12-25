@@ -13,7 +13,8 @@ namespace OpenSix.Core.Formats.Gta6.Packages;
 public static class Gta6ModPackageWriter
 {
     // Files that are zips already (packs) or compressed media are stored as they are.
-    static readonly string[] StoredExtensions = [Gta6ModelPack.Extension, Gta6VehiclePackManifest.Extension, ".png", ".zip"];
+    static readonly string[] StoredExtensions = [Gta6ModelPack.Extension, Gta6VehiclePackManifest.Extension,
+        Gta6ObjectPack.Extension, Gta6WeaponPack.Extension, ".png", ".zip"];
 
     /// <summary>
     /// Writes a package: the manifest and the files it names (path in the package -> file on disk), plus <c>icon.png</c> and
