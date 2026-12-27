@@ -56,6 +56,15 @@ what you don't like. These are recordings of the real windows, with the AI's wor
 | ![Jason lifts a car: an AI opens its door and trunk in the Scene Builder, then the scene plays in GTA VI](docs/images/ai-car-lift.webp) | ![An AI makes a blue shock wave in the Particle Builder, then it goes off in GTA VI](docs/images/ai-blue-smash.webp) |
 | *"Open the door and the trunk while he lifts the car, and film it from two sides."* | *"Turn the game's punch dust into a big blue shock wave."* |
 
+## Thor Mode, made for the mod loader
+
+<p align="center">
+  <a href="https://opensix.org/#thor"><img src="docs/images/thor-mode.webp" width="320" alt="Thor Mode in GTA VI: Jason flies over a beach, blows up a car and lands on a rooftop"></a>
+</p>
+
+A script mod in beta, loaded by the OpenSix mod loader; its axe and effects are installed as one
+[`.o6mod` package](#mod-packages-o6mod). [Watch the whole video with sound](https://opensix.org/#thor).
+
 ## GTA VI modding
 
 GTA VI runs on PC through larp or VODKA. The OpenSix mod loader (`xinput1_4.dll`, installed from **Tools > ASI
