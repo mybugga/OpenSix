@@ -392,7 +392,8 @@ static class Gta6ObjectModel
                 [Gta6ObjectDonors.DiffuseTexture] = colour,
                 [Gta6ObjectDonors.NormalTexture] = Embed(shader.Textures.GetValueOrDefault(BumpSampler), "_n", srgb: false, Normal)
                     ?? Plain("_flat_n", srgb: false, 255, 128, 128),
-                [Gta6ObjectDonors.SurfaceTexture] = Embed(shader.Textures.GetValueOrDefault(SpecularSampler), "_s", srgb: false, Shine)
+                [Gta6ObjectDonors.SurfaceTexture] = Embed(shader.Textures.GetValueOrDefault(Gta6ObjectModelFile.SurfaceSampler), "", srgb: false, (_, texture) => texture)
+                    ?? Embed(shader.Textures.GetValueOrDefault(SpecularSampler), "_s", srgb: false, Shine)
                     ?? Plain("_plain_s", srgb: false, 255, Roughness(PlainShine), 0),
                 [Gta6ObjectDonors.GlowTexture] = colour,
             };

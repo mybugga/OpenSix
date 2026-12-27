@@ -33,6 +33,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        bool found = false;
         checkingForUpdates = true;
         CommandManager.InvalidateRequerySuggested();
         try
@@ -41,10 +42,16 @@ public sealed partial class MainViewModel
             if (!owner.IsVisible)
                 return;
             if (release.Version > ReleaseUpdates.CurrentVersion)
+            {
+                if (!userInitiated && settings.DeclinedUpdate == release.Version.ToString(3) &&
+                    !(settings.InstallUpdatesAutomatically && ReleaseUpdates.CanInstall))
+                    return;
+                found = true;
                 await OfferUpdateAsync(owner, release, userInitiated);
+            }
             else if (userInitiated)
             {
-                AppMessageBox.Show(owner, $"OpenSix {ReleaseUpdates.CurrentVersion} is up to date.",
+                AppMessageBox.Show(owner, $"OpenSix {ReleaseUpdates.CurrentVersion.ToString(3)} is up to date.",
                     "Check for updates", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
@@ -54,7 +61,7 @@ public sealed partial class MainViewModel
             if (userInitiated && owner.IsVisible)
                 AppMessageBox.Show(owner, $"Unable to update OpenSix.\n\n{e.Message}", "Check for updates",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
-            else if (owner.IsVisible)
+            else if (found && owner.IsVisible) // a startup check without a connection is not worth a message
                 StatusMessage = $"OpenSix update failed. {e.Message}";
         }
         finally
@@ -70,24 +77,52 @@ public sealed partial class MainViewModel
         {
             if (!UpdateCanClose(owner))
             {
-                StatusMessage = $"OpenSix {release.Version} is available. Use Check for updates when your current work is finished.";
+                StatusMessage = $"OpenSix {release.Version.ToString(3)} is available. Use Check for updates when your work is finished and other OpenSix windows are closed.";
                 return;
             }
             bool automatic = !userInitiated && settings.InstallUpdatesAutomatically;
-            if (automatic ||
-                AppMessageBox.Show(owner, $"Install OpenSix {release.Version}? OpenSix will close to let the installer run.",
-                    "OpenSix update", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+            if (automatic || AcceptsUpdate(owner, release, $"Install OpenSix {release.Version.ToString(3)}? OpenSix closes, updates and opens again."))
                 await InstallUpdateAsync(window, release, automatic);
             return;
         }
 
-        if (AppMessageBox.Show(owner, $"OpenSix {release.Version} is available. Open the release page?",
-            "OpenSix update", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+        if (AcceptsUpdate(owner, release, $"OpenSix {release.Version.ToString(3)} is available. Open the release page?"))
             StartFromShell(new ProcessStartInfo(release.Page.AbsoluteUri) { UseShellExecute = true }, owner, "OpenSix updates");
     }
 
+    /// <summary>A version answered with No is offered again only by Check for updates.</summary>
+    bool AcceptsUpdate(Window owner, ReleaseUpdates.Release release, string question)
+    {
+        bool accepted = AppMessageBox.Show(owner, question, "OpenSix update", MessageBoxButton.YesNo,
+            MessageBoxImage.Information) == MessageBoxResult.Yes;
+        settings.DeclinedUpdate = accepted ? null : release.Version.ToString(3);
+        return accepted;
+    }
+
     bool UpdateCanClose(Window owner) => !IsBusy && owner.IsVisible &&
-        !Application.Current.Windows.OfType<Window>().Any(window => window != owner && window.IsVisible);
+        !Application.Current.Windows.OfType<Window>().Any(window => window != owner && window.IsVisible) && !OtherCopyIsOpen();
+
+    /// <summary>The setup would close every OpenSix of this folder, and another one may be writing an archive.</summary>
+    static bool OtherCopyIsOpen()
+    {
+        using var current = Process.GetCurrentProcess();
+        bool open = false;
+        foreach (var process in Process.GetProcessesByName(current.ProcessName))
+        {
+            using (process)
+            {
+                try
+                {
+                    open |= process.Id != current.Id &&
+                        string.Equals(process.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+                }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                }
+            }
+        }
+        return open;
+    }
 
     async Task InstallUpdateAsync(MainWindow owner, ReleaseUpdates.Release release, bool automatic)
     {
@@ -98,23 +133,23 @@ public sealed partial class MainViewModel
         bool started = false;
         try
         {
-            StatusMessage = $"Downloading OpenSix {release.Version}…";
+            StatusMessage = $"Downloading OpenSix {release.Version.ToString(3)}…";
             package = await ReleaseUpdates.PrepareInstallerAsync(release, cancellation.Token);
             if (!UpdateCanClose(owner) || (automatic && !settings.InstallUpdatesAutomatically))
             {
                 if (owner.IsVisible)
-                    StatusMessage = $"OpenSix {release.Version} is available. Use Check for updates to install it.";
+                    StatusMessage = $"OpenSix {release.Version.ToString(3)} is available. Use Check for updates to install it.";
                 return;
             }
 
-            var installer = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe")) { UseShellExecute = true };
-            installer.ArgumentList.Add("/i");
-            installer.ArgumentList.Add(package);
-            installer.ArgumentList.Add("/passive");
-            installer.ArgumentList.Add("/norestart");
+            // installer/OpenSix.iss: shows only its progress, then opens OpenSix again.
+            var installer = new ProcessStartInfo(package) { UseShellExecute = true };
+            installer.ArgumentList.Add("/SILENT");
+            installer.ArgumentList.Add("/NORESTART");
+            installer.ArgumentList.Add("/RELAUNCH");
             started = owner.CloseForUpdate(() => StartFromShell(installer, owner, "OpenSix updates"));
             if (!started && owner.IsVisible)
-                StatusMessage = $"OpenSix {release.Version} is available.";
+                StatusMessage = $"OpenSix {release.Version.ToString(3)} is available.";
         }
         finally
         {

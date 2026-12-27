@@ -744,9 +744,9 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done.
       `-config.installed:false` opens language and game setup. With `-core.game:Five`, native platform IDs `cell`, `xenon`,
       and `orbis` select the matching console. A requested game with no available installation opens its folder setup.
       Additional legacy preference values remain.
-- [~] Manual and startup update checks work in builds with a release feed. A build can opt into automatic installation from a
-      release feed with signed MSI metadata. A simulated desktop feed verified installer handoff and rejection of a modified
-      download. A published OpenSix feed and an installation test with the release MSI remain.
+- [x] Releases check for updates at startup and from Help. A copy installed with the setup downloads the new setup, checks
+      its signature, size and hash, installs it and opens again; a copy from the zip opens the release page. Options turns
+      the startup check off, or installs updates without asking.
 
 ### GTA VI (Xbox Series)
 
@@ -1077,7 +1077,7 @@ Series". The game can't be run from OpenSix.
       part (`.ydd`/`.ydr`) to the GTA VI layout and fits it to the slot of the part it replaces, with its diffuse
       texture. **Tools > Import GTA V Ped** converts a whole add-on ped folder and dresses a GTA VI ped in it, in copies
       of the game's files in the `mods` folder, and can undo the import. Results in game are experimental.
-- [ ] Global search does not look inside RPF9 archives.
+- [x] Global search looks inside RPF9 archives.
 
 Keys are handled as GTA V's are: nothing is shipped. When the GTA VI folder is selected, OpenSix scans the user's
 `game_scarlett_master.exe` in the background for the table cipher's tables (20,480 bytes) and nine key schedules
@@ -1135,18 +1135,23 @@ Only absolute `http` and `https` addresses are used.
 
 Set the build property `OpenSixUpdateFeed` to the HTTPS URL of the release manifest. Set `OpenSixUpdatePublicKey`
 to the base64 DER SubjectPublicKeyInfo of the release signing key to enable installer downloads. Use an RSA key of at least
-2,048 bits. The MSI should upgrade the installed OpenSix distribution and support the Windows Installer passive UI.
+2,048 bits. The installer is the setup that `installer/OpenSix.iss` builds; only copies it installed update themselves.
 
 The manifest has a `version` string and an HTTPS `releaseUrl`. The optional `installer` object has an HTTPS `url`, a
 decimal byte `size`, a hexadecimal `sha256`, and a base64 `signature`. Generate the signature using RSA PKCS#1 v1.5 with SHA-256
 over these UTF-8 lines, each ending in LF.
 
 ```text
-OpenSix MSI
+OpenSix setup
 <four-component version>
 <decimal size>
 <uppercase SHA-256>
 ```
 
-OpenSix verifies the signature before downloading, then checks the exact size and hash before handing the package to Windows
-Installer. Automatic installation is opt-in and uses the same exit handling as closing the main window.
+OpenSix verifies the signature before downloading, then checks the exact size and hash before running the setup with
+`/SILENT /NORESTART /RELAUNCH`. Automatic installation is opt-in and uses the same exit handling as closing the main window.
+
+The release workflow does all of this: it builds the setup, writes the manifest as `update.json`
+(`tools/updates/write-update-feed.ps1`) and attaches both to the release. `tools/updates/new-update-key.ps1` makes the
+signing key once and stores it in the repository's Actions secret `OPENSIX_UPDATE_KEY` and variable
+`OPENSIX_UPDATE_PUBLIC_KEY`. Without them the app only offers the release page.

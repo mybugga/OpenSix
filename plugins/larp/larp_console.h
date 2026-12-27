@@ -29,8 +29,9 @@ enum class Tone
     Usage,
 };
 
-// Whether the console is open (it has the keyboard then).
 bool ConsoleOpen();
+// Whether the keyboard is the console's: it is open, or closed only just now and its last key may still be down.
+bool ConsoleHasKeys();
 
 // A line in the console. Safe from any thread.
 void ConsolePrint(Tone tone, const wchar_t* format, ...);

@@ -17,6 +17,9 @@ namespace OpenSix.Core.Formats.Gta6.Packages;
 /// <param name="Installed">The version of the package already installed, which the install replaces.</param>
 public sealed record Gta6PackageCheck(IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings, bool ModsSupportMissing, Gta6InstalledPackage? Installed)
 {
+    /// <summary>The plugin beside the runner is an older one that has no room for the package (offer to update it).</summary>
+    public bool ModsSupportTooOld { get; init; }
+
     public bool CanInstall => Problems.Count == 0;
 }
 
@@ -567,7 +570,7 @@ public static class Gta6PackageInstaller
         if (keys == null && NeedsKeys(manifest))
             problems.Add("OpenSix's GTA VI keys are missing: import them first.");
         bool supportMissing = false;
-        string? runner = runnerFolder ?? RunningRunner() ?? ModsFolder.RecordedRunner(gameFolder);
+        string? runner = runnerFolder ?? RunningRunner() ?? ModsFolder.RecordedRunner(modsFolder);
         if (runner == null)
             warnings.Add("OpenSix couldn't find the game's runner to check its mods support (the game reads the mods folder through it).");
         else if (!new ModsFolder(gameFolder) { LoadedByRunner = true, RunnerFolder = runner }.IsRunnerPluginInstalled)
@@ -580,12 +583,10 @@ public static class Gta6PackageInstaller
 
         var state = Gta6PackageState.Load(modsFolder);
         var old = Guid.TryParse(manifest.Id, out var guid) ? state.Packages.FirstOrDefault(p => p.Id == guid.ToString("D")) : null;
+        var targets = new CheckTargets(package, gameFolder, modsFolder, keys, old, state, problems, warnings);
         if (problems.Count == 0)
-        {
-            var targets = new CheckTargets(package, gameFolder, modsFolder, keys, old, state, problems, warnings);
             targets.Run();
-        }
-        return new Gta6PackageCheck(problems, warnings, supportMissing, old);
+        return new Gta6PackageCheck(problems, warnings, supportMissing, old) { ModsSupportTooOld = targets.ModsSupportTooOld };
     }
 
     // The item-by-item part of Check: what each item's target is now.
@@ -595,6 +596,8 @@ public static class Gta6PackageInstaller
         readonly string id = IdOf(package.Manifest);
         readonly HashSet<string> copies = new(StringComparer.OrdinalIgnoreCase);
         readonly List<string> pedFiles = [];
+
+        public bool ModsSupportTooOld { get; private set; }
 
         bool OldMade(string type, string name) => old?.Records.Any(r => r.Type == type && string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
 
@@ -619,12 +622,7 @@ public static class Gta6PackageInstaller
                 }
                 Copy("anim.rpf");
             }
-            foreach (var item in items.OfType<Gta6PackageParticlesItem>())
-            {
-                if (Rpf9Manifest.Find(mods, Gta6ParticleInstaller.GroupPrefix + item.Dictionary) != null && !OldMade("particles", item.Dictionary))
-                    warnings.Add($"A particle dictionary named {item.Dictionary} is installed already: the package's takes its place, and uninstalling the package takes it out.");
-                Copy("data.rpf");
-            }
+            CheckParticles([.. items.OfType<Gta6PackageParticlesItem>().Select(item => item.Dictionary)]);
             var names = items.Any(item => item is Gta6PackageReplaceItem) ? Rpf9Names.Shared() : null;
             foreach (var item in items.OfType<Gta6PackageReplaceItem>())
                 CheckReplacement(item, names);
@@ -688,6 +686,20 @@ public static class Gta6PackageInstaller
                 problems.Add(refusal);
             foreach (string archive in Gta6WeaponPort.Archives(weapons.Any(w => w.OwnShot)))
                 Copy(archive);
+        }
+
+        void CheckParticles(List<string> dictionaries)
+        {
+            if (dictionaries.Count == 0 || keys == null)
+                return;
+            foreach (string dictionary in dictionaries.Where(name => Rpf9Manifest.Find(mods, Gta6ParticleInstaller.GroupPrefix + name) != null && !OldMade("particles", name)))
+                warnings.Add($"A particle dictionary named {dictionary} is installed already: the package's takes its place, and uninstalling the package takes it out.");
+            if (Gta6ParticleInstaller.Refusal(game, mods, keys, dictionaries, OldNames("particles")) is { } refusal)
+            {
+                problems.Add(refusal.Message);
+                ModsSupportTooOld = refusal.OldPlugin;
+            }
+            Copy("data.rpf");
         }
 
         List<string> OldNames(string type) => [.. (old?.Records ?? []).Where(r => r.Type == type).Select(r => r.Name)];

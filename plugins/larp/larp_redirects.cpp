@@ -22,6 +22,7 @@
 #include "larp_addons.h"
 #include "larp_manifest.h"
 #include "larp_redirects.h"
+#include "larp_stores.h"
 
 #include <intrin.h>
 
@@ -285,6 +286,7 @@ bool InstallHook()
                 MH_STATUS status = MH_Initialize();
                 if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED)
                     return false;
+                larp_stores::make_room(base);
                 InstallNamedArchiveLookup(base);
                 if (MH_CreateHook(base + kSetupRva, reinterpret_cast<LPVOID>(&SetupDetour), reinterpret_cast<LPVOID*>(&g_setup)) != MH_OK
                     || MH_EnableHook(base + kSetupRva) != MH_OK)

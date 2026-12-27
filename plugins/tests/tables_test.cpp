@@ -1,5 +1,6 @@
 // Tests the archive table copies the larp plugin gives the game (larp/larp_addons.cpp, larp/larp_redirects.cpp) on a
-// made-up decrypted table: prints "ok"/"FAIL" lines for run.ps1 and exits non-zero on a failure.
+// made-up decrypted table, and the room it makes in the game's stores (larp/larp_stores.cpp) on a made-up image: prints
+// "ok"/"FAIL" lines for run.ps1 and exits non-zero on a failure.
 #include <windows.h>
 
 #include <cstdarg>
@@ -9,9 +10,13 @@
 #include <string>
 #include <vector>
 
+#include <MinHook.h>
+
 #include "../larp/larp_addons.h"
+#include "../larp/larp_natives.h"
 #include "../larp/larp_redirects.h"
 #include "../larp/larp_status.h"
+#include "../larp/larp_stores.h"
 
 void ModsLogLine(const wchar_t* format, ...)
 {
@@ -132,6 +137,48 @@ std::string Redirect(const char* archive, int chunks)
     std::snprintf(head, sizeof(head), "redirect %s %X %X ", archive, Archive::data - 0x40 + Archive::files + 24, Archive::data - 0x40 + Archive::chunks + 8);
     return head + Repeat("77", 24) + " 03 " + Repeat("BB", chunks * 8) + "\n";
 }
+
+// A new file of a kind, named by a byte, in an archive of its own.
+std::string Resource(const char* name, const char* kind)
+{
+    return "add 0000000000000005 02 " + Repeat("CC", 8) + " 73BCB72DCE74F11F=" + Repeat(name, 8) + " BA180AFB232D1B4B=" + Repeat("11", 16) + kind + "\n";
+}
+
+// The game's configuration keeps the pools' sizes in lists, by the joaat of their names.
+struct PoolSize
+{
+    uint32_t name, size;
+    const PoolSize* next;
+};
+
+// The game's lookup of a pool's size where it lies in its image, with nothing else of the image there.
+uint8_t* MadeUpImage()
+{
+    auto* image = static_cast<uint8_t*>(VirtualAlloc(nullptr, larp_stores::k_size_of_rva + 0x1000, MEM_RESERVE, PAGE_NOACCESS));
+    uint8_t* code = image + larp_stores::k_size_of_rva;
+    VirtualAlloc(code, sizeof(larp_stores::k_size_of_code), MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    memcpy(code, larp_stores::k_size_of_code, sizeof(larp_stores::k_size_of_code));
+    return image;
+}
+
+void TestStores()
+{
+    const PoolSize clips{ Joaat("ClipStore"), 85000, nullptr }, particles{ Joaat("PtFxAssetStore"), 240, &clips };
+    const PoolSize* sizes[] = { &particles };
+    uint8_t* image = MadeUpImage();
+    auto sizeOf = reinterpret_cast<decltype(&larp_stores::size_of)>(image + larp_stores::k_size_of_rva);
+    auto size = [&](const char* name) { return sizeOf(sizes, 1, Joaat(name), 7); };
+    MH_Initialize();
+
+    image[larp_stores::k_size_of_rva + 49] = 0xCC;
+    larp_stores::make_room(image);
+    image[larp_stores::k_size_of_rva + 49] = 0xC3;
+    Check("stores: another build keeps the game's own sizes", size("PtFxAssetStore") == 240 && size("ClipStore") == 85000);
+    larp_stores::make_room(image);
+    Check("stores: a place more for each added file", size("PtFxAssetStore") == 242 && size("PtFxAssetStore") == 242);
+    Check("stores: also where the configuration has no size", size("DwdStore") == 8);
+    Check("stores: the others keep theirs", size("ClipStore") == 85000 && size("CPedPool") == 7);
+}
 } // namespace
 
 int main()
@@ -141,10 +188,12 @@ int main()
     GetTempFileNameW(folder, L"o6t", 0, path);
     FILE* file = _wfopen(path, L"wb");
     std::string text = Redirect("0000000000000001", 5) + Redirect("0000000000000002", 5) + Redirect("0000000000000003", 2)
-        + "add 0000000000000001 03 " + Repeat("CC", 24) + " 73BCB72DCE74F11F=" + Repeat("01", 8) + " 33F70DFAF2C50989=" + Repeat("55", 24) + "\n";
+        + "add 0000000000000001 03 " + Repeat("CC", 24) + " 73BCB72DCE74F11F=" + Repeat("01", 8) + " 33F70DFAF2C50989=" + Repeat("55", 24) + "\n"
+        + Resource("02", "48000000") + Resource("03", "48000000") + Resource("04", "04000000");
     fwrite(text.data(), 1, text.size(), file);
     fclose(file);
-    StartArchiveAdditions({ path });
+    // Read twice: what the second file adds takes the place of the first's.
+    StartArchiveAdditions({ path, path });
     StartArchiveRedirects({ path }, true);
     SetAdditionsAtMount();
 
@@ -166,6 +215,7 @@ int main()
     ExtendAtSetup(other.packfile);
     Check("tables: no copy when the chunks fit or nothing is redirected",
         Get<uint8_t*>(fits.packfile + 0x30) == fits.memory && Get<uint8_t*>(other.packfile + 0x30) == other.memory);
+    TestStores();
     DeleteFileW(path);
     std::fflush(stdout);
     // The plugin's workers are still waiting for a game.

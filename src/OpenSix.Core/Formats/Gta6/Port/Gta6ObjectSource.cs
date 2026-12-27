@@ -8,7 +8,8 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 
 /// <summary>
 /// Reads GTA V object mods as the object porter takes them: loose models (<c>.ydr</c>, <c>.yft</c>), a folder, a .zip,
-/// .rar, .7z, .oiv or .rpf of them, with their textures (<c>.ytd</c>), collisions (<c>.ybn</c>) and archetypes (<c>.ytyp</c>).
+/// .rar, .7z, .oiv or .rpf of them, with their textures (<c>.ytd</c>), collisions (<c>.ybn</c>) and archetypes (<c>.ytyp</c>). What has
+/// none is looked through for model files of other programs (<see cref="Gta6ObjectModelFile"/>).
 /// </summary>
 sealed class Gta6ObjectSource
 {
@@ -31,16 +32,24 @@ sealed class Gta6ObjectSource
     /// <summary>The models' names, without extension.</summary>
     public IReadOnlyList<string> Models { get; }
 
+    readonly IReadOnlyDictionary<string, string> modelFiles = new Dictionary<string, string>();
+    readonly string source;
+    readonly float? size;
+    readonly string? blender;
+    readonly List<string> log;
     readonly Gta6ObjectStock? stock;
     readonly bool stockTextured;
 
     /// <summary>
     /// Reads <paramref name="source"/>. The textures and archetypes it lacks are looked for in <paramref name="gtavFolder"/>, a
-    /// GTA V installation; only the archetypes without <paramref name="stockTextured"/>.
+    /// GTA V installation; only the archetypes without <paramref name="stockTextured"/>. A model file is read with <paramref name="blender"/>,
+    /// or the Blender that is found, and made <paramref name="size"/> metres long.
     /// </summary>
-    public Gta6ObjectSource(string source, GtaVKeys? gtavKeys, List<string> log, string? gtavFolder = null, bool stockTextured = true)
+    public Gta6ObjectSource(string source, GtaVKeys? gtavKeys, List<string> log, string? gtavFolder = null, bool stockTextured = true,
+        float? size = null, string? blender = null)
     {
         this.stockTextured = stockTextured;
+        (this.source, this.size, this.blender, this.log) = (source, size, blender, log);
         stock = gtavFolder == null ? null : new Gta6ObjectStock(gtavFolder, gtavKeys);
         Gta6WeaponSource.VisitSource(source, gtavKeys, models: null, (name, data) =>
         {
@@ -55,6 +64,14 @@ sealed class Gta6ObjectSource
         Models = [.. files.Keys.Where(name => Path.GetExtension(name).ToLowerInvariant() is ".ydr" or ".yft")
             .Select(name => Path.GetFileNameWithoutExtension(name)).Where(name => !name.EndsWith("_hi", StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        if (Models.Count == 0)
+        {
+            modelFiles = Gta6ObjectModelFile.Find(source);
+            Models = [.. modelFiles.Keys.Order(StringComparer.OrdinalIgnoreCase)];
+            return;
+        }
+        if (size != null)
+            throw new InvalidOperationException("A GTA V model keeps its size; --size is for model files of other programs.");
         foreach (var (name, data) in files.Where(file => file.Key.EndsWith(".ytyp", StringComparison.OrdinalIgnoreCase)))
             ReadArchetypes(name, data, log);
         foreach (string model in Models)
@@ -62,6 +79,9 @@ sealed class Gta6ObjectSource
                 foreach (var (name, data) in stock.ArchetypesOf(model))
                     ReadArchetypes(name, data, log);
     }
+
+    /// <summary>Whether the models are files of other programs, which say nothing of how they behave in a game.</summary>
+    public bool FromModelFiles => modelFiles.Count > 0;
 
     /// <summary>The draw distance the mod gives a model, when it has an archetype for it.</summary>
     public float? DrawDistance(string model) => archetypes.GetValueOrDefault(model)?.DrawDistance;
@@ -73,6 +93,8 @@ sealed class Gta6ObjectSource
     public IReadOnlyList<string> NotCarriedOver(string model, Drawable drawable)
     {
         var lost = new List<string>();
+        if (FromModelFiles)
+            return lost;
         if (Drawable.LoadLightCount(files[ModelFile(model)], ModelFile(model)) > 0)
             lost.Add("lights");
         if (archetypes.GetValueOrDefault(model)?.ClipDictionary is { Length: > 0 })
@@ -91,6 +113,8 @@ sealed class Gta6ObjectSource
     /// <summary>A model's drawable and its collision, which is the drawable's own or a <c>.ybn</c> of its name.</summary>
     public (Drawable Drawable, CollisionBound? Bound) Load(string model)
     {
+        if (FromModelFiles)
+            return (Gta6ObjectModelFile.Load(source, modelFiles[model], size, blender, log), null);
         string file = ModelFile(model);
         var drawable = Drawable.LoadAll(files[file], file)[0];
         var bound = CollisionBound.LoadEmbedded(files[file], file);

@@ -60,6 +60,9 @@ $game = "$work\game"
 New-Item -ItemType Directory -Force "$work\larp\bin", "$work\larp\logs", "$game\pack\story000", "$game\mods\pack\story000", "$game\mods\data\ttdb", "$game\data\ttdb" | Out-Null
 Copy-Item $larpFake "$work\larp\bin\larp-standin.exe"
 Copy-Item (Join-Path $repo "artifacts\plugins\gta6-larp\xinput1_4.dll") "$work\larp\bin"
+# OpenSix takes a plugin that doesn't name this store for one from before it made room for added files (ModsFolder.KeepsStoreSizes).
+Check "larp plugin names the game's store of particle dictionaries" (
+    [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes("$work\larp\bin\xinput1_4.dll")).Contains("PtFxAssetStore"))
 # As larp's own options.ini: UTF-8 with a byte order mark, comment lines, the folder after "game_dir =".
 [System.IO.File]::WriteAllText("$work\larp\options.ini", "; larp's options`r`n; game_dir = C:\not\this`r`ngame_dir = $game`r`nframe_rate = 60`r`n", (New-Object System.Text.UTF8Encoding $true))
 Set-Content "$game\packs.rpf" "ORIGINAL packs" -NoNewline
@@ -79,6 +82,7 @@ Check "larp loose files go to mods too" ($output -match 'peds.ttpf => MODS textu
 Check "larp file without a mods copy stays" ($output -match 'common.rpf => ORIGINAL common')
 Check "larp controller calls reach the system" ($output -match 'xinput => system')
 Check "larp log lists the redirect" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'mods\\packs.rpf')
+Check "larp tells plugins that the console isn't open" ($output -match 'console open => 0')
 Check "larp console is off without a console.ini" ((Get-Content "$work\larp\logs\opensix-mods.log" -Raw) -match 'Console: off \(no key in .*console\.ini\)')
 $status = Get-Content "$work\larp\logs\opensix-status.txt" -Raw
 Check "larp status names the game folder" ($status -match [regex]::Escape("game_dir=$game") -and $status -notmatch 'problem=')
@@ -128,6 +132,7 @@ $output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-Strin
 $asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw
 Check "larp ScriptHookVI reload loads the script plugin again" ([regex]::Matches($output, 'shv test_shv.asi registered').Count -eq 2 -and
     $asiLog -match 'reloaded, 1 plugins unloaded and 1 loaded')
+Check "larp ScriptHookVI reload is over for the scripts it starts" ($output -notmatch 'registered, shutting down 1')
 $env:OPENSIX_TEST_SHV = "unload"
 $output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 $asiLog = Get-Content "$work\larp\logs\opensix-asi.log" -Raw

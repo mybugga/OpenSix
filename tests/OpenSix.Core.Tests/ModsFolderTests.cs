@@ -73,11 +73,13 @@ public class ModsFolderTests
         File.WriteAllBytes(plugin, Encoding.Unicode.GetBytes("opensix-redirects.txt"));
         var mods = new ModsFolder(game) { LoadedByRunner = true, RunnerFolder = runner };
         Assert.False(mods.IsPluginInstalled);
+        Assert.Null(ModsFolder.RecordedRunner(mods.Root));
 
         mods.InstallRunnerPlugin(plugin);
 
         Assert.True(mods.IsPluginInstalled);
         Assert.True(Directory.Exists(mods.Root));
+        Assert.Equal(runner, ModsFolder.RecordedRunner(mods.Root));
         Assert.Equal(Path.Combine(game, "asi"), mods.RunnerAsiFolder);
         Assert.True(Directory.Exists(mods.RunnerAsiFolder));
         Assert.Equal([1, 2, 3], File.ReadAllBytes(Path.Combine(runner, ModsFolder.RunnerPluginFile + ".opensix-backup")));

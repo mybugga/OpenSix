@@ -51,6 +51,7 @@ in the same menu.
 | Weapon | `.\opensix.exe gta6 weapon-port "C:\Downloads\my gun.rar"` | `weapon <name>` |
 | Clothes | `.\opensix.exe gta6 clothing-port "C:\Downloads\my shirt.rar"` | `wear <name>` |
 | Object | `.\opensix.exe gta6 object-port "C:\Downloads\my statue.rar"` | `obj <name>` |
+| 3D model (`.blend`, `.fbx`, `.glb`, `.obj`...) as an object | `.\opensix.exe gta6 object-port "C:\Downloads\my axe.blend" --size 1.5` | `obj <name>` |
 
 4. Read what it prints: the name to use in the game, what it left out and why, and what it had to guess.
 5. Start the game, open the console and type the command from the last column. **Tab** completes the name.

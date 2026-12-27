@@ -227,7 +227,7 @@ Hair, lace and torn hems are cut along their see-through edges and drawn solid, 
 
 ## Object porter (early)
 
-`opensix gta6 object-port <.ydr|.yft|.zip|.rar|.7z|.rpf|folder>` installs the models of a GTA V object mod as new GTA VI props, with
+`opensix gta6 object-port <.ydr|.yft|.blend|.fbx|.glb|.obj|.zip|.rar|.7z|.rpf|folder>` installs the models of a GTA V object mod as new GTA VI props, with
 their textures and collision. Spawn them with the console: `obj <name>` holds it in place,
 `obj <name> loose` lets it fall. An object is named after its model; if the game has a prop of that name already, it gets
 `_addon` behind it, and the output says so. `--object <model>` takes one model of a pack, `--name <name>` gives it another name, and
@@ -241,6 +241,16 @@ installation, which is looked for in the usual Epic, Rockstar and Steam folders;
 output says which one it uses. Without GTA V those textures are left plain. The first run reads the names of all the game's props,
 about a minute, and keeps them until one of the game's `.rpf` files changes in size or date; if you ever put in one with the same
 size and date, delete `Names\gta6-archetypes.bin` in OpenSix's data folder.
+
+A model file of another program works too, by itself or in an archive or folder with its textures: `.blend`, FBX, glTF, VRM, OBJ,
+Collada, USD, 3DS, PLY and STL. OpenSix reads it with [Blender](https://www.blender.org) 4.2 or newer (`--blender <blender.exe>`
+names another one than it finds; no add-on is needed). What is visible becomes one object, so hide floors, backdrops and the like
+in Blender first. Such files often have no real size: the output says how large the object is, and `--size <metres>` sets its
+longest side. It stays where it is put unless you add `--movable`.
+
+```
+opensix gta6 object-port "C:\Downloads\axe.zip" --name my_axe --size 1.5 --movable
+```
 
 ## Developer commands
 

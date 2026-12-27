@@ -51,7 +51,8 @@ public partial class OptionsWindow : Window
         InstallUpdatesAutomatically.IsChecked = settings.InstallUpdatesAutomatically;
         InstallUpdatesAutomatically.IsEnabled = ReleaseUpdates.CanInstall;
         if (!InstallUpdatesAutomatically.IsEnabled)
-            InstallUpdatesAutomatically.SetResourceReference(FrameworkElement.ToolTipProperty, "Ui.Options.SignedUpdateFeedRequired");
+            InstallUpdatesAutomatically.SetResourceReference(FrameworkElement.ToolTipProperty,
+                ReleaseUpdates.HasSignedFeed ? "Ui.Options.UpdatesNeedSetup" : "Ui.Options.SignedUpdateFeedRequired");
         AlwaysOpenExtendedItemMenu.IsChecked = settings.AlwaysOpenExtendedItemMenu;
         UseAlternateFolderDrop.IsChecked = settings.UseAlternateFolderDrop;
         DeleteConfirmation.IsChecked = settings.DisplayDeleteConfirmationDialog;

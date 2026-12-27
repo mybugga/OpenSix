@@ -1,8 +1,10 @@
 # Builds OpenSix on GitHub: the C++ game plugins (CMake + MSVC), then the .NET app, runs the unit tests and uploads the
 # app as a build artifact, and each game's loader as its own download (GTA V ASI loader: dinput8.dll / version.dll and
 # OpenSix.asi; GTA VI mod loader: xinput1_4.dll for beside larp.exe, which reads the mods folder, loads ASI plugins and
-# adds addon peds and vehicles). Pushing a tag such as v1.2.0 also publishes a GitHub release with the zipped app and
-# the two zipped loaders.
+# adds addon peds and vehicles). The app also comes as a setup (installer/OpenSix.iss). Pushing a tag such as v1.2.0
+# also publishes a GitHub release with the setup, the zipped app, the two zipped loaders and update.json, the feed that
+# installed copies read to update themselves. The secret OPENSIX_UPDATE_KEY and the variable OPENSIX_UPDATE_PUBLIC_KEY
+# sign it (tools/updates/new-update-key.ps1 makes them); without them the app only offers the release page.
 name: Build
 
 on:
@@ -71,15 +73,24 @@ jobs:
 
       - name: Publish app
         shell: pwsh
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.OPENSIX_UPDATE_PUBLIC_KEY }}
         run: |
           $repo = "${{ github.server_url }}/${{ github.repository }}"
+          # Only releases look for updates: a development build would always find the last release newer.
+          $updates = @()
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $updates += "-p:OpenSixUpdateFeed=$repo/releases/latest/download/update.json"
+            if ($env:UPDATE_PUBLIC_KEY) { $updates += "-p:OpenSixUpdatePublicKey=$env:UPDATE_PUBLIC_KEY" }
+          }
           dotnet publish src/OpenSix.App/OpenSix.App.csproj -c Release -r win-x64 --self-contained true `
             -o artifacts/publish/OpenSix `
             -p:ContinuousIntegrationBuild=true `
             -p:Version=${{ steps.version.outputs.version }} `
             -p:OpenSixWebsiteUrl=$repo `
             -p:OpenSixBugReportUrl=$repo/issues `
-            -p:OpenSixFeedbackUrl=$repo/issues
+            -p:OpenSixFeedbackUrl=$repo/issues @updates
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The command line (opensix.exe) in its own folder: OpenSix.exe already takes the name beside the app.
           dotnet publish src/OpenSix.Cli/OpenSix.Cli.csproj -c Release -r win-x64 --self-contained true `
             -o artifacts/publish/OpenSix/cli `
@@ -92,6 +103,21 @@ jobs:
             New-Item -ItemType Directory -Force artifacts/publish/OpenSix/plugins/gta6-larp | Out-Null
             Copy-Item artifacts/plugins/gta6-larp/xinput1_4.dll, artifacts/plugins/gta6-larp/ScriptHookVI.dll artifacts/publish/OpenSix/plugins/gta6-larp/
           }
+
+      - name: Build setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          & $iscc /Qp "/DAppVersion=${{ steps.version.outputs.version }}" "/DWebsiteUrl=${{ github.server_url }}/${{ github.repository }}" `
+            "/DSourceDir=$PWD\artifacts\publish\OpenSix" "/DOutputDir=$PWD\artifacts\setup" installer/OpenSix.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenSix-${{ steps.version.outputs.version }}-setup
+          path: artifacts/setup/OpenSix-${{ steps.version.outputs.version }}-setup.exe
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:
@@ -176,6 +202,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: OpenSix-${{ needs.build.outputs.version }}-setup
+
+      - uses: actions/download-artifact@v8
+        with:
           name: OpenSix-${{ needs.build.outputs.version }}-win-x64
           path: OpenSix
 
@@ -205,7 +235,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: source
-          sparse-checkout: docs/release-notes
+          sparse-checkout: |
+            docs/release-notes
+            tools/updates
+
+      - name: Write the release feed
+        shell: pwsh
+        env:
+          OPENSIX_UPDATE_KEY: ${{ secrets.OPENSIX_UPDATE_KEY }}
+          OPENSIX_UPDATE_PUBLIC_KEY: ${{ vars.OPENSIX_UPDATE_PUBLIC_KEY }}
+        run: |
+          ./source/tools/updates/write-update-feed.ps1 -Setup "OpenSix-${{ needs.build.outputs.version }}-setup.exe" `
+            -Version "${{ needs.build.outputs.version }}" -Repository "${{ github.server_url }}/${{ github.repository }}" -Out update.json
 
       - name: Publish release
         env:
@@ -217,4 +258,5 @@ jobs:
           $notesArgs = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
           gh release create "${{ github.ref_name }}" "OpenSix-${{ needs.build.outputs.version }}-win-x64.zip" "OpenSix-CLI-${{ needs.build.outputs.version }}-win-x64.zip" `
             "OpenSix-ASI-Loader-GTAV-${{ needs.build.outputs.version }}.zip" "OpenSix-GTA6-Mod-Loader-${{ needs.build.outputs.version }}.zip" `
+            "OpenSix-${{ needs.build.outputs.version }}-setup.exe" update.json `
             --repo "${{ github.repository }}" --title "OpenSix ${{ needs.build.outputs.version }}" @notesArgs

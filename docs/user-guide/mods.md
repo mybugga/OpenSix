@@ -49,7 +49,7 @@ texture database copies under `data\`. Everything else of OpenSix's is in `mods\
 | Path | What |
 |---|---|
 | `redirects\` | one file per installed thing (`10-peds.txt`, `20-vehicle~my_car.txt`, `30-anim+my_moves.txt`, `80-edits.txt`, ...): the entries the plugin swaps or adds at run time. The plugin reads them in name order, so your own Edit mode changes (`80-edits.txt`) win. |
-| `state\` | what is installed: `peds.json`, `vehicles.json`, `weapons.json`, `objects.json`, `edits.json`, `ped-import.json`, `loader.txt` (where the mods support plugin last ran from, so OpenSix finds a plugin you copied in by hand), and `animations.json`, `clothing.json` and `assets.json` (the animations, clothes, props, particles and sounds the in-game menu lists) |
+| `state\` | what is installed: `peds.json`, `vehicles.json`, `weapons.json`, `objects.json`, `edits.json`, `ped-import.json`, `loader.txt` (where the mods support plugin was last installed or ran from, so OpenSix finds a plugin you copied in by hand), and `animations.json`, `clothing.json` and `assets.json` (the animations, clothes, props, particles and sounds the in-game menu lists) |
 | `scenes\` | how the animations of the [Scene Builder](animations.md) are played, for the console |
 | `packs\` | the installed ped, clothing and vehicle packs (`.o6ped`, `.o6veh`); weapons and props are kept in `weapons\` and `objects\` |
 | `weapons\`, `objects\` | the models of the installed addon weapons and objects |

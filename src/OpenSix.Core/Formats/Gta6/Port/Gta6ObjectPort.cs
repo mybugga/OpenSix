@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Encodings.Web;
@@ -59,6 +60,7 @@ public static partial class Gta6ObjectPort
     // A model is a system and a graphics section, a chunk each. Entries say where their data is in units of 16 bytes from their archive.
     const int Sections = 2, ModelMinimum = 0x30, ModelMaximum = 0x40;
     const long MostDistance = (uint.MaxValue - 0x1000_0000L) * 16;
+    const float LeastSize = 0.01f, MostSize = 500;
     const float NoticedOutside = 0.25f, StandingWithin = 0.1f;
     const float LeastDrawDistance = 60, MostDrawDistance = 500, DrawDistancePerRadius = 25;
 
@@ -70,6 +72,15 @@ public static partial class Gta6ObjectPort
 
     [GeneratedRegex("[^a-z0-9_]")]
     private static partial Regex NotInNames();
+
+    /// <summary>The metres <c>--size</c> gives; null without it.</summary>
+    public static float? Size(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        return float.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float metres) && metres is >= LeastSize and <= MostSize ? metres
+            : throw new ArgumentException($"--size is the longest side in metres, from {LeastSize.ToString(CultureInfo.InvariantCulture)} to {MostSize}, not '{text}'.");
+    }
 
     public static Gta6ObjectAddonState Load(string modsFolder)
     {
@@ -92,11 +103,12 @@ public static partial class Gta6ObjectPort
     /// like it that is free (<see cref="NewNames"/>).
     /// With <paramref name="colours"/> every other colour a tint palette gives an object is installed too, as an object of its own.
     /// With <paramref name="buildOnly"/> the models are only made, in that folder; with <paramref name="pack"/> only a pack of them to
-    /// share (<see cref="Gta6ObjectPack"/>), without the textures that are GTA V's own.
+    /// share (<see cref="Gta6ObjectPack"/>), without the textures that are GTA V's own. A model file of another program is read with
+    /// <paramref name="blender"/>, or the Blender that is found, its longest side made <paramref name="size"/> metres.
     /// </summary>
     public static IReadOnlyList<string> Install(string source, string gameFolder, string modsFolder, Rpf9Keys keys, GtaVKeys? gtavKeys = null,
         string? only = null, string? name = null, string? replaces = null, string? gtavFolder = null, bool movable = false, bool colours = false,
-        string? buildOnly = null, Action<Gta6PortStage>? watch = null, string? pack = null)
+        string? buildOnly = null, Action<Gta6PortStage>? watch = null, string? pack = null, float? size = null, string? blender = null)
     {
         if (movable && replaces != null)
             throw new InvalidOperationException("A replaced prop moves or stays as the game's own does; --movable is for new objects.");
@@ -118,7 +130,7 @@ public static partial class Gta6ObjectPort
         if (name != null && replaces == null && Defined([name]).Count > 0)
             throw new InvalidOperationException($"The game has a prop {name}: give the object another name (--name), or replace the game's (--replace {name}).");
         var built = Convert(source, gameFolder, keys, gtavKeys, only, name, log, gtavFolder, replaces == null ? null : Floor(gameFolder, keys, replaces), colours,
-            replaces == null ? movable ? true : null : false, Defined, watch, stockTextured: pack == null);
+            replaces == null ? movable ? true : null : false, Defined, watch, stockTextured: pack == null, size, blender);
         if (colours)
         {
             // The other colours' names are only known now.
@@ -195,14 +207,15 @@ public static partial class Gta6ObjectPort
     /// </summary>
     public static IReadOnlyList<(Gta6ObjectAddon Addon, byte[] Data)> Convert(string source, string gameFolder, Rpf9Keys keys, GtaVKeys? gtavKeys,
         string? only, string? name, List<string> log, string? gtavFolder = null, float? floor = null, bool colours = false, bool? moves = null,
-        Func<IEnumerable<string>, IReadOnlySet<string>>? defined = null, Action<Gta6PortStage>? watch = null, bool stockTextured = true)
+        Func<IEnumerable<string>, IReadOnlySet<string>>? defined = null, Action<Gta6PortStage>? watch = null, bool stockTextured = true,
+        float? size = null, string? blender = null)
     {
         if (name != null && !ValidName().IsMatch(name))
             throw new InvalidDataException($"'{name}' can't be a model's name (letters, digits and _ only); give another with --name.");
-        var mod = new Gta6ObjectSource(source, gtavKeys, log, gtavFolder, stockTextured);
+        var mod = new Gta6ObjectSource(source, gtavKeys, log, gtavFolder, stockTextured, size, blender);
         var models = mod.Models.Where(model => only == null || string.Equals(model, only, StringComparison.OrdinalIgnoreCase)).ToList();
         if (models.Count == 0)
-            throw new InvalidDataException(only == null ? $"{Path.GetFileName(source)} has no .ydr or .yft model." : $"{Path.GetFileName(source)} has no model {only}.");
+            throw new InvalidDataException(only == null ? $"{Path.GetFileName(source)} has no .ydr or .yft model, nor another program's (.blend, .fbx, .glb, .obj...)." : $"{Path.GetFileName(source)} has no model {only}.");
         if (name != null && models.Count > 1)
             throw new InvalidOperationException($"{Path.GetFileName(source)} has {models.Count} models ({string.Join(", ", models)}); pick one with --object.");
         // Of all its models, so that one gets the same name whether it is ported alone or with the others.
@@ -219,7 +232,7 @@ public static partial class Gta6ObjectPort
                 if (name == null && own != model.ToLowerInvariant())
                     log.Add($"{model}: named {own}, as {(own == Clean(model) ? "names have only letters, digits and _" : "its own name is taken")}.");
                 if (moves == null && !mod.Describes(model))
-                    log.Add($"{own}: {(gtavFolder == null ? "the mod doesn't say" : "neither the mod nor GTA V says")} whether it moves, so it stays where it is put; --movable makes it fall and be pushed.");
+                    log.Add($"{own}: {(mod.FromModelFiles ? "a model file doesn't say" : gtavFolder == null ? "the mod doesn't say" : "neither the mod nor GTA V says")} whether it moves, so it stays where it is put; --movable makes it fall and be pushed.");
                 built.AddRange(Build(mod, model, own, Path.GetFileName(Path.TrimEndingDirectorySeparator(source)), donors, log, floor, colours, moves ?? mod.Moves(model), told));
             }
             catch (Exception error) when (error is InvalidDataException or NotSupportedException && models.Count > 1)

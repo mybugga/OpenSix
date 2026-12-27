@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="https://opensix.org"><b>opensix.org</b></a>: pictures, films and the download
+</p>
+
+<p align="center">
   <a href="https://github.com/mybugga/OpenSix/actions/workflows/build.yml"><img src="https://github.com/mybugga/OpenSix/actions/workflows/build.yml/badge.svg" alt="Build"></a>
   <a href="https://github.com/mybugga/OpenSix/releases/latest"><img src="https://img.shields.io/github/v/release/mybugga/OpenSix?include_prereleases&label=download" alt="Download"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 licence"></a>
@@ -250,17 +254,20 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 ## Download
 
 Every push to `main` is built by [GitHub Actions](https://github.com/mybugga/OpenSix/actions/workflows/build.yml).
-Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a zip. The game
+Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a setup and a zip. The game
 loaders are also there on their own: `OpenSix-ASI-Loader-GTAV-<version>.zip` (GTA V) and
 `OpenSix-GTA6-Mod-Loader-<version>.zip` (GTA VI through larp: mods folder, ASI plugins, addon peds and
 vehicles).
 
-1. Download `OpenSix-<version>-win-x64.zip` from the latest release, or the `OpenSix-...-win-x64` artifact of the
+1. Download `OpenSix-<version>-setup.exe` from the latest release and run it. It needs no administrator rights and no
+   .NET install, puts OpenSix in the Start menu, and keeps it up to date from then on. Windows may warn about an
+   unknown publisher, because the setup isn't signed with a paid certificate: **More info > Run anyway**.
+   To use OpenSix without installing it, take `OpenSix-<version>-win-x64.zip`, or the `OpenSix-...-win-x64` artifact of the
    newest successful build on the Actions tab (you need to be signed in to GitHub to download artifacts).
-2. Unzip it anywhere and run `OpenSix.App.exe`. The build is self-contained: no .NET install is needed.
+2. Open OpenSix from the Start menu, or unzip it anywhere and run `OpenSix.App.exe`.
 3. Pick your game in the game picker. OpenSix looks for installed games itself, or you can choose the game folder.
 
-Nothing is installed; settings, key files and name lists are kept in `%LOCALAPPDATA%\OpenSix`.
+Settings, key files and name lists are kept in `%LOCALAPPDATA%\OpenSix`; uninstalling OpenSix leaves them there.
 
 ## Game keys
 
@@ -319,7 +326,9 @@ docs/                   Feature checklist, release notes, licences and screensho
 ### Releases
 
 Push a tag such as `v1.0.0`. The [Build workflow](.github/workflows/build.yml) builds the plugins and the app, runs the
-tests and publishes `OpenSix-1.0.0-win-x64.zip` and the two loader zips as a GitHub release.
+tests and publishes the setup (built from [installer/OpenSix.iss](installer/OpenSix.iss) with Inno Setup 6), the app, command
+line and loader zips, and the `update.json` that installed copies read, as a GitHub release. The
+[release feed](docs/FEATURES.md#release-feed) has to be signed with a key made once for the repository.
 
 ## Clean-room policy
 

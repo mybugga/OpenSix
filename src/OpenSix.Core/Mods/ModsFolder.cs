@@ -66,6 +66,13 @@ public sealed class ModsFolder(string gameRoot)
     /// <summary>Whether a file is OpenSix's larp plugin: it names the manifest older versions read (<c>opensix-redirects.txt</c>, UTF-16), which every version still knows.</summary>
     public static bool IsOpenSixRunnerPlugin(string path) => FileContains(path, System.Text.Encoding.Unicode.GetBytes("opensix-redirects.txt"));
 
+    /// <summary>
+    /// Whether a file is an OpenSix larp plugin from before it made room in the game's stores for added files
+    /// (plugins/larp/larp_stores.cpp): one that does names the store of particle dictionaries.
+    /// </summary>
+    public static bool KeepsStoreSizes(string path) =>
+        IsOpenSixRunnerPlugin(path) && !FileContains(path, System.Text.Encoding.ASCII.GetBytes("PtFxAssetStore"));
+
     static bool FileContains(string path, byte[] marker)
     {
         try
@@ -241,6 +248,7 @@ public sealed class ModsFolder(string gameRoot)
     /// Puts OpenSix's plugin (<paramref name="plugin"/>), and the <see cref="RunnerScriptHookFile"/> shipped beside it,
     /// beside the runner, and makes the mods folder and the <see cref="RunnerAsiFolder"/>. Another program's file of either
     /// name there is kept as <c>&lt;name&gt;.opensix-backup</c> (once). Fails while the runner is running (the files are in use).
+    /// The mods folder records where the plugin is (<see cref="RecordedRunner"/>), as the plugin itself does at each start.
     /// </summary>
     public void InstallRunnerPlugin(string plugin)
     {
@@ -250,7 +258,9 @@ public sealed class ModsFolder(string gameRoot)
         string scriptHook = ShippedScriptHook(plugin);
         if (File.Exists(scriptHook))
             Install(scriptHook, Path.Combine(RunnerFolder, RunnerScriptHookFile), IsOpenSixScriptHook);
-        Directory.CreateDirectory(Root);
+        string record = Path.Combine(Root, Gta6ModsPaths.LoaderRecord);
+        Directory.CreateDirectory(Path.GetDirectoryName(record)!);
+        File.WriteAllText(record, $"folder={RunnerFolder}\r\nversion={FileVersionOf(plugin).ToString(3)}\r\n");
         Directory.CreateDirectory(RunnerAsiFolder);
     }
 
@@ -266,12 +276,13 @@ public sealed class ModsFolder(string gameRoot)
     }
 
     /// <summary>
-    /// The runner folder OpenSix's GTA VI plugin recorded at its last start (<see cref="Gta6ModsPaths.LoaderRecord"/>), so a
-    /// plugin copied beside larp.exe or vodka.exe by hand is found too; null when there is none or the folder is gone.
+    /// The runner folder this mods folder's GTA VI plugin was last installed in or started from
+    /// (<see cref="Gta6ModsPaths.LoaderRecord"/>), so a plugin copied beside larp.exe or vodka.exe by hand is found too; null
+    /// when there is none or the folder is gone.
     /// </summary>
-    public static string? RecordedRunner(string gameFolder)
+    public static string? RecordedRunner(string modsFolder)
     {
-        string record = Path.Combine(gameFolder, FolderName, Gta6ModsPaths.LoaderRecord);
+        string record = Path.Combine(modsFolder, Gta6ModsPaths.LoaderRecord);
         try
         {
             if (!File.Exists(record))

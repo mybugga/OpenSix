@@ -117,12 +117,15 @@ public static class BlenderRunner
 
     /// <summary>
     /// Runs one of the porter's scripts in Blender, in the background: <paramref name="blendFile"/> opened first when given;
-    /// each output line goes to <paramref name="output"/>. Gives Blender's exit code.
+    /// each output line goes to <paramref name="output"/>. With <paramref name="plain"/> Blender starts without the user's settings
+    /// and add-ons, and runs nothing a .blend brings along. Gives Blender's exit code.
     /// </summary>
     public static Task<int> RunAsync(string blender, string script, IReadOnlyList<string> arguments, string? blendFile,
-        Action<string> output, CancellationToken cancellation = default, TimeSpan? timeout = null)
+        Action<string> output, CancellationToken cancellation = default, TimeSpan? timeout = null, bool plain = false)
     {
         var args = new List<string> { "--background" };
+        if (plain)
+            args.AddRange(["--factory-startup", "--disable-autoexec"]);
         if (blendFile != null)
             args.Add(blendFile);
         // A script that raises exits with 1 (Blender's own exit code is 0 otherwise).

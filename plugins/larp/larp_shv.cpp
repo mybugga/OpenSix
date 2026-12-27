@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "larp_asi.h"
+#include "larp_console.h"
 #include "larp_image.h"
 #include "larp_natives.h"
 #include "larp_overlay.h"
@@ -42,6 +43,8 @@ namespace
 {
 constexpr DWORD kTerminate = 0xFFFFFFFF;
 constexpr int kMaxFaultsLogged = 32;
+constexpr uint64_t kLastFrames = 10;
+constexpr int kLastFramesMs = 1000;
 // The game's natives run on a script's fiber, so it gets room for them.
 constexpr SIZE_T kFiberStack = 4 << 20;
 
@@ -65,6 +68,7 @@ std::atomic<bool> g_ranBefore;
 std::atomic<int> g_inPresent;
 std::atomic<bool> g_presentHooked;
 std::atomic<bool> g_reloading;
+std::atomic<bool> g_unloading;
 std::atomic<uint64_t> g_frames;
 std::atomic<int> g_faults;
 bool g_keyDown[256];
@@ -222,7 +226,7 @@ void PollKeys()
         return;
     DWORD process = 0;
     HWND focus = GetForegroundWindow();
-    bool focused = focus && GetWindowThreadProcessId(focus, &process) && process == GetCurrentProcessId();
+    bool focused = focus && GetWindowThreadProcessId(focus, &process) && process == GetCurrentProcessId() && !ConsoleHasKeys();
     bool alt = focused && (GetAsyncKeyState(VK_MENU) & 0x8000);
     for (int vk = VK_BACK; vk < 256; vk++)
     {
@@ -400,12 +404,22 @@ void Note(const wchar_t* format, ...)
     ModsLogLine(L"%s", line);
 }
 
-// Once nothing of a plugin can run any more (its scripts dropped two frames on, the render thread out of its callbacks),
-// the plugins are unloaded; then either every plugin of the asi folder that isn't loaded is loaded, or the runtime stops.
+// Until scripts ran so many frames more: at most `most` milliseconds, and not at all while the game runs none.
+void WaitFrames(uint64_t count, int most)
+{
+    uint64_t frame = g_frames;
+    for (int waited = 0; g_ready && g_frames < frame + count && waited < most; waited += 10)
+        Sleep(10);
+}
+
+// The scripts run on for a few frames in which shviIsShuttingDown says 1, to put away what they left in the world. Once
+// nothing of a plugin can run any more (its scripts dropped two frames on, the render thread out of its callbacks), the
+// plugins are unloaded; then either every plugin of the asi folder that isn't loaded is loaded, or the runtime stops.
 DWORD WINAPI ReloadWorker(LPVOID parameter)
 {
     bool loadAgain = parameter != nullptr;
     std::vector<HMODULE> modules = ScriptPlugins();
+    WaitFrames(kLastFrames, kLastFramesMs);
     {
         Lock lock;
         for (Script* script : g_scripts ? *g_scripts : std::vector<Script*>())
@@ -417,9 +431,7 @@ DWORD WINAPI ReloadWorker(LPVOID parameter)
         RemoveOwnedBy(g_presentCallbacks, module);
         ShvUiRemoveOwnedBy(module);
     }
-    uint64_t frame = g_frames;
-    for (int waited = 0; g_ready && g_frames < frame + 2 && waited < 5000; waited += 10)
-        Sleep(10);
+    WaitFrames(2, 5000);
     for (int waited = 0; g_inPresent > 0 && waited < 1000; waited++)
         Sleep(1);
     for (HMODULE module : modules)
@@ -430,6 +442,7 @@ DWORD WINAPI ReloadWorker(LPVOID parameter)
         AsiLog(GetModuleHandleW(path) ? L"ScriptHookVI: \"%s\" is still loaded (something else holds it)" : L"ScriptHookVI: unloaded \"%s\"",
             path);
     }
+    g_unloading = false;
     if (loadAgain)
     {
         int loaded = LoadNewAsiPlugins();
@@ -452,10 +465,11 @@ void StartReload(bool loadAgain)
 {
     if (g_reloading.exchange(true))
         return;
+    g_unloading = true;
     if (HANDLE thread = CreateThread(nullptr, 0, &ReloadWorker, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(loadAgain)), 0, nullptr))
         CloseHandle(thread);
     else
-        g_reloading = false;
+        g_unloading = g_reloading = false;
 }
 } // namespace
 
@@ -651,7 +665,7 @@ SHVI_API shvi_bool_t shviIsReady(void)
 
 SHVI_API shvi_bool_t shviIsShuttingDown(void)
 {
-    return g_reloading;
+    return g_unloading;
 }
 
 SHVI_API void shviReloadPlugins(void)

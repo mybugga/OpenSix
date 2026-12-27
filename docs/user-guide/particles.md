@@ -25,6 +25,8 @@ OpenSix to install it.
 - **You see nothing in the game?** The effect appears on the ground right in front of you, so your character may hide a small one: look down
   or turn the camera. Some effects may still show nothing; try another one to start from.
 - Your own pictures can't be used yet, only the ones the effect has.
+- **There is room for 107 effects of your own.** With the mods support plugin of OpenSix 0.8.0 or older it is 14, and the game stops
+  while it starts with more. OpenSix tells you before you get there: update mods support when it offers to.
 
 ## Take it out again
 

@@ -1,6 +1,7 @@
 {
   "Ui.Options.InstallUpdates": "自動安裝更新",
   "Ui.Options.SignedUpdateFeedRequired": "自動安裝需要為此組建設定已簽署的更新來源。",
+  "Ui.Options.UpdatesNeedSetup": "只有透過 OpenSix 安裝程式安裝的複本才能自動更新。",
   "Ui.Game.Welcome": "歡迎使用 OpenSix",
   "Ui.Game.SetupChoose": "請選擇受支援的遊戲安裝項目，或瀏覽至其安裝資料夾。",
   "Ui.Game.SetupAccess": "OpenSix 無法讀取 {0} 中所需的遊戲檔案。請選擇其他安裝項目。",

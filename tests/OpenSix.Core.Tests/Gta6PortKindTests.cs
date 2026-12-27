@@ -18,7 +18,8 @@ public sealed class Gta6PortKindTests
 
     static Gta6PortSetup Setup(params (string Option, string Value)[] options) => new(@"C:\Mods\0a1b2c-Loose Shirt.rar", options.ToDictionary(o => o.Option, o => o.Value));
 
-    // Those the window leaves out are about where things go and whether they are installed, which its buttons say.
+    // Those the window leaves out are about where things go and whether they are installed, which its buttons say, and which Blender
+    // is used, which the app's options do.
     [Fact]
     public void TheWindowsHaveTheCommandLinesOptions()
     {
@@ -26,7 +27,7 @@ public sealed class Gta6PortKindTests
         foreach (var kind in Gta6PortKind.All)
         {
             var known = Regex.Match(code, $@"\[""gta6 {kind.Command}""\] = ""(?<options>[^""]*)""").Groups["options"].Value.Split(' ');
-            Assert.Equal(known.Except(["dry-run", "game", "install", "mods", "pack-only", "work"]).Order(), OptionsOf(kind).Order());
+            Assert.Equal(known.Except(["blender", "dry-run", "game", "install", "mods", "pack-only", "work"]).Order(), OptionsOf(kind).Order());
         }
     }
 

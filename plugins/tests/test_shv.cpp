@@ -1,8 +1,9 @@
-// Test script for ScriptHookVI under larp (see run.ps1). Loaded as a *.asi it prints "shv <its file name> registered"
-// once scriptRegister (through ScriptHookVI.dll) has taken its script. In the game the script writes test_shv.log beside
+// Test script for ScriptHookVI under larp (see run.ps1). Loaded as a *.asi it prints "shv <its file name> registered,
+// shutting down <0 or 1>" once scriptRegister (through ScriptHookVI.dll) has taken its script. In the game the script writes test_shv.log beside
 // itself every two seconds: frames run, the player's ped, its position and health, the peds and vehicles around. F9 lifts
-// the player ten metres, so a script calling a native that changes the world shows in the game. With OPENSIX_TEST_SHV
-// set to reload or unload, the first copy loaded asks for that (shviReloadPlugins, shviRequestUnload).
+// the player ten metres, so a script calling a native that changes the world shows in the game. Unloaded in the game
+// ("shv unload"), it writes "last frame" once shviIsShuttingDown says so. With OPENSIX_TEST_SHV set to reload or unload,
+// the first copy loaded asks for that (shviReloadPlugins, shviRequestUnload).
 #include <windows.h>
 
 #include <atomic>
@@ -55,7 +56,7 @@ void ScriptMain()
 {
     Write("script started, ready %d, natives %u", shviIsReady(), shviGetNativeCount());
     ULONGLONG next = 0;
-    for (;;)
+    while (!shviIsShuttingDown())
     {
         shvi::Ped player = shvi::invoke<shvi::Ped>(kPlayerPedId);
         if (g_lift.exchange(false) && player)
@@ -76,6 +77,7 @@ void ScriptMain()
         }
         scriptWait(0);
     }
+    Write("last frame, natives still work: player %d", shvi::invoke<shvi::Ped>(kPlayerPedId).valid());
 }
 } // namespace
 
@@ -89,8 +91,8 @@ BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID)
         wchar_t path[MAX_PATH];
         GetModuleFileNameW(module, path, ARRAYSIZE(path));
         const wchar_t* name = wcsrchr(path, L'\\');
-        char line[MAX_PATH + 32];
-        int size = sprintf_s(line, "shv %ls registered\r\n", name ? name + 1 : path);
+        char line[MAX_PATH + 64];
+        int size = sprintf_s(line, "shv %ls registered, shutting down %d\r\n", name ? name + 1 : path, shviIsShuttingDown());
         DWORD written;
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, size, &written, nullptr);
         wchar_t test[16];

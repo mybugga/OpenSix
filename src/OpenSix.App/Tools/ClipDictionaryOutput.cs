@@ -37,9 +37,11 @@ static class ClipDictionaryOutput
     public static async Task Install(ToolJob job, string gameFolder, Rpf9Keys keys, BuiltClipDictionary built,
         IReadOnlyList<(string Clip, string Label)> catalog, IProgress<Gta6ImportProgress> progress, CancellationToken cancellation)
     {
+        string mods = Path.Combine(gameFolder, ModsFolder.FolderName);
+        if (built.Effects.Count > 0)
+            await Task.Run(() => Gta6ParticleInstaller.RequireRoom(gameFolder, mods, keys, [.. built.Effects.Select(effect => effect.Built.Dictionary)]), cancellation);
         await CopyArchive(gameFolder, ClipArchive, progress, cancellation);
         progress.Report(new($"Adding {built.Name} to {ClipArchive}", 0.9));
-        string mods = Path.Combine(gameFolder, ModsFolder.FolderName);
         job.WriteAll(await Task.Run(() => Gta6AnimationImporter.Install(mods, keys, built.Name, built.Data, built.Flags, catalog, scene: built.Scene), cancellation));
         foreach (var (effect, label) in built.Effects)
             await ParticleOutput.Install(job, gameFolder, keys, effect, label, progress, cancellation);

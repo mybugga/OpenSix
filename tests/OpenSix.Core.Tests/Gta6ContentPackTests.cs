@@ -11,6 +11,7 @@ using OpenSix.Core.Formats.Gtav;
 namespace OpenSix.Core.Tests;
 
 /// <summary>Prop and weapon packs, and mod packages that carry them or clothes.</summary>
+[Collection(nameof(Gta6PackageInstaller.RunningRunner))]
 public sealed class Gta6ContentPackTests : IDisposable
 {
     static string Gta6Folder => Environment.GetEnvironmentVariable("OPENSIX_GTA6") ?? "";

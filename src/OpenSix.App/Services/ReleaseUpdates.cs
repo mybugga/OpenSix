@@ -21,7 +21,11 @@ internal static class ReleaseUpdates
     internal static Version CurrentVersion { get; } = AppAssembly.GetName().Version ?? new Version(1, 0, 0, 0);
     internal static string? FeedAddress { get; } = ReadMetadata("OpenSixUpdateFeed");
     static string? UpdatePublicKey { get; } = ReadMetadata("OpenSixUpdatePublicKey");
-    internal static bool CanInstall => TryHttpsUri(FeedAddress, out _) && !string.IsNullOrWhiteSpace(UpdatePublicKey);
+    /// <summary>The setup leaves its uninstaller beside the app. A copy from the zip has none and is not updated in place.</summary>
+    internal static bool IsInstalled { get; } = File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"));
+    internal static bool HasSignedFeed => TryHttpsUri(FeedAddress, out _) && !string.IsNullOrWhiteSpace(UpdatePublicKey);
+    internal static bool CanInstall => IsInstalled && HasSignedFeed;
+    static string StagingFolder => Path.Combine(AppSettings.SettingsDirectory, "UpdateStaging");
 
     internal sealed record Release(Version Version, Uri Page, ReleaseInstaller.Installer? Installer);
 
@@ -32,6 +36,7 @@ internal static class ReleaseUpdates
     {
         if (!TryHttpsUri(FeedAddress, out var feed))
             throw new InvalidDataException("This build has no release feed.");
+        ReleaseInstaller.DeleteOldSetups(StagingFolder);
         var manifest = await Client.GetStringAsync(feed).ConfigureAwait(false);
         return Parse(manifest);
     }
@@ -66,7 +71,7 @@ internal static class ReleaseUpdates
         if (!CanInstall || release.Installer == null)
             throw new InvalidOperationException("The release installer or public key is unavailable.");
         return ReleaseInstaller.PrepareAsync(InstallerClient, release.Installer, release.Version, UpdatePublicKey!,
-            Path.Combine(AppSettings.SettingsDirectory, "UpdateStaging"), cancellationToken);
+            StagingFolder, cancellationToken);
     }
 
     static bool TryHttpsUri(string? text, out Uri uri)

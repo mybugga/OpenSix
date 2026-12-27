@@ -37,6 +37,9 @@ overwritten; build it again, then `shv reload` loads every plugin of the `asi` f
 new ones). `shv` alone lists the plugins and their scripts. Scripts can do the same with `shviReloadPlugins` and
 `shviRequestUnload`.
 
+Before a plugin goes, its scripts run on for ten frames in which `shviIsShuttingDown` says 1: give back there what would
+stay in the world without them (objects, effects, cameras, controls), then return from `ScriptMain`.
+
 ## Writing scripts
 
 - `DllMain` registers the script with `scriptRegister(module, ScriptMain)` and takes it away with
@@ -45,8 +48,10 @@ new ones). `shv` alone lists the plugins and their scripts. Scripts can do the s
   returns, the script ends.
 - Call natives (`natives.h`, or `shvi::invoke<Result>(hash, args...)` for any other) only from `ScriptMain`. Called from
   `DllMain`, a keyboard handler or a thread of your own they do nothing and return zero.
-- `keyboardHandlerRegister` gets every key going down and up while the game has the focus; set a flag there and act on
-  it in `ScriptMain`, as the example does.
+- `keyboardHandlerRegister` gets every key going down and up while the game has the focus and the in-game console is
+  shut; set a flag there and act on it in `ScriptMain`, as the example does. A script that reads keys itself can ask
+  whether the console has them: `opensixConsoleOpen` in `xinput1_4.dll` (`int (*)(void)`, look it up with
+  `GetProcAddress`) says 1 then.
 - `worldGetAllPeds`, `worldGetAllVehicles` and `worldGetAllObjects` list the entities around the player. The game has a
   fixed number of handles and crashes when they run out, so a quarter of them is always left to it: in a busy place a
   list can miss entities that have no handle yet.

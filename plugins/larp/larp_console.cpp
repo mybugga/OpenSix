@@ -710,7 +710,7 @@ const uint32_t* FindActions()
 // path larp hands it on by; the commands' own per-frame work after.
 void FrameWork()
 {
-    if (g_open.load() || GetTickCount64() - g_closedAt.load() < kLockoutAfterClose)
+    if (ConsoleHasKeys())
     {
         if (g_actions)
             for (int i = 0; i < kActionCount; i++)
@@ -850,6 +850,18 @@ void StartConsole(const std::wstring& game, const std::wstring& logs)
 bool ConsoleOpen()
 {
     return g_open.load();
+}
+
+bool ConsoleHasKeys()
+{
+    return g_open.load() || GetTickCount64() - g_closedAt.load() < kLockoutAfterClose;
+}
+
+// For plugins that read keys themselves: they look it up in xinput1_4.dll with GetProcAddress, and leave keys alone
+// while it says 1.
+extern "C" __declspec(dllexport) int opensixConsoleOpen(void)
+{
+    return ConsoleHasKeys();
 }
 
 void ConsolePrint(Tone tone, const wchar_t* format, ...)

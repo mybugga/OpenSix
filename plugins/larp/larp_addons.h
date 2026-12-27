@@ -10,6 +10,9 @@
 // Safe to call from DllMain.
 bool StartArchiveAdditions(const std::vector<std::wstring>& manifests);
 
+// How many files of a kind (the last number of a resource record) the manifests add.
+uint32_t AddedFiles(uint32_t kind);
+
 // Called from the table-setup hook (larp_redirects) for an archive the game's packfile constructor is setting up, before
 // it registers the archive: gives the packfile its table with the archive's new entries added, so the game registers
 // them with the archive's own, on every mount (the worker adds them only once, after registration, which a re-mount of

@@ -2,8 +2,13 @@
 
 ## Install
 
-Download the latest `OpenSix-<version>-win-x64` zip from the project's releases, unzip it anywhere and run `OpenSix.exe`.
-It needs nothing else installed. The zip also holds:
+Download the latest `OpenSix-<version>-setup.exe` from the project's releases and run it. It installs for your Windows
+account without administrator rights, adds OpenSix to the Start menu, and is removed under **Settings > Apps**. Your
+OpenSix settings stay when you remove it. OpenSix then tells you about new versions when it starts and installs them if you
+say yes; **Options** turns that off, or installs them without asking.
+
+To use OpenSix without installing it, download the `OpenSix-<version>-win-x64` zip instead, unzip it anywhere and run
+`OpenSix.App.exe`. It needs nothing else installed. Both hold:
 
 - `cli\opensix.exe`, the [command line](cli.md);
 - `plugins\`, the game plugins the [ASI Manager](mods.md) installs.

@@ -93,7 +93,7 @@ static partial class CommandLine
         ["gta6 name-hash"] = "",
         ["gta6 object-install"] = "game mods",
         ["gta6 object-list"] = "game mods",
-        ["gta6 object-port"] = "colours dry-run game gtav install mods movable name object pack-only replace",
+        ["gta6 object-port"] = "blender colours dry-run game gtav install mods movable name object pack-only replace size",
         ["gta6 object-uninstall"] = "game mods",
         ["gta6 pack-install"] = "game mods",
         ["gta6 pack-list"] = "game mods",

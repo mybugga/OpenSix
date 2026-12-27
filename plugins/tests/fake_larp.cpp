@@ -56,5 +56,7 @@ int wmain(int argc, wchar_t** argv)
     XINPUT_STATE state = {};
     DWORD result = XInputGetState(0, &state);
     wprintf(L"xinput => %s\n", result == ERROR_DEVICE_NOT_CONNECTED || result == ERROR_SUCCESS ? L"system" : L"broken");
+    auto consoleOpen = reinterpret_cast<int (*)()>(GetProcAddress(GetModuleHandleW(L"xinput1_4.dll"), "opensixConsoleOpen"));
+    wprintf(L"console open => %d\n", consoleOpen ? consoleOpen() : -1);
     return 0;
 }

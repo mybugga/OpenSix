@@ -138,8 +138,13 @@ public sealed partial class AppSettings
     public bool ClearFilterOnArchiveOpen { get; set; }
     public bool CloseArchivesWhenLaunchingGame { get; set; }
     public bool MinimizeWhenLaunchingGame { get; set; }
-    public bool CheckForUpdatesOnStartup { get; set; }
+    // Saved under another name than before updates existed, when every settings file was written with it off.
+    [JsonPropertyName("CheckForUpdates")]
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
     public bool InstallUpdatesAutomatically { get; set; }
+    /// <summary>The version the user said No to at startup, which is not offered again there.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeclinedUpdate { get; set; }
     [GamePreference] public bool RestoreLastSession { get; set; }
     [GamePreference] public BrowserSession? LastSession { get; set; }
 

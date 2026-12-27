@@ -34,6 +34,8 @@ namespace
 constexpr uint64_t kChunkColumn = 0xE0C12D7A5D4884C5;   // per entry: u32 offset to its chunk items from the row, u16 count, u8 8, u8 kind
 constexpr uint64_t kDependenciesColumn = 0x97C27D974803FFEC;
 constexpr uint64_t kFloatListColumn = 0xD07A10F04686160D;
+constexpr uint64_t kNameColumn = 0x73BCB72DCE74F11F;      // the entry's path hash
+constexpr uint64_t kResourceColumn = 0xBA180AFB232D1B4B;  // the resource record: 20 bytes, the last 4 the file's kind
 constexpr uint64_t kTrailerFlag = 1;                     // descriptor flag: the column is kept in the trailer
 
 // 930.048.020: the entry registration, the archive collections and the streaming engine.
@@ -1059,13 +1061,23 @@ void InstallNamedArchiveLookup(uint8_t* image)
     ModsLogLine(L"Additions: joaat and Murmur lookup preserve stock and addon names");
 }
 
-// An addition's name row (the entry's path hash): two additions with the same one in an archive are the same entry.
-const std::vector<uint8_t>* NameRow(const Addition& addition)
+const std::vector<uint8_t>* RowOf(const Addition& addition, uint64_t id)
 {
     for (const auto& [column, row] : addition.rows)
-        if (column == 0x73BCB72DCE74F11Full)
+        if (column == id)
             return &row;
     return nullptr;
+}
+
+uint32_t AddedFiles(uint32_t kind)
+{
+    uint32_t files = 0;
+    if (g_archives)
+        for (const auto& archive : *g_archives)
+            for (const auto& addition : archive.entries)
+                if (const auto* record = RowOf(addition, kResourceColumn); record && record->size() == 20)
+                    files += ReadU32(record->data() + 16) == kind;
+    return files;
 }
 
 bool StartArchiveAdditions(const std::vector<std::wstring>& manifests)
@@ -1086,9 +1098,10 @@ bool StartArchiveAdditions(const std::vector<std::wstring>& manifests)
             into->namedLookup |= group.namedLookup;
             for (auto& addition : group.entries)
             {
-                const auto* name = NameRow(addition);
+                // Two additions of the same name in an archive are the same entry.
+                const auto* name = RowOf(addition, kNameColumn);
                 for (size_t i = 0; name && i < into->entries.size(); i++)
-                    if (const auto* other = NameRow(into->entries[i]); other && *other == *name)
+                    if (const auto* other = RowOf(into->entries[i], kNameColumn); other && *other == *name)
                     {
                         into->entries.erase(into->entries.begin() + i);
                         break;

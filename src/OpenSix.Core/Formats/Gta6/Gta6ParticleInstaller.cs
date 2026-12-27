@@ -2,8 +2,13 @@ using System.Text.Json.Nodes;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Hashing;
+using OpenSix.Core.Mods;
 
 namespace OpenSix.Core.Formats.Gta6;
+
+/// <summary>Why the game has no room for more particle dictionaries (<see cref="Gta6ParticleInstaller.Refusal"/>).</summary>
+/// <param name="OldPlugin">There is room once the larp plugin is updated.</param>
+public sealed record Gta6ParticleRefusal(string Message, bool OldPlugin);
 
 /// <summary>
 /// Finds the game's particle dictionaries, and adds addon ones to a mods folder: the dictionary goes into the folder's
@@ -16,6 +21,11 @@ public static class Gta6ParticleInstaller
     public const string ArchivePath = "data/effects/ptfx/fxlists";
     public const string GroupPrefix = "particle ";
     const string Archive = "data.rpf";
+
+    // The game's store of particle dictionaries has 240 places, the game has 226 of its own, and it stops while it starts
+    // when one finds no place. The larp plugin makes a place for each added one, but not one from before that.
+    const int MostWithOldPlugin = 14;
+    const int MostNamed = 12;
 
     /// <summary>An installed effect, as the in-game menu lists it.</summary>
     public sealed record Installed(string Dictionary, string Effect, string Label);
@@ -82,7 +92,13 @@ public static class Gta6ParticleInstaller
         var files = Rpf9Manifest.Read(modsFolder);
         if (files.FirstOrDefault(file => file.Owner != owner && file.Lines.Any(line => Adds(line, nameHash))) is { } other)
             throw new InvalidOperationException($"{other.Owner} already adds something named {built.Dictionary}: choose another name.");
-        RequireRoom(path, keys, built.Dictionary, files.SelectMany(file => file.Lines));
+        using (var archive = Rpf9Archive.Open(path, keys))
+        using (var particles = archive.OpenNested(ParticleArchive(archive)))
+        {
+            RequireNewName(particles, built.Dictionary);
+            if (Refusal(particles.Header, modsFolder, [built.Dictionary], []) is { } refusal)
+                throw new InvalidOperationException(refusal.Message);
+        }
 
         bool replacing = files.Any(file => file.Owner == owner);
         using (var rewind = Gta6ModsRewind.BeginKeepingOld(modsFolder, keys, path, owner))
@@ -130,17 +146,50 @@ public static class Gta6ParticleInstaller
             : [];
     }
 
-    // The dictionary's name must be new, and the plugin's table must have room for it.
-    static void RequireRoom(string path, Rpf9Keys keys, string dictionary, IEnumerable<string> lines)
+    /// <summary>
+    /// Why these dictionaries don't fit into the game beside the ones the mods folder has; null when they do. One it has
+    /// already takes the place of that.
+    /// </summary>
+    /// <param name="leaving">Ones the mods folder has that come out first, as those of a package's earlier version.</param>
+    public static Gta6ParticleRefusal? Refusal(string gameFolder, string modsFolder, Rpf9Keys keys, IReadOnlyCollection<string> adding,
+        IReadOnlyCollection<string>? leaving = null)
     {
-        using var archive = Rpf9Archive.Open(path, keys);
+        string copy = Path.Combine(modsFolder, Archive);
+        using var archive = Rpf9Archive.Open(File.Exists(copy) ? copy : Path.Combine(gameFolder, Archive), keys);
         using var particles = archive.OpenNested(ParticleArchive(archive));
-        ulong nameHash = Rpf9Names.Hash(dictionary), id = particles.Header.ArchiveId;
-        RequireNewName(particles, dictionary);
-        uint stock = particles.Header.EntryCount;
-        int others = lines.Count(line => line.StartsWith($"add {id:X16} ", StringComparison.Ordinal) && !Adds(line, nameHash));
-        if (stock + others + 1 >= (stock < 0xFF ? 0xFF : 0xFFFF))
-            throw new InvalidDataException("The game's particle archive has no room left for another dictionary.");
+        return Refusal(particles.Header, modsFolder, adding, leaving ?? []);
+    }
+
+    internal static Gta6ParticleRefusal? Refusal(Rpf9Header table, string modsFolder, IReadOnlyCollection<string> adding, IReadOnlyCollection<string> leaving)
+    {
+        var going = adding.Concat(leaving).ToHashSet(StringComparer.Ordinal);
+        var hashes = going.Select(name => Rpf9Names.Hash(name)).ToList();
+        string start = $"add {table.ArchiveId:X16} ";
+        int count = adding.Count + Rpf9Manifest.AllLines(modsFolder)
+            .Count(line => line.StartsWith(start, StringComparison.Ordinal) && !hashes.Any(hash => Adds(line, hash)));
+        // The plugin keeps the width of the table's indexes, whose largest value stands for none.
+        long most = (table.EntryCount < 0xFF ? 0xFE : 0xFFFE) - table.EntryCount;
+        if (count > most)
+            return new($"The game's archive has room for {most} added particle dictionaries, and there would be {count}: take some out first{Staying()}.", false);
+        if (count > MostWithOldPlugin && ModsFolder.RecordedRunner(modsFolder) is { } runner &&
+            ModsFolder.KeepsStoreSizes(Path.Combine(runner, ModsFolder.RunnerPluginFile)))
+            return new($"With {count} added particle dictionaries the game would stop while it starts: OpenSix's plugin beside its runner is an older one, " +
+                $"which has room for {MostWithOldPlugin}. Update mods support for GTA VI in OpenSix, or take some out first{Staying()}.", true);
+        return null;
+
+        string Staying()
+        {
+            var names = List(modsFolder).Select(effect => effect.Dictionary).Distinct().Where(name => !going.Contains(name)).ToList();
+            return names.Count == 0 ? ""
+                : $" (installed: {string.Join(", ", names.Take(MostNamed))}{(names.Count > MostNamed ? $" and {names.Count - MostNamed} more" : "")})";
+        }
+    }
+
+    /// <summary>Refuses dictionaries that don't fit (<see cref="Refusal"/>), before anything is installed.</summary>
+    public static void RequireRoom(string gameFolder, string modsFolder, Rpf9Keys keys, IReadOnlyCollection<string> adding)
+    {
+        if (Refusal(gameFolder, modsFolder, keys, adding) is { } refusal)
+            throw new InvalidOperationException(refusal.Message);
     }
 
     static bool Adds(string line, ulong nameHash) => line.StartsWith("add ", StringComparison.Ordinal) &&

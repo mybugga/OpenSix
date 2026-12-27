@@ -169,8 +169,9 @@ static partial class Gta6Cli
         opensix gta6 weapon-list                          List the addon weapons.
         opensix gta6 weapon-sounds                        Rebuild the addon weapons' gunshots after addon sounds were
                                                           added or removed, which stay silent until then.
-        opensix gta6 object-port <.ydr|.yft|.zip|.rar|.7z|.rpf|folder> [--object <model>] [--name <new name>] [--replace <game prop>]
-                                [--gtav <GTA V folder>] [--movable] [--colours] [--pack-only] [--dry-run]
+        opensix gta6 object-port <.ydr|.yft|.blend|.fbx|.glb|.obj|.zip|.rar|.7z|.rpf|folder> [--object <model>] [--name <new name>] [--replace <game prop>]
+                                [--size <metres>] [--gtav <GTA V folder>] [--movable] [--colours] [--pack-only] [--dry-run]
+                                [--blender <blender.exe>]
                                                           Install the models of a GTA V object mod as GTA VI addon props
                                                           (only one with --object, under another name with --name), or one
                                                           of them instead of a prop of the game. A name the game has
@@ -181,6 +182,10 @@ static partial class Gta6Cli
                                                           mods that don't say (no .ytyp). --colours
                                                           adds each other colour a sign or the like can have in
                                                           GTA V as an object of its own (<name>_tint<number>).
+                                                          A model file of another program (.blend, FBX, glTF, VRM,
+                                                          OBJ, Collada, USD, 3DS, PLY, STL) is read with Blender; what
+                                                          is visible in it becomes one object, --size metres along
+                                                          its longest side, or as large as the file has it.
         opensix gta6 object-install <file.o6prop>...      Install prop packs (the game must be closed).
         opensix gta6 object-uninstall <name>              Take an addon object out, or all those of a mod (as object-list
                                                           names it).
@@ -888,7 +893,8 @@ static partial class Gta6Cli
         var (gtav, gtavKeys) = Gtav(options, "Textures of its own that the mod uses stay plain.");
         return PortFiles(options, "object-install", OpenSix.Core.Formats.Gta6.Port.Gta6ClothingPort.PackName(source) + OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPack.Extension,
             (output, pack) => OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Install(source, game, mods, keys, gtavKeys, options.GetValueOrDefault("object"), options.GetValueOrDefault("name"),
-                options.GetValueOrDefault("replace"), gtav, options.ContainsKey("movable"), options.ContainsKey("colours"), output, pack: pack));
+                options.GetValueOrDefault("replace"), gtav, options.ContainsKey("movable"), options.ContainsKey("colours"), output, pack: pack,
+                size: OpenSix.Core.Formats.Gta6.Port.Gta6ObjectPort.Size(options.GetValueOrDefault("size")), blender: options.GetValueOrDefault("blender")));
     }
 
     static int ImportPed(string sourcePath, Dictionary<string, string> options, Rpf9Keys keys)

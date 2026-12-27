@@ -1,6 +1,7 @@
 {
   "Ui.Options.InstallUpdates": "Frissítések automatikus telepítése",
   "Ui.Options.SignedUpdateFeedRequired": "Az automatikus telepítéshez ehhez a kiadáshoz beállított, aláírt frissítési forrás szükséges.",
+  "Ui.Options.UpdatesNeedSetup": "Csak az OpenSix telepítőjével telepített példány tudja frissíteni önmagát.",
   "Ui.Game.Welcome": "Üdvözli a OpenSix",
   "Ui.Game.SetupChoose": "Válasszon egy támogatott játéktelepítést, vagy tallózza ki a mappáját.",
   "Ui.Game.SetupAccess": "A OpenSix nem tudta olvasni a játék egyik szükséges fájlját a(z) {0} mappában. Válasszon másik telepítést.",

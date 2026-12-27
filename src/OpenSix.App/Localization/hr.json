@@ -1,6 +1,7 @@
 {
   "Ui.Options.InstallUpdates": "Automatski instaliraj ažuriranja",
   "Ui.Options.SignedUpdateFeedRequired": "Za automatsku instalaciju ovom je izdanju potreban konfiguriran izvor potpisanih ažuriranja.",
+  "Ui.Options.UpdatesNeedSetup": "Samo kopija instalirana OpenSix instalacijskim programom može se sama ažurirati.",
   "Ui.Game.Welcome": "Dobro došli u OpenSix",
   "Ui.Game.SetupChoose": "Odaberite instalaciju podržane igre ili pronađite njezinu mapu.",
   "Ui.Game.SetupAccess": "OpenSix nije mogao pročitati potrebnu datoteku igre u mapi {0}. Odaberite drugu instalaciju.",

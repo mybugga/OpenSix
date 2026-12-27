@@ -27,7 +27,7 @@ internal static class ReleaseInstaller
             throw new InvalidDataException("The installer download size does not match the signed size.");
 
         string directory = Directory.CreateDirectory(stagingFolder).FullName;
-        string path = Path.Combine(directory, $"OpenSix-{version.ToString(4)}-{Guid.NewGuid():N}.msi");
+        string path = Path.Combine(directory, $"OpenSix-{version.ToString(4)}-{Guid.NewGuid():N}-setup.exe");
         string partial = path + ".partial";
         bool partialCreated = false;
         try
@@ -71,6 +71,22 @@ internal static class ReleaseInstaller
         }
     }
 
+    /// <summary>Deletes the setups earlier updates left behind. A recent one may still be running.</summary>
+    internal static void DeleteOldSetups(string stagingFolder)
+    {
+        try
+        {
+            if (!Directory.Exists(stagingFolder))
+                return;
+            foreach (var file in new DirectoryInfo(stagingFolder).EnumerateFiles("OpenSix-*"))
+                if (file.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-1))
+                    file.Delete();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     static byte[] VerifySignature(Installer package, Version version, string publicKey)
     {
         if (package.Size is < 1 or > MaximumPackageSize)
@@ -91,7 +107,7 @@ internal static class ReleaseInstaller
                 throw new InvalidDataException("The installer signing key must be a DER RSA public key of at least 2048 bits.");
 
             string size = package.Size.ToString(CultureInfo.InvariantCulture);
-            var message = Encoding.UTF8.GetBytes($"OpenSix MSI\n{version.ToString(4)}\n{size}\n{Convert.ToHexString(expectedHash)}\n");
+            var message = Encoding.UTF8.GetBytes($"OpenSix setup\n{version.ToString(4)}\n{size}\n{Convert.ToHexString(expectedHash)}\n");
             verified = rsa.VerifyData(message, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         }
         catch (Exception e) when (e is FormatException or CryptographicException)

@@ -183,7 +183,8 @@ public partial class PackageInstallerWindow
             CheckRows.Children.Add(CheckRow(warning, "AppWarningTextBrush"));
         if (CheckRows.Children.Count == 0)
             CheckRows.Children.Add(CheckRow(InterfaceLocalization.Text("Ui.Package.Ready"), "AppMutedTextBrush"));
-        ModsSupportButton.Visibility = check.ModsSupportMissing ? Visibility.Visible : Visibility.Collapsed;
+        ModsSupportButton.SetResourceReference(ContentProperty, check.ModsSupportTooOld ? "Ui.Package.UpdateModsSupport" : "Ui.Package.InstallModsSupport");
+        ModsSupportButton.Visibility = check.ModsSupportMissing || check.ModsSupportTooOld ? Visibility.Visible : Visibility.Collapsed;
         InstallButton.IsEnabled = check.CanInstall;
     }
 

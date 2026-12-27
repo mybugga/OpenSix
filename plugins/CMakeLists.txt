@@ -59,7 +59,7 @@ opensix_plugin(opensix_asi OpenSix .asi)
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
 add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def larp/larp.rc
-    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_image.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp
+    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_image.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_stores.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp
     larp/larp_animations.cpp larp/larp_camera.cpp larp/larp_clothes.cpp larp/larp_commands.cpp larp/larp_console.cpp larp/larp_console_text.cpp larp/larp_crash.cpp larp/larp_entities.cpp larp/larp_game_commands.cpp larp/larp_give.cpp larp/larp_guns.cpp larp/larp_input.cpp larp/larp_marks.cpp larp/larp_names.cpp larp/larp_natives.cpp larp/larp_objects.cpp larp/larp_overlay.cpp larp/larp_particles.cpp larp/larp_pools.cpp larp/larp_scene.cpp larp/larp_scene_file.cpp larp/larp_script.cpp larp/larp_seat.cpp larp/larp_walk.cpp larp/larp_weapon.cpp
     larp/larp_shv.cpp larp/larp_shv_ui.cpp larp/larp_shv_world.cpp)
 # It also runs ScriptHookVI scripts, exporting ScriptHookVI's functions (larp/larp_shv.cpp).
@@ -136,8 +136,9 @@ target_include_directories(test_shv PRIVATE third_party/scripthookvi)
 target_link_libraries(test_shv PRIVATE larp_scripthookvi)
 set_target_properties(test_shv PROPERTIES SUFFIX .asi RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
-# Test host for the larp plugin's table copies (new entries, redirects with longer chunk lists), on a made-up table.
-add_executable(tables_test tests/tables_test.cpp larp/larp_addons.cpp larp/larp_redirects.cpp larp/larp_manifest.cpp)
+# Test host for the larp plugin's table copies (new entries, redirects with longer chunk lists), on a made-up table, and
+# for the room it makes in the game's stores.
+add_executable(tables_test tests/tables_test.cpp larp/larp_addons.cpp larp/larp_redirects.cpp larp/larp_manifest.cpp larp/larp_stores.cpp)
 target_link_libraries(tables_test PRIVATE minhook psapi)
 set_target_properties(tables_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 

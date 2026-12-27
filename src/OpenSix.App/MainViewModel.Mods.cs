@@ -136,7 +136,7 @@ public sealed partial class MainViewModel
             {
                 LoadedByRunner = true,
                 RunnerFolder = settings.Gta6RunnerFolder is { Length: > 0 } saved && Directory.Exists(saved) ? saved
-                    : ModsFolder.FindRunningRunner() ?? ModsFolder.RecordedRunner(game.Folder),
+                    : ModsFolder.FindRunningRunner() ?? ModsFolder.RecordedRunner(Path.Combine(game.Folder, ModsFolder.FolderName)),
             }
             : null;
         gta6Runner = null;

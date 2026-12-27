@@ -7,6 +7,7 @@ using OpenSix.Core.Imaging;
 
 namespace OpenSix.Core.Tests;
 
+[Collection(nameof(Gta6PackageInstaller.RunningRunner))]
 public class Gta6PackageInstallerTests : IDisposable
 {
     static Rpf9Keys Keys => Rpf9ArchiveTests.Synthetic.Value;

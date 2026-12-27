@@ -320,12 +320,13 @@ public abstract partial class Gta6PortKind
         public override string Id => "Object";
         public override string Command => "object-port";
         public override (string, bool) Pick => ("object", false);
-        public override IReadOnlyList<string> Extensions { get; } = [".zip", ".rar", ".7z", ".rpf", ".ydr", ".yft"];
+        public override IReadOnlyList<string> Extensions { get; } = [".zip", ".rar", ".7z", ".rpf", ".ydr", ".yft", .. Gta6PortSource.ModelExtensions];
 
         public override IReadOnlyList<Gta6PortField> Fields { get; } =
         [
             new("name", Gta6PortInput.Text),
             new("replace", Gta6PortInput.Text),
+            new("size", Gta6PortInput.Text),
             new("gtav", Gta6PortInput.Folder),
             new("movable", Gta6PortInput.Flag),
             new("colours", Gta6PortInput.Flag),
@@ -339,7 +340,7 @@ public abstract partial class Gta6PortKind
 
         static IReadOnlyList<string> Run(Gta6PortSetup setup, Gta6PortPlace place, string? buildOnly, Action<Gta6PortStage>? watch = null, string? pack = null) =>
             Gta6ObjectPort.Install(setup.Source, place.Game, place.Mods, place.Keys, place.GtavKeys, setup["object"], setup["name"], setup["replace"], setup["gtav"],
-                setup.Has("movable"), setup.Has("colours"), buildOnly, watch, pack);
+                setup.Has("movable"), setup.Has("colours"), buildOnly, watch, pack, Gta6ObjectPort.Size(setup["size"]));
 
         public override string PackExtension => Gta6ObjectPack.Extension;
 

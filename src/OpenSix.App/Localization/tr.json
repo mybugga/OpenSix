@@ -1,6 +1,7 @@
 {
   "Ui.Options.InstallUpdates": "Güncellemeleri otomatik olarak yükle",
   "Ui.Options.SignedUpdateFeedRequired": "Otomatik yükleme için bu derlemeye yapılandırılmış, imzalı bir sürüm akışı gerekir.",
+  "Ui.Options.UpdatesNeedSetup": "Yalnızca OpenSix kurulum programıyla yüklenen bir kopya kendini güncelleyebilir.",
   "Ui.Game.Welcome": "OpenSix’e hoş geldiniz",
   "Ui.Game.SetupChoose": "Desteklenen bir oyun kurulumu seçin veya kurulum klasörüne göz atın.",
   "Ui.Game.SetupAccess": "OpenSix, {0} konumunda gerekli bir oyun dosyasını okuyamadı. Başka bir kurulum seçin.",

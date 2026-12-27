@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\OpenSix.Cli\CommandLine*.cs" LinkBase="Cli" />
+    <Compile Include="..\..\src\OpenSix.App\Services\ReleaseInstaller.cs" LinkBase="App" />
   </ItemGroup>
 
   <ItemGroup>

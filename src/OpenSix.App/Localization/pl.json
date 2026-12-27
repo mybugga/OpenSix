@@ -1,6 +1,7 @@
 {
   "Ui.Options.InstallUpdates": "Instaluj aktualizacje automatycznie",
   "Ui.Options.SignedUpdateFeedRequired": "Automatyczna instalacja wymaga skonfigurowanego źródła podpisanych wydań dla tej kompilacji.",
+  "Ui.Options.UpdatesNeedSetup": "Tylko kopia zainstalowana instalatorem OpenSix może się sama aktualizować.",
   "Ui.Game.Welcome": "Witamy w OpenSix",
   "Ui.Game.SetupChoose": "Wybierz instalację obsługiwanej gry lub wskaż jej folder.",
   "Ui.Game.SetupAccess": "OpenSix nie mógł odczytać wymaganego pliku gry w folderze {0}. Wybierz inną instalację.",

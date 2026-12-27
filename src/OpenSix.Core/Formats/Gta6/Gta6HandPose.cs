@@ -28,7 +28,7 @@ public sealed class Gta6HandPose
         new("flat", "Flat", new(0, -12, 0, 0, -5), new(0, 2, 2), new(0, 2, 2), new(0, 2, 2), new(0, 2, 2)),
         new("spread", "Spread", new(-10, -28, 0, -5, -10), new(-8, 4, 4, 10), new(-6, 4, 4, 2), new(-6, 4, 4, -6), new(-8, 4, 4, -14)),
         new("fist", "Fist", OverTheFingers, IndexIn, MiddleIn, RingIn, LittleIn),
-        new("grip", "Grip", new(28, 6, -10, 10, 30), new(52, 62, 38), new(56, 62, 38), new(58, 60, 38), new(60, 56, 36)),
+        new("grip", "Grip", new(52, 14, -30, 30, 65), new(52, 62, 38), new(56, 62, 38), new(58, 60, 38), new(60, 56, 36)),
         new("clasp", "Round another hand", new(24, 2, -8, 14, 28), new(8, 40, 26, -3), new(14, 72, 42), new(20, 76, 44, 2), new(32, 70, 42, 5)),
         new("trigger", "Trigger finger", new(24, 6, -10, 10, 20), new(26, 44, 18, 6), new(62, 78, 46), new(64, 78, 46), new(66, 74, 44)),
         new("pinch", "Pinch", new(25, 18, -22, 22, 6), new(55, 57, 21), new(34, 38, 20), new(26, 32, 18), new(20, 28, 16)),

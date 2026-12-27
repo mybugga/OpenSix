@@ -1,6 +1,7 @@
 {
   "Ui.Options.InstallUpdates": "更新を自動でインストール",
   "Ui.Options.SignedUpdateFeedRequired": "自動インストールには、このビルド用に設定された署名付きのリリースフィードが必要です。",
+  "Ui.Options.UpdatesNeedSetup": "自動更新できるのは、OpenSix のセットアップでインストールしたものだけです。",
   "Ui.Game.Welcome": "OpenSix へようこそ",
   "Ui.Game.SetupChoose": "対応するゲームを選ぶか、そのインストールフォルダーを参照してください。",
   "Ui.Game.SetupAccess": "{0} にあるゲームに必要なファイルを読み込めませんでした。別のインストール先を選んでください。",
