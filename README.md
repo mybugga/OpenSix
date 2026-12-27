@@ -56,14 +56,16 @@ what you don't like. These are recordings of the real windows, with the AI's wor
 | ![Jason lifts a car: an AI opens its door and trunk in the Scene Builder, then the scene plays in GTA VI](docs/images/ai-car-lift.webp) | ![An AI makes a blue shock wave in the Particle Builder, then it goes off in GTA VI](docs/images/ai-blue-smash.webp) |
 | *"Open the door and the trunk while he lifts the car, and film it from two sides."* | *"Turn the game's punch dust into a big blue shock wave."* |
 
-## Thor Mode, made for the mod loader
+## New moves and effects
 
-<p align="center">
-  <a href="https://opensix.org/#thor"><img src="docs/images/thor-mode.webp" width="320" alt="Thor Mode in GTA VI: Jason flies over a beach, blows up a car and lands on a rooftop"></a>
-</p>
+| | | | |
+|---|---|---|---|
+| ![Jason flies low over a beach in GTA VI](docs/images/action-fly.webp) | ![Lightning runs down an axe Jason holds up under a dark sky](docs/images/action-lightning.webp) | ![Jason lifts a car with a hand gesture and it blows up](docs/images/action-car.webp) | ![Jason dives onto a rooftop and raises an axe](docs/images/action-land.webp) |
+| **Flying.** Moves posed in the Scene Builder. | **Lightning.** An effect made in the Particle Builder. | **A car in the air.** A script lifts it, then blows it up. | **A hard landing.** The axe is a 3D model added as a prop. |
 
-A script mod in beta, loaded by the OpenSix mod loader; its axe and effects are installed as one
-[`.o6mod` package](#mod-packages-o6mod). [Watch the whole video with sound](https://opensix.org/#thor).
+Make moves in the [Scene Builder](#scene-builder) and effects in the [Particle Builder](#particle-builder), and add props
+from your own 3D models. A script run by the mod loader plays them at the press of a key, and one
+[`.o6mod` file](#mod-packages-o6mod) installs it all. Recorded in GTA VI.
 
 ## GTA VI modding
 
