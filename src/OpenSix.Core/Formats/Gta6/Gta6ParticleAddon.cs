@@ -241,7 +241,13 @@ public static class Gta6ParticleAddon
 
     enum RuleKind { Effect, Emitter, Particle }
 
-    sealed record Rule(RuleKind Kind, string Name, IReadOnlyList<Gta6KeyframeProperty> Properties, IReadOnlyList<Gta6KeyframeProperty> Colours, bool HasModels = false);
+    sealed record Rule(RuleKind Kind, string Name, IReadOnlyList<Gta6KeyframeProperty> Properties, IReadOnlyList<Gta6KeyframeProperty> Colours, bool HasModels = false)
+    {
+        /// <summary>The regions of an emitter.</summary>
+        public IReadOnlyList<Gta6ParticleDomain> Domains { get; init; } = [];
+
+        public Gta6KeyframeProperty? Find(string name) => Properties.FirstOrDefault(property => property.Name == name);
+    }
 
     // Every rule the effects play; the rules of the source they leave out stay as they are, unused.
     static List<Rule> RulesOf(Gta6ParticleEffects source, List<Gta6ParticleEffectRule> effects)
@@ -252,7 +258,7 @@ public static class Gta6ParticleAddon
         var played = effects.SelectMany(effect => effect.Emitters).ToList();
         foreach (var emitter in source.EmitterRules.Where(rule => played.Any(emitter => Same(emitter.EmitterRule, rule.Name))))
             rules.Add(new Rule(RuleKind.Emitter, emitter.Name, [.. emitter.Properties, .. emitter.Domains.SelectMany(domain => domain.Properties)], [],
-                emitter.Domains.Any(domain => domain.SamplerModel != null)));
+                emitter.Domains.Any(domain => domain.SamplerModel != null)) { Domains = emitter.Domains });
         foreach (var particle in effects.SelectMany(effect => ParticlesOf(source, effect)).Distinct())
             rules.Add(new Rule(RuleKind.Particle, particle.Name, [.. particle.Behaviours.SelectMany(behaviour => behaviour.Properties)],
                 // How strongly it glows comes first, then the least and the most colour a particle can have over its life.
@@ -323,12 +329,10 @@ public static class Gta6ParticleAddon
         }
         if (made.Tilt != 0 || made.Turn != 0)
         {
-            const float Degree = MathF.PI / 180, LeastDistance = 0.02f;
+            const float Degree = MathF.PI / 180;
             var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -made.Turn * Degree) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -made.Tilt * Degree);
-            // Particles go from where they are made towards the target: one in the middle sends them all round.
-            var targets = Keyed("ptxTargetDomain:m_positionKFP").Where(property => Now(property).Any(key => Position(key.Value).Length() > LeastDistance)).ToList();
-            Set(targets, value => new Vector4(Vector3.Transform(Position(value), turn), value.W));
-            Tell(targets.Count, $"Direction: {targets.Count} emitters.", "Direction: these particles go all round, so there is nothing to turn.");
+            int turned = rules.Count(rule => TurnWay(rule, turn, Now, changed));
+            Tell(turned, $"Direction: {turned} emitters.", "Direction: these particles go all round, so there is nothing to turn.");
         }
         if (made.Colour is { } colour)
         {
@@ -345,6 +349,35 @@ public static class Gta6ParticleAddon
                 changed[property] = [new Gta6Keyframe(0, Vector4.Zero)];
             log.Add(scope + "Off.");
         }
+    }
+
+    // Turns the way an emitter's particles go: from the middle of where they are made towards the target. The target is moved
+    // in the space it is counted in, which can be turned with the creation region. False when they go all round.
+    static bool TurnWay(Rule rule, Quaternion turn, Func<Gta6KeyframeProperty, IReadOnlyList<Gta6Keyframe>> now,
+        Dictionary<Gta6KeyframeProperty, IReadOnlyList<Gta6Keyframe>> changed)
+    {
+        const float LeastDistance = 0.02f;
+        if (rule.Domains.FirstOrDefault(domain => domain.Kind == "target") is not { } domain || rule.Find("ptxTargetDomain:m_positionKFP") is not { } target)
+            return false;
+        IReadOnlyList<Gta6Keyframe> Creation(string name, bool matters) => matters && rule.Find("ptxCreationDomain:m_" + name) is { } property ? now(property) : [];
+        var turns = Creation("rotationKFP", domain.FromCreation);
+        var middles = Creation("positionKFP", !domain.FromCreation && !domain.FromPoint);
+        var places = now(target);
+
+        bool directed = false;
+        var keys = new List<Gta6Keyframe>();
+        foreach (float time in places.Concat(turns).Concat(middles).Select(key => key.Time).Distinct().Order())
+        {
+            var place = Gta6ParticlePreview.At(places, time, Vector4.Zero);
+            var middle = Position(Gta6ParticlePreview.At(middles, time, Vector4.Zero));
+            var region = Gta6ParticlePreview.TurnOf(Gta6ParticlePreview.At(turns, time, Vector4.Zero));
+            var way = Position(place) - middle;
+            directed |= way.Length() > LeastDistance;
+            keys.Add(new Gta6Keyframe(time, new Vector4(middle + Vector3.Transform(way, Quaternion.Conjugate(region) * turn * region), place.W)));
+        }
+        if (directed)
+            changed[target] = keys;
+        return directed;
     }
 
     static readonly string[] SpawnRates = ["ptxEmitterRule:m_spawnRateOverTimeKFP", "ptxEmitterRule:m_spawnRateOverDistKFP"];

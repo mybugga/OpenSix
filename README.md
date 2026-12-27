@@ -35,9 +35,9 @@ For GTA VI it also comes with the **OpenSix mod loader**, tools that port GTA V 
 and any 3D model, builders for your own scenes and particle effects, animation and sound import, and `.o6mod` files to
 share the result; see [GTA VI modding](#gta-vi-modding).
 
-**New in 0.8.0:** the Animation Builder is now the [Scene Builder](#scene-builder), with several people, vehicles, moving
-props, effects and film cameras. [`.o6mod` packages](#mod-packages-o6mod) carry clothes, props and weapons too, and a
-ported gun can have [a gunshot of your own](#weapons-early).
+**New in 0.9:** OpenSix comes as [a setup and keeps itself up to date](#download). Models from Blender and other programs
+can become [GTA VI props](#props-early), and the game takes up to 107 effect dictionaries of your own. In 0.9.1 the
+[Particle Builder](#particle-builder)'s preview shows particles flying the way they do in the game.
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.
@@ -77,7 +77,7 @@ can be uninstalled again. These tools are experimental: how a port looks in game
 
 ### Vehicle porter (beta)
 
-**Tools > Port Vehicle to GTA VI** turns a GTA V vehicle (its `.yft` files, their folder, a `dlc.rpf` or a `.zip`) into an
+**Tools > Port Vehicle to GTA VI** turns a GTA V vehicle (its `.yft` files, their folder, a `dlc.rpf`, or a `.zip`, `.rar` or `.7z`) into an
 addon vehicle built on the GTA VI vehicle that fits it best (wheels, seat and steering wheel). Blender bakes its
 materials, the preview shows the finished body with its textures, and installed vehicles can be previewed, uninstalled
 or saved as a pack to share. Cars, trucks, buses, motorbikes, boats, planes and helicopters have been ported.
@@ -134,8 +134,9 @@ game's own garments. Blender isn't needed.
 
 ### Props (early)
 
-**Tools > Port Prop to GTA VI** ports props with their textures and collision. They stand still, or fall and can be
-pushed, and one can be shown in place of a prop of the game.
+**Tools > Port Prop to GTA VI** ports GTA V props with their textures and collision, and makes props from your own 3D models:
+`.blend`, FBX, glTF, VRM, OBJ, Collada, USD, 3DS, PLY and STL (read with Blender 4.2 or newer). They stand still, or fall
+and can be pushed, and one can be shown in place of a prop of the game.
 
 ![A goat statue from a GTA V mod in the Port Prop window](docs/images/prop-porter-gta6.png)
 
@@ -166,7 +167,7 @@ nobody has played one in the game yet. See [the guide](docs/user-guide/animation
 ### Particle Builder
 
 **Tools > Particle Builder for GTA VI** makes a new effect (smoke, fire, sparks) from one of the game's, with your colour,
-size, speed and layers. Its preview is approximate, and an AI can work in the open window here too. See
+size, speed, direction and layers. Its preview is approximate, and an AI can work in the open window here too. See
 [the guide](docs/user-guide/particles.md).
 
 | | |
@@ -186,8 +187,7 @@ replacements of game files, textures, animation dictionaries and ASI plugins. Pl
 plain words what the package installs, warns when it holds ASI plugins and checks it against the player's game first; a
 failed or cancelled install takes out what it had put in, and **Tools > Installed GTA VI packages** uninstalls it again.
 Packages are made in **Tools > GTA VI package builder**, and **Add to package** in the windows that port vehicles,
-clothes, props and weapons puts the finished port straight into it. Packages with weapons,
-props or scenes need OpenSix 0.8.0.
+clothes, props and weapons puts the finished port straight into it.
 
 | | |
 |---|---|
@@ -217,7 +217,7 @@ example script, and `shv` in the console lists, unloads and reloads scripts.
 | ![GTA VI map blips in the texture viewer](docs/images/texture-viewer-gta6.png) | ![A GTA VI sound bank in the audio player](docs/images/audio-player-gta6.png) |
 | Texture viewer: list or grid, mip levels, export and replace | Audio player: GTA VI sound banks, with WAV export |
 | ![GTA VI metadata in the text viewer](docs/images/text-viewer-gta6.png) | ![The GTA VI mods and asi folders](docs/images/mods-folder-gta6.png) |
-| Text and metadata editor: GTA VI PSO as XML, with folding and search | Mods folder: edited copies, addon peds and vehicles, and ASI plugins, loaded by the OpenSix mod loader |
+| Text and metadata editor: GTA VI PSO as XML, with folding and search | Mods folder: edited copies, addons and ASI plugins, loaded by the OpenSix mod loader |
 
 ## Supported games
 
@@ -267,8 +267,8 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 Every push to `main` is built by [GitHub Actions](https://github.com/mybugga/OpenSix/actions/workflows/build.yml).
 Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a setup and a zip. The game
 loaders are also there on their own: `OpenSix-ASI-Loader-GTAV-<version>.zip` (GTA V) and
-`OpenSix-GTA6-Mod-Loader-<version>.zip` (GTA VI through larp: mods folder, ASI plugins, addon peds and
-vehicles).
+`OpenSix-GTA6-Mod-Loader-<version>.zip` (GTA VI through larp or VODKA: mods folder, ASI plugins, ScriptHookVI scripts and
+what OpenSix installs).
 
 1. Download `OpenSix-<version>-setup.exe` from the latest release and run it. It needs no administrator rights and no
    .NET install, puts OpenSix in the Start menu, and keeps it up to date from then on. Windows may warn about an
@@ -330,6 +330,8 @@ src/OpenSix.App         WPF desktop app
 src/OpenSix.Cli         Command-line tool (opensix.exe)
 tests/OpenSix.Core.Tests
 plugins/                C++ game plugins: GTA V ASI loader, OpenSix.asi (mods folder), GTA VI mod loader, xmem.dll
+installer/              The Windows setup (Inno Setup)
+tools/updates/          Signing key and feed for the in-app updates
 docs/user-guide/        The user guide
 docs/                   Feature checklist, release notes, licences and screenshots
 ```

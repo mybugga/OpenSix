@@ -1,6 +1,7 @@
 using System.Numerics;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Hashing;
 using OpenSix.Core.Imaging;
 
 namespace OpenSix.Core.Tests;
@@ -105,6 +106,41 @@ public class Gta6ParticleBuilderTests
         Assert.Equal(before.Select(value => value with { Z = value.Z + 4 }), Values(Parts(new Gta6ParticleEdit { Rise = 4 }), Debris, pull));
     }
 
+    // Made half a metre right of and three metres over the effect's place, in a region that is turned, and sent a metre up.
+    [Theory]
+    [InlineData(false, false, 0.5f, 0, 4)]
+    [InlineData(true, false, 0, 0, 1)]
+    [InlineData(false, true, 0, 1, 0)]
+    [InlineData(true, true, 0, 1, 0)]
+    public void TiltAndTurnTurnTheWayParticlesGo(bool point, bool creation, float x, float y, float z)
+    {
+        var from = new Gta6ParticleDomain("creation", "box", null, [Key("ptxCreationDomain:m_positionKFP", 0.5f, 0, 3), Key("ptxCreationDomain:m_rotationKFP", 90, 0)]);
+        var to = new Gta6ParticleDomain("target", "box", null, [Key("ptxTargetDomain:m_positionKFP", x, y, z)]) { FromPoint = point, FromCreation = creation };
+        void Goes(float tilt, float turn, Vector3 way)
+        {
+            // The view goes from the effect's place to where they are made and where they end.
+            Vector3 made = new(0.5f, 0, 3), end = made + way;
+            var middle = (Vector3.Min(Vector3.Zero, Vector3.Min(made, end)) + Vector3.Max(made, end)) / 2;
+            var view = Seen(from, to, new Gta6ParticleChanges { Tilt = tilt, Turn = turn });
+            Assert.True((middle - view.Target).Length() < 0.1f, $"{view.Target} and not {middle}");
+        }
+        Goes(0, 45, Vector3.UnitZ);
+        Goes(90, 0, Vector3.UnitY);
+        Goes(90, 90, Vector3.UnitX);
+        Goes(180, 0, -Vector3.UnitZ);
+    }
+
+    [Fact]
+    public void ParticlesThatGoAllRoundAreNotTurned()
+    {
+        // The target is in the middle of where they are made, away from the effect's place.
+        var from = new Gta6ParticleDomain("creation", "sphere", null, [Key("ptxCreationDomain:m_positionKFP", 0, 0, 3), Key("ptxCreationDomain:m_sizeOuterKFP", 1, 1, 1)]);
+        var to = new Gta6ParticleDomain("target", "box", null, [Key("ptxTargetDomain:m_positionKFP", 0, 0, 3)]);
+        var parts = Gta6ParticleAddon.Parts(Sparks(from, to), "spark", new Gta6ParticleChanges { Tilt = 90 });
+        Assert.Contains("all round", Assert.Single(parts.NoEffect));
+        Assert.Equal([new Vector4(0, 0, 3, 0)], Values(parts, parts.Emitters[0].Layer, "ptxTargetDomain:m_positionKFP"));
+    }
+
     [Gta6GameFact]
     public void AnEffectThatMakesNothingByItselfIsKnown()
     {
@@ -180,6 +216,46 @@ public class Gta6ParticleBuilderTests
         Assert.True(new Gta6ParticlePreview(Parts(new Gta6ParticleEdit { Life = 2 })).Length > new Gta6ParticlePreview(plain).Length);
         Assert.True(new Gta6ParticlePreview(Parts(new Gta6ParticleEdit { Speed = 5, Size = 5 })).View.Distance > new Gta6ParticlePreview(plain).View.Distance);
     }
+
+    // Made on a line four metres long at x = 3 that is turned to stand up, and sent to (2, 2, 0). Given is the middle of the
+    // space they fly through; the view leaves out the outermost ones. A target of the creation region turns with it, one of
+    // the point leaves them side by side.
+    [Theory]
+    [InlineData(false, false, 1.5f, 1, 0)]
+    [InlineData(true, false, 2.5f, 1, 0)]
+    [InlineData(false, true, 2.5f, 0, 0.4f)]
+    [InlineData(true, true, 2.5f, 0, 1)]
+    public void ThePreviewAimsFromWhereTheTargetIsCounted(bool point, bool creation, float x, float y, float z)
+    {
+        var from = new Gta6ParticleDomain("creation", "box", null, [Key("ptxCreationDomain:m_positionKFP", 3, 0), Key("ptxCreationDomain:m_rotationKFP", 90, 0),
+            Key("ptxCreationDomain:m_sizeOuterKFP", 0, 4)]);
+        var to = new Gta6ParticleDomain("target", "box", null, [Key("ptxTargetDomain:m_positionKFP", 2, 2)]) { FromPoint = point, FromCreation = creation };
+        var view = Seen(from, to);
+        Assert.True((new Vector3(x, y, z) - view.Target).Length() < 0.35f, $"{view.Target}");
+    }
+
+    [Fact]
+    public void ThePreviewPushesParticlesOutOfTheirRegion()
+    {
+        static float Distance(float push) => Seen(new Gta6ParticleDomain("creation", "sphere", null, [Key("ptxCreationDomain:m_sizeOuterKFP", 1, 1, 1), Key("ptxCreationDomain:m_normalVelocityKFP", push, push)]),
+            new Gta6ParticleDomain("target", "box", null, []) { FromPoint = true }).Distance;
+        // Six metres a second for a second, from up to a metre away.
+        Assert.InRange(Distance(6) / Distance(0), 5, 8);
+    }
+
+    static Gta6KeyframeProperty Key(string name, float a, float b, float c = 0) => new(GtaHash.Joaat(name), [new Gta6Keyframe(0, new Vector4(a, b, c, 0))]);
+
+    // An effect of one kind of sparks that live a second.
+    static Gta6ParticleEffects Sparks(Gta6ParticleDomain from, Gta6ParticleDomain to)
+    {
+        var emitter = new Gta6ParticleEmitterRule("spark", [from, to], [Key("ptxEmitterRule:m_spawnRateOverTimeKFP", 2000, 2000), Key("ptxEmitterRule:m_particleLifeKFP", 1, 1),
+            Key("ptxEmitterRule:m_speedScalarKFP", 1, 1), Key("ptxEmitterRule:m_sizeScalarKFP", 1, 1)]);
+        var effect = new Gta6ParticleEffectRule("spark", [new Gta6ParticleEventEmitter("spark", "spark")], [], []) { Duration = (0.5f, 0.5f) };
+        return new Gta6ParticleEffects("sparks", [effect], [emitter], [new Gta6ParticleRule("spark", [], [], [], [])], [], [], []);
+    }
+
+    static Gta6ParticleView Seen(Gta6ParticleDomain from, Gta6ParticleDomain to, Gta6ParticleChanges? changes = null) =>
+        new Gta6ParticlePreview(Gta6ParticleAddon.Parts(Sparks(from, to), "spark", changes ?? new Gta6ParticleChanges())).View;
 
     [Gta6GameFact]
     public void ThePreviewIsTheSameEachTime()

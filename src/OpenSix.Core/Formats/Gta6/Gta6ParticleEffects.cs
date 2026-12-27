@@ -46,7 +46,14 @@ public sealed record Gta6ParticleEffectRule(string Name, IReadOnlyList<Gta6Parti
 /// The region an emitter spawns particles in (creation), sends them towards (target) or pulls them to (attractor). A
 /// sampler domain spawns on the surface of a model of the dictionary's <c>drawablesamplers.rpf</c> drawable.
 /// </summary>
-public sealed record Gta6ParticleDomain(string Kind, string Shape, string? SamplerModel, IReadOnlyList<Gta6KeyframeProperty> Properties);
+public sealed record Gta6ParticleDomain(string Kind, string Shape, string? SamplerModel, IReadOnlyList<Gta6KeyframeProperty> Properties)
+{
+    /// <summary>A target that is counted from the point its particle is made at: all of them fly the same way.</summary>
+    public bool FromPoint { get; init; }
+
+    /// <summary>A target that turns and moves with the creation region.</summary>
+    public bool FromCreation { get; init; }
+}
 
 /// <summary>An emitter (ptxEmitterRule): how many particles, where and for how long.</summary>
 public sealed record Gta6ParticleEmitterRule(string Name, IReadOnlyList<Gta6ParticleDomain> Domains, IReadOnlyList<Gta6KeyframeProperty> Properties);
@@ -244,16 +251,18 @@ public sealed class Gta6ParticleEffects
     static readonly string[] DomainKinds = ["creation", "target", "attractor"];
     static readonly string[] DomainShapes = ["box", "sphere", "cylinder", "attractor", "model sampler"];
 
-    // ptxDomain: +08 six keyframe properties, +188 u32 kind, +18C u32 shape, +194 f32 version (2.1), +198 atArray of pointers
+    // ptxDomain: +08 six keyframe properties, +188 u32 kind, +18C u32 shape, +190 four bools (world space, relative to the
+    // point, to the creation domain, to the target domain, in GTA V's order; which way the targets of the game's emitters
+    // lie bears out the second and the third, and one seen in the game), +194 f32 version (2.1), +198 atArray of pointers
     // to the properties; a sampler (shape 4) names its model at +1B0, with the joaat of the name at +1C0.
     static Gta6ParticleDomain ReadDomain(Gta6Resource resource, long offset)
     {
-        var fields = resource.Slice(offset + 0x188, 8);
+        var fields = resource.Slice(offset + 0x188, 12);
         uint kind = Gta6Resource.U32(fields), shape = Gta6Resource.U32(fields[4..]);
         string? model = shape == 4 ? OptionalString(resource, offset + 0x1B0) : null;
         return new Gta6ParticleDomain(kind < DomainKinds.Length ? DomainKinds[kind] : $"kind {kind}",
             shape < DomainShapes.Length ? DomainShapes[shape] : $"shape {shape}", string.IsNullOrEmpty(model) ? null : model,
-            ReadProperties(resource, offset + 8, DomainPropertyCount));
+            ReadProperties(resource, offset + 8, DomainPropertyCount)) { FromPoint = fields[9] != 0, FromCreation = fields[10] != 0 };
     }
 
     // ptxParticleRule (0x430): +70, +E0 and +150 the effects its three effect spawners play (empty when unused), +178 name,

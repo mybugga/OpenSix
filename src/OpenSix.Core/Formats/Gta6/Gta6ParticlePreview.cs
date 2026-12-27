@@ -93,10 +93,29 @@ public sealed class Gta6ParticlePreview
     {
         readonly string shape = domain?.Shape ?? "";
         readonly IReadOnlyList<Gta6Keyframe> position = Keys(domain, "positionKFP"), rotation = Keys(domain, "rotationKFP"),
-            outer = Keys(domain, "sizeOuterKFP"), inner = Keys(domain, "sizeInnerKFP");
+            outer = Keys(domain, "sizeOuterKFP"), inner = Keys(domain, "sizeInnerKFP"), push = Keys(domain, "normalVelocityKFP");
 
         static IReadOnlyList<Gta6Keyframe> Keys(Gta6ParticleDomain? domain, string ending) =>
             domain?.Properties.FirstOrDefault(property => property.Name.EndsWith(":m_" + ending, StringComparison.Ordinal))?.Keyframes ?? [];
+
+        /// <summary>A target for a particle made at a point.</summary>
+        public Vector3 Aim(float time, Random random, Vector3 from, Domain creation)
+        {
+            var point = Pick(time, random);
+            if (domain?.FromCreation == true)
+                point = Vector3.Transform(point, creation.Turn(time)) + (domain.FromPoint ? Vector3.Zero : creation.Place(time));
+            return domain?.FromPoint == true ? from + point : point;
+        }
+
+        /// <summary>How fast a particle made at a point is pushed out of the region, away from its middle.</summary>
+        public Vector3 Push(float time, Random random, Vector3 from)
+        {
+            const float Middle = 1e-4f;
+            var speed = At(push, time, Vector4.Zero);
+            var way = from - Place(time);
+            float length = way.Length();
+            return length > Middle ? way / length * float.Lerp(speed.X, speed.Y, random.NextSingle()) : Vector3.Zero;
+        }
 
         public Vector3 Pick(float time, Random random)
         {
@@ -118,11 +137,12 @@ public sealed class Gta6ParticlePreview
                     point = new Vector3(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f, random.NextSingle() - 0.5f) * size;
                     break;
             }
-            var turn = Xyz(At(rotation, time, Vector4.Zero)) * Degree;
-            var turned = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn.Z) * Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn.Y) *
-                Quaternion.CreateFromAxisAngle(Vector3.UnitX, turn.X);
-            return Xyz(At(position, time, Vector4.Zero)) + Vector3.Transform(point, turned);
+            return Place(time) + Vector3.Transform(point, Turn(time));
         }
+
+        Vector3 Place(float time) => Xyz(At(position, time, Vector4.Zero));
+
+        Quaternion Turn(float time) => TurnOf(At(rotation, time, Vector4.Zero));
     }
 
     readonly Gta6ParticleEffectParts parts;
@@ -227,12 +247,12 @@ public sealed class Gta6ParticlePreview
         for (; emitter.Owed >= 1; emitter.Owed--)
         {
             var from = emitter.Creation.Pick(time, emitter.Random);
-            var to = emitter.Target.Pick(time, emitter.Random);
+            var to = emitter.Target.Aim(time, emitter.Random, from, emitter.Creation);
             var particle = new Particle
             {
                 From = emitter,
                 Position = place.Apply(from * stage.Scale),
-                Velocity = Vector3.Transform((to - from) * emitter.Pick(emitter.Speed, time, 1) * stage.Scale, place.Turn),
+                Velocity = Vector3.Transform(((to - from) * emitter.Pick(emitter.Speed, time, 1) + emitter.Creation.Push(time, emitter.Random, from)) * stage.Scale, place.Turn),
                 Life = emitter.Pick(emitter.Life, time, 1),
                 Mix = emitter.Random.NextSingle(),
                 Size = emitter.Pick(emitter.SizeScale, time, 100) * Percent * stage.Scale,
@@ -306,7 +326,16 @@ public sealed class Gta6ParticlePreview
 
     static Vector3 Xyz(Vector4 value) => new(value.X, value.Y, value.Z);
 
-    static Vector4 At(IReadOnlyList<Gta6Keyframe> keys, float time, Vector4 other)
+    /// <summary>How a region's rotation, in degrees, turns it: round X first, then Y, then Z.</summary>
+    internal static Quaternion TurnOf(Vector4 rotation)
+    {
+        var turn = Xyz(rotation) * Degree;
+        return Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn.Z) * Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn.Y) *
+            Quaternion.CreateFromAxisAngle(Vector3.UnitX, turn.X);
+    }
+
+    /// <summary>The value keyframes have at a time, or another one when there are none.</summary>
+    internal static Vector4 At(IReadOnlyList<Gta6Keyframe> keys, float time, Vector4 other)
     {
         if (keys.Count == 0)
             return other;

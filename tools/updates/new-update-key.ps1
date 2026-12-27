@@ -23,7 +23,14 @@ if (-not (Test-Path $private)) {
 }
 & $openssl pkey -inform DER -in $private -pubout -outform DER -out $public
 if ($LASTEXITCODE) { throw "openssl could not read $private." }
-[Convert]::ToBase64String([IO.File]::ReadAllBytes($private)) | gh secret set OPENSIX_UPDATE_KEY --repo $Repository
+# Through a file: Windows PowerShell can put a byte order mark before text it pipes, which spoils the key.
+$secret = Join-Path $folder 'secret.env'
+try {
+    [IO.File]::WriteAllText($secret, "OPENSIX_UPDATE_KEY=" + [Convert]::ToBase64String([IO.File]::ReadAllBytes($private)))
+    gh secret set -f $secret --repo $Repository
+} finally {
+    Remove-Item $secret
+}
 if ($LASTEXITCODE) { throw "The secret was not set. Run this again: it uses the key in $folder." }
 gh variable set OPENSIX_UPDATE_PUBLIC_KEY --repo $Repository --body ([Convert]::ToBase64String([IO.File]::ReadAllBytes($public)))
 if ($LASTEXITCODE) { throw "The variable was not set. Run this again: it uses the key in $folder." }
