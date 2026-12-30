@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Formats.Gta6.Port;
 
 namespace OpenSix.App.Tools;
 
@@ -59,7 +60,7 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
         });
         try
         {
-            await work(reporter, cancellation.Token);
+            await WithLoader(owner, () => work(reporter, cancellation.Token));
             status.Text = "Done.";
             return true;
         }
@@ -83,6 +84,24 @@ sealed class ToolJob(Window owner, TextBlock status, ProgressBar progress, TextB
             progress.Value = 0;
             running = null;
             setBusy(false);
+        }
+    }
+
+    /// <summary>
+    /// Does work that may find GTA VI's mod loader missing or too old: it is installed or updated, after asking, and the work
+    /// starts over, which had not changed anything. When it isn't to be installed, the work counts as cancelled.
+    /// </summary>
+    public static async Task WithLoader(Window owner, Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Gta6LoaderException need)
+        {
+            if (Application.Current.MainWindow is not MainWindow main || !await main.ViewModel.OfferGta6Loader(owner, need))
+                throw new OperationCanceledException();
+            await work();
         }
     }
 

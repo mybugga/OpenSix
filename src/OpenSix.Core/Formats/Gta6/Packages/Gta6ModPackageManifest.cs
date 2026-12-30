@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenSix.Core.Formats.Gta6.Port;
+using OpenSix.Core.Mods;
 using OpenSix.Core.Packages;
 
 namespace OpenSix.Core.Formats.Gta6.Packages;
@@ -168,7 +169,7 @@ public sealed record Gta6PackageSoundsItem(IReadOnlyList<string> Banks, string S
 }
 
 /// <summary>
-/// A replacement of a file of one of the game's archives, in that archive's copy in the mods folder. <paramref name="Archive"/>
+/// A replacement of a file of one of the game's archives. <paramref name="Archive"/>
 /// is the archive file relative to the game folder (<c>data.rpf</c>); <paramref name="Path"/> the entry inside it, through
 /// nested archives (<c>models/weapons.rpf/w_me_baton_01.zft</c>), where a part the name lists don't know is written
 /// <c>0x&lt;name hash&gt;</c>. A resource of another size than the entry's keeps its graphics section unless
@@ -193,7 +194,7 @@ public sealed record Gta6PackageReplaceItem(string Archive, string Path, string 
 
 /// <summary>
 /// A texture of a texture database (<paramref name="Pack"/>, <c>data/ttdb/...ttpf</c> relative to the game folder) given new
-/// pixels from an image (<paramref name="File"/>, PNG, DDS or TGA, the texture's size) in its copy in the mods folder.
+/// pixels from an image (<paramref name="File"/>, PNG, DDS or TGA, the texture's size).
 /// <paramref name="Texture"/> is the texture's name or <c>0x&lt;name hash&gt;</c>.
 /// </summary>
 public sealed record Gta6PackageTextureItem(string Pack, string Texture, string File) : Gta6ModPackageItem
@@ -246,6 +247,8 @@ public sealed class Gta6ModPackageManifest
     public string? GameBuild { get; set; }
     /// <summary>The oldest OpenSix that installs it, for people.</summary>
     public string? MinOpenSix { get; set; }
+    /// <summary>The oldest mod loader it works with (<see cref="Gta6LoaderNeeds"/>), which <see cref="Gta6ModPackageWriter"/> notes; its author may ask for a newer one.</summary>
+    public string? MinModLoader { get; set; }
     public List<Gta6ModPackageItem> Items { get; set; } = [];
 
     /// <summary>
@@ -264,6 +267,8 @@ public sealed class Gta6ModPackageManifest
                 problems.Add($"{field} is missing.");
         if (!string.Equals(Game, GameId, StringComparison.OrdinalIgnoreCase))
             problems.Add($"game is \"{Game}\"; .o6mod packages are for \"{GameId}\".");
+        if (!string.IsNullOrWhiteSpace(MinModLoader) && Gta6LoaderNeeds.Read(MinModLoader) == null)
+            problems.Add($"minModLoader is \"{MinModLoader}\", not a version ({ModsFolder.LoaderVersion}).");
         if (Items.Count == 0)
             problems.Add("The package has no items.");
         for (int i = 0; i < Items.Count; i++)

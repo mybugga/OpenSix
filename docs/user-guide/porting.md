@@ -5,22 +5,14 @@ porters are early: many mods work, some come out wrong. The game's own files are
 
 ## Once, before the first mod
 
-1. Open your GTA VI folder in OpenSix and [install mods support](mods.md#install). Choose a key for the
+1. Open your GTA VI folder in OpenSix and [install the mod loader](mods.md#install-the-mod-loader). Choose a key for the
    [in-game console](console.md) when it asks: you need the console to see your mods in the game.
 2. Import the GTA V keys ([how](getting-started.md#import-keys)). Most mods hold a `dlc.rpf`, which can't be opened without them.
 3. For peds and vehicles, install [Blender](https://www.blender.org) 4.2 or newer. `.\opensix.exe gta6 blender-check` (see
    below) says what else is missing and where to get it. Clothes, weapons and objects don't need Blender.
-4. Check the free space. The first mod of a kind copies the game files it adds to into the mods folder, once:
 
-| Kind | Copied the first time, about |
-|---|---|
-| Peds, clothes | up to 13 GB |
-| Objects | 72 GB |
-| Vehicles | 77 GB, and 19 GB more to register them as your own (not when an addon weapon is installed) |
-| Weapons | 24 GB, and 27 GB more for their own gunshots |
-
-   Kinds share copies: with vehicles installed, objects need no more space. Copying takes minutes; each file is named before
-   it is copied. If the drive has too little room, nothing is copied and OpenSix says how much it needs.
+A mod takes about the space of its own files, as nothing of the game is copied. OpenSix 0.9.1 and older did copy whole archives, up to
+77 GB each: you can [convert](mods.md#legacy-mods-folders) a "mods" folder that still has those.
 
 ## Port a mod in OpenSix
 
@@ -33,7 +25,7 @@ Clothes, weapons and objects can be ported in a window: **Tools > Port Outfit**,
 4. Press **Port**. The window says what comes over, what is left out and what had to be guessed. Nothing is installed yet.
    While it works, the preview shows each model step by step, from how the mod has it to how the game will read it. Turn it with the
    mouse, click a step to go back to it, and choose another colour or level of detail above it. **Cancel** stops the port.
-5. Press **Install to mods**. It says first what has to be copied and asks. If you change the mod or an option, port again.
+5. Press **Install to mods**. If you change the mod or an option, port again.
 
 The list on the left shows what is installed; **Uninstall** takes the selected one out. Peds and vehicles have windows of their own
 in the same menu.

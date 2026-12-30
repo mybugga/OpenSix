@@ -37,7 +37,8 @@ public partial class VideoPlayerWindow : Window
         Transport.SpeedChanged += _ => UpdateSound();
         Transport.Seeked += UpdateSound;
         ShowFrame(0);
-        Loaded += (_, _) => Transport.Play();
+        if (!ViewerPair.OpensOriginal)
+            Loaded += (_, _) => Transport.Play();
         Closed += (_, _) =>
         {
             Transport.Pause();

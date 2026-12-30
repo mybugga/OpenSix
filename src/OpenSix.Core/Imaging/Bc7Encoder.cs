@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Runtime.ExceptionServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 
@@ -45,14 +44,7 @@ internal static class Bc7Encoder
             for (int by = 0; by < blocksHigh; by++)
                 EncodeRow(bgra, width, height, tolerance, by, output.AsSpan(by * blocksWide * 16, blocksWide * 16));
         else
-            try
-            {
-                Parallel.For(0, blocksHigh, by => EncodeRow(bgra, width, height, tolerance, by, output.AsSpan(by * blocksWide * 16, blocksWide * 16)));
-            }
-            catch (AggregateException errors)
-            {
-                ExceptionDispatchInfo.Throw(errors.Flatten().InnerExceptions[0]);
-            }
+            SharedWork.Run(() => Parallel.For(0, blocksHigh, by => EncodeRow(bgra, width, height, tolerance, by, output.AsSpan(by * blocksWide * 16, blocksWide * 16))));
         return output;
     }
 

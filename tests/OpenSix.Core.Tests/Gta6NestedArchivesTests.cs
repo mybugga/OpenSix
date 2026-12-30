@@ -8,15 +8,16 @@ public class Gta6NestedArchivesTests
 {
     const string First = "base/first.rpf", Second = "base/second.rpf";
 
-    static Rpf9ArchiveTests.Payload Entry(string path, byte value) =>
-        new([.. Enumerable.Repeat(value, 48)], 48, Path: path, Chunks: new byte[16]);
+    static readonly Rpf9Keys keys = Rpf9SyntheticArchive.Keys;
 
     static byte[] Game()
     {
-        byte[] first = Rpf9ArchiveTests.BuildArchive(3, 0x1111, Entry("one", 0x11), Entry("two", 0x22), Entry("three", 0x33));
-        byte[] second = Rpf9ArchiveTests.BuildArchive(2, 0x2222, Entry("four", 0x44), Entry("one", 0x55));
-        return Rpf9ArchiveTests.BuildArchive(3, 0x3333, new Rpf9ArchiveTests.Payload(first, first.Length, Path: First, Chunks: []),
-            new Rpf9ArchiveTests.Payload(second, second.Length, Path: Second, Chunks: []));
+        static Rpf9SyntheticArchive.Entry Model(string path, int seed, int length) => Rpf9SyntheticArchive.Resource(path, Data(seed, length), (ulong)length, 111);
+        return Rpf9SyntheticArchive.Build(0x3333,
+        [
+            Rpf9SyntheticArchive.Nested(First, 0x1111, Model("one", 0x11, 300_000), Model("two", 0x22, 48), Model("three", 0x33, 48)),
+            Rpf9SyntheticArchive.Nested(Second, 0x2222, Model("four", 0x44, 48), Model("one", 0x55, 48)),
+        ]);
     }
 
     static byte[] Data(int seed, int length)
@@ -59,7 +60,6 @@ public class Gta6NestedArchivesTests
     [Fact]
     public void EntriesAddedThroughOpenArchivesAreTheSame() => InFiles((kept, each) =>
     {
-        var keys = Rpf9ArchiveTests.Synthetic.Value;
         var lines = new List<string>();
         using (var archives = new Gta6NestedArchives(kept, keys))
             lines.AddRange(Enumerable.Range(0, Added.Length).Select(i => Add(archives, i).ToLine()));
@@ -78,7 +78,6 @@ public class Gta6NestedArchivesTests
     [Fact]
     public void AnArchiveOpenedBeforeTheAppendsAnswersAsOneOpenedAfter() => InFiles((kept, each) =>
     {
-        var keys = Rpf9ArchiveTests.Synthetic.Value;
         static Rpf9Entry? One(Rpf9Archive archive) => archive.Entries.FirstOrDefault(e => e.NameHash == Rpf9Names.Hash("one"));
         static Rpf9Addition Own(Gta6NestedArchives archives, int seed) =>
             Gta6AddonParts.AddEntry(archives, First, One, "own", Data(seed, 70_000), 70_000, 111, joaat: true);
@@ -120,7 +119,6 @@ public class Gta6NestedArchivesTests
     [Fact]
     public void ANameInUseOrAnArchiveThatIsNotThereIsRefusedAndNothingWritten() => InFiles((kept, _) =>
     {
-        var keys = Rpf9ArchiveTests.Synthetic.Value;
         using var archives = new Gta6NestedArchives(kept, keys);
         var data = Data(1, 64);
         Rpf9Entry? One(Rpf9Archive archive) => archive.Entries.FirstOrDefault(e => e.NameHash == Rpf9Names.Hash("one"));

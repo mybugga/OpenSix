@@ -140,6 +140,9 @@ public sealed partial class MainViewModel
             }
             : null;
         gta6Runner = null;
+        gta6Legacy = null;
+        gta6Update = null;
+        gta6ChangesSeen = Gta6ChangesTime();
         _ = RefreshGta6RunnerStateAsync();
         _ = RefreshUpdateRpfStateAsync();
     }
@@ -184,30 +187,9 @@ public sealed partial class MainViewModel
         var location = Current?.DisplayPath;
         bool inGame = location != null && (Mods.IsInGame(location) || string.Equals(location, Mods.GameRoot, StringComparison.OrdinalIgnoreCase));
 
-        // GTA VI: edits are best made to copies in the "mods" folder, which larp loads through OpenSix's plugin (also needed
-        // for replacements bigger than what they replace): offered here as soon as Edit mode is on in the game folder.
         if (Mods.LoadedByRunner)
         {
-            AddGta6RunnerNotifications();
-            if (IsEditMode && inGame && !Mods.IsPluginInstalled)
-                Notifications.Add(new Notification(
-                    "Install mods support for GTA VI",
-                    "With OpenSix's mods support (xinput1_4.dll beside larp.exe) your edits can go to copies in the \"mods\" folder, which " +
-                    "larp loads instead, so the game's own files stay as they are. It is also needed for a replacement bigger than the file it replaces.",
-                    WarnOrange, new NotificationAction("Install mods support", () => _ = InstallGta6ModsSupport())));
-            else if (IsEditMode && IsGta6ArchiveLocation(Current) && !Mods.IsInMods(location!))
-            {
-                var target = Current!;
-                Notifications.Add(new Notification(
-                    "The \"mods\" folder",
-                    Mods.HasTwin(location!)
-                        ? "This archive has a copy in the \"mods\" folder, which the game loads instead: edit the copy."
-                        : "This is one of GTA VI's own archives. Edit a copy of it in the \"mods\" folder to keep the game's files as they are.",
-                    InfoBlue,
-                    new NotificationAction("Change \"mods\" folder settings", () => ShowOptions(modsPage: true)),
-                    new NotificationAction(Mods.HasTwin(location!) ? "Show in \"mods\" folder" : "Copy to \"mods\" folder",
-                        () => NavigateToModsFolder(target, null))));
-            }
+            AddGta6Notifications(Mods, location);
             return;
         }
 
@@ -228,7 +210,7 @@ public sealed partial class MainViewModel
                 "The \"mods\" folder",
                 "The archive you are editing is not in the \"mods\" folder.",
                 InfoBlue,
-                new NotificationAction("Change \"mods\" folder settings", () => ShowOptions(modsPage: true)),
+                new NotificationAction(InterfaceLocalization.Text("Ui.Edit.ModsSettings"), () => ShowOptions(modsPage: true)),
                 new NotificationAction(Mods.HasTwin(location!) ? "Show in \"mods\" folder" : "Copy to \"mods\" folder",
                     () => NavigateToModsFolder(target, null)))
             {
@@ -381,7 +363,7 @@ public sealed partial class MainViewModel
             StatusMessage = $"Copying {topLevelRelative} to the \"mods\" folder was cancelled.";
             return false;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (IsGta6ChangeError(e))
         {
             AppMessageBox.Show($"Unable to copy {topLevelRelative} to the \"mods\" folder.\n\n{e.Message}", "OpenSix - Error",
                 MessageBoxButton.OK, MessageBoxImage.Error);
@@ -436,160 +418,6 @@ public sealed partial class MainViewModel
         UpdateNotifications();
     }
 
-    static bool IsGta6ArchiveLocation(BrowserNode? node) => node != null && node.Ancestors().Prepend(node).OfType<Rpf9ArchiveNode>().Any();
-
-    /// <summary>
-    /// Installs OpenSix's plugin beside larp.exe (asked for once when larp isn't running) and makes the "mods" folder, so
-    /// the game loads the copies OpenSix edits. True when it is installed afterwards.
-    /// </summary>
-    internal async Task<bool> InstallGta6ModsSupport()
-    {
-        if (Mods is not { LoadedByRunner: true } mods)
-            return false;
-        bool update = mods.IsPluginInstalled;
-        if (update && !mods.IsRunnerPluginOutdated(Gta6PluginPayload))
-            return true;
-        if (!IsRunnerFolder(mods.RunnerFolder) && !ChooseGta6RunnerFolder())
-            return false;
-        if (!File.Exists(Gta6PluginPayload))
-        {
-            AppMessageBox.Show($"This copy of OpenSix is missing its GTA VI plugin ({Gta6PluginPayload}). Download OpenSix again.", "OpenSix - Error",
-                MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
-        }
-        try
-        {
-            await Task.Run(() => mods.InstallRunnerPlugin(Gta6PluginPayload));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            AppMessageBox.Show("The plugin could not be installed" + (ModsFolder.FindRunningRunner() != null ? " while the game runs: close it and try again." : ".") +
-                $"\n\n{e.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
-        }
-        RefreshGta6RunnerState();
-        if (!Gta6Console.IsSet(mods.Root))
-            ChooseGta6ConsoleKey();
-        AppMessageBox.Show((update ? $"Mods support is updated in {mods.RunnerFolder}." : $"Mods support is installed in {mods.RunnerFolder}.") +
-            $"\n\nThe game loads the copies in {mods.Root} instead of its own files from the next time it starts, and the *.asi plugins in " +
-            $"{mods.RunnerAsiFolder}." +
-            (Gta6Console.ReadKey(mods.Root) is { } key ? $"\n\nIn the game, {Gta6Console.Display(key)} opens OpenSix's console; help lists its commands." : "") +
-            (mods.RunnerUsesOtherGame()
-                ? $"\n\nlarp is set to the game in {mods.RunnerGameFolder()}, though, not this one: change that in the ASI Manager."
-                : ""), "OpenSix", MessageBoxButton.OK, MessageBoxImage.Information);
-        return true;
-    }
-
-    /// <summary>
-    /// Asks which key opens the plugin's in-game console (or to leave it out) and saves it in the mods folder. False when
-    /// the user cancels: the console stays as it was.
-    /// </summary>
-    bool ChooseGta6ConsoleKey()
-    {
-        if (Mods is not { LoadedByRunner: true } mods)
-            return false;
-        var window = new Tools.ConsoleKeyWindow(Gta6Console.ReadKey(mods.Root), Gta6Console.IsSet(mods.Root) && Gta6Console.ReadKey(mods.Root) == null,
-            mods.RunnerFolder) { Owner = Application.Current.MainWindow };
-        if (window.ShowDialog() != true)
-            return false;
-        try
-        {
-            Gta6Console.WriteKey(mods.Root, window.SelectedKey);
-            return true;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            AppMessageBox.Show($"The console's key could not be saved.\n\n{e.Message}", "OpenSix - Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
-        }
-    }
-
-    static string Gta6PluginPayload => Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
-
-    static bool IsRunnerFolder(string? folder) =>
-        folder != null && (File.Exists(Path.Combine(folder, "larp.exe")) || File.Exists(Path.Combine(folder, "vodka.exe")));
-
-    /// <summary>Asks where larp.exe is and remembers its folder. False when the user cancels.</summary>
-    bool ChooseGta6RunnerFolder()
-    {
-        if (Mods is not { LoadedByRunner: true } mods)
-            return false;
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Where is larp.exe? (the program that runs GTA VI)",
-            Filter = "larp (larp.exe, vodka.exe)|larp.exe;vodka.exe",
-            InitialDirectory = IsRunnerFolder(mods.RunnerFolder) ? mods.RunnerFolder : "",
-        };
-        if (dialog.ShowDialog() != true)
-            return false;
-        mods.RunnerFolder = Path.GetDirectoryName(dialog.FileName);
-        settings.Gta6RunnerFolder = mods.RunnerFolder;
-        settings.Save();
-        RefreshGta6RunnerState();
-        return true;
-    }
-
-    /// <summary>What the banners say about GTA VI's mods support, read once per change (the plugin file and larp's files).</summary>
-    sealed record Gta6RunnerState(bool Outdated, string? OtherGame, IReadOnlyList<string> Problems);
-
-    Gta6RunnerState? gta6Runner;
-
-    void RefreshGta6RunnerState()
-    {
-        gta6Runner = ReadGta6RunnerState(Mods);
-        UpdateNotifications();
-        CommandManager.InvalidateRequerySuggested();
-    }
-
-    async Task RefreshGta6RunnerStateAsync()
-    {
-        if (Mods is not { LoadedByRunner: true } mods)
-            return;
-        var state = await Task.Run(() => ReadGta6RunnerState(mods));
-        if (!ReferenceEquals(Mods, mods))
-            return;
-        gta6Runner = state;
-        UpdateNotifications();
-    }
-
-    static Gta6RunnerState? ReadGta6RunnerState(ModsFolder? mods)
-    {
-        if (mods is not { LoadedByRunner: true })
-            return null;
-        // A mods folder an older OpenSix wrote moves to the current layout before anything reads it.
-        if (mods.Exists)
-            try
-            {
-                Core.Formats.Gta6.Port.Gta6ModsLayout.Prepare(mods.Root);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
-            {
-                System.Diagnostics.Trace.WriteLine($"The GTA VI mods folder could not be brought up to date: {error.Message}");
-            }
-        return mods.IsPluginInstalled
-            ? new Gta6RunnerState(mods.IsRunnerPluginOutdated(Gta6PluginPayload), mods.RunnerUsesOtherGame() ? mods.RunnerGameFolder() : null,
-                mods.RunnerStatus().Problems)
-            : null;
-    }
-
-    void AddGta6RunnerNotifications()
-    {
-        if (gta6Runner is not { } state)
-            return;
-        if (state.Outdated)
-            Notifications.Add(new Notification("Update mods support for GTA VI",
-                "The plugin beside larp.exe is older than the one this OpenSix comes with.",
-                WarnOrange, new NotificationAction("Update", () => _ = InstallGta6ModsSupport())));
-        if (state.OtherGame != null)
-            Notifications.Add(new Notification("larp loads another game folder",
-                $"larp is set to the game in {state.OtherGame}, so what OpenSix puts in this game's \"mods\" folder won't load.",
-                WarnOrange, new NotificationAction("ASI Manager", ShowAsiManager)));
-        if (state.Problems.Count > 0)
-            Notifications.Add(new Notification("GTA VI mods had problems the last time the game ran", state.Problems[0] +
-                (state.Problems.Count > 1 ? $" (and {state.Problems.Count - 1} more)" : ""),
-                WarnOrange, new NotificationAction("ASI Manager", ShowAsiManager)));
-    }
-
     void ShowAdminHelp()
     {
         if (Game != null)
@@ -601,7 +429,7 @@ public sealed partial class MainViewModel
         if (Mods == null)
             return;
         var window = Mods.LoadedByRunner
-            ? new Tools.AsiManagerWindow(Mods, GameShortName, InstallGta6ModsSupport, ChooseGta6RunnerFolder, ChooseGta6ConsoleKey)
+            ? new Tools.AsiManagerWindow(Mods, GameShortName, () => InstallGta6Loader(), ChooseGta6RunnerFolder, ChooseGta6ConsoleKey)
             : new Tools.AsiManagerWindow(Mods, settings, GameShortName);
         window.Owner = Application.Current.MainWindow;
         window.ShowDialog();

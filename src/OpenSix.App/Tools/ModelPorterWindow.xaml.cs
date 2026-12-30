@@ -969,7 +969,7 @@ public partial class ModelPorterWindow : Window
         });
         try
         {
-            await work(progress, cancellation.Token);
+            await ToolJob.WithLoader(this, () => work(progress, cancellation.Token));
             Progress.Value = 1;
             Status.Text = Text("Ui.ModelPorter.Done");
             return true;

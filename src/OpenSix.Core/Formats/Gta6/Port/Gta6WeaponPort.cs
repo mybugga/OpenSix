@@ -87,7 +87,7 @@ public sealed class Gta6WeaponAddonState
 /// <list type="bullet">
 /// <item>its weapon info, spec and slot, copied into its donor's weapon file (<see cref="Gta6WeaponMetadata"/>), and its
 /// place in the decision trees that pick its animations (<see cref="Gta6WeaponDecisionTrees"/>), without which it is
-/// never raised, aimed or fired: redirected in the mods copy of packs.rpf (owner <see cref="MetadataOwner"/>);</item>
+/// never raised, aimed or fired: redirected in packs.rpf (owner <see cref="MetadataOwner"/>);</item>
 /// <item>its item in the story mode catalog (<see cref="Gta6ItemCatalog"/>), without which the inventory drops it,
 /// put there with the other addons' (<see cref="Gta6ItemInstaller"/>);</item>
 /// <item>its name and description in every language's item text (<see cref="TextOwner"/>);</item>
@@ -99,7 +99,7 @@ public sealed class Gta6WeaponAddonState
 /// folder) and kept in the mods folder: its bank added to <c>audio.rpf/sfx/core.resident</c> and registered, its records in
 /// the GameObjects and Sounds modules of <c>core.metadata</c> (owner <see cref="SoundsOwner"/>);</item>
 /// <item>its pictures for the weapon wheel (<see cref="Gta6WeaponPictures"/>), drawn from its model when it is installed and
-/// kept in the mods folder: added to a mods copy of a small texture database, and named by its catalog item.</item>
+/// kept in the mods folder: added to a small texture database, and named by its catalog item.</item>
 /// </list>
 /// </summary>
 public static partial class Gta6WeaponPort
@@ -172,10 +172,8 @@ public static partial class Gta6WeaponPort
         string? donor, string? only, string? gtavFolder, string? buildOnly, Action<Gta6PortStage>? watch, Gta6WeaponAddonState state, bool sharing, string? shot)
     {
         var ownShot = shot == null ? null : Gta6WeaponSounds.OwnShot(File.ReadAllBytes(shot));
-        if (buildOnly == null)
-            Gta6ModsLayout.Prepare(modsFolder);
+        var log = new List<string>(buildOnly == null ? Gta6ModsLayout.Prepare(modsFolder) : []);
         string built = buildOnly ?? modsFolder;
-        var log = new List<string>();
         var told = watch == null ? null : new Gta6PortWatch(watch, log);
         string? partsFolder = sharing ? null : gtavFolder;
         var mods = new List<(string Source, IReadOnlyDictionary<string, byte[]> Files, List<(Gta6WeaponAddon Addon, Gta6WeaponSourceWeapon Weapon)> Added)>();
@@ -188,9 +186,8 @@ public static partial class Gta6WeaponPort
             var files = WithGameParts(models, weapons, partsFolder, gtavKeys, log);
             mods.Add((source, files, AddWeapons(source, weapons, files, state, donor, only, log)));
         }
-        var archives = Archives(state.Weapons.Any(w => w.Sound != null) || ownShot != null || (partsFolder != null && mods.Any(mod => mod.Added.Any(a => a.Weapon.Audio != null))));
         if (buildOnly == null)
-            Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, archives);
+            Gta6ModsArchive.Need(modsFolder, Archives(state.Weapons.Any(w => w.Sound != null) || ownShot != null || (partsFolder != null && mods.Any(mod => mod.Added.Any(a => a.Weapon.Audio != null)))));
         var stock = new Gta6StockWeapons(gameFolder, keys);
         var originals = Place(stock, state).Originals;
         var drawn = new List<(Gta6WeaponAddon Addon, IReadOnlyList<Gta6WeaponPiece> Pieces)>();
@@ -209,14 +206,14 @@ public static partial class Gta6WeaponPort
         BuildPictures(drawn, originals, gameFolder, built, keys, log);
         var ported = mods.SelectMany(mod => mod.Added.Select(a => a.Addon)).ToList();
         if (buildOnly != null)
-            return ([.. log, Gta6ModsWriter.Plan(gameFolder, modsFolder, archives)], ported);
+            return (log, ported);
         log.AddRange(Rebuild(stock, gameFolder, modsFolder, keys, state));
         Save(modsFolder, state);
         return (log, ported);
     }
 
     /// <summary>The game's archives that installed weapons change, with gunshots of their own or without.</summary>
-    internal static string[] Archives(bool sounding) => ["packs.rpf", "data.rpf", Gta6ItemCatalog.Archive, .. sounding ? ["audio.rpf"] : Array.Empty<string>()];
+    public static string[] Archives(bool sounding) => ["packs.rpf", "data.rpf", Gta6ItemCatalog.Archive, .. sounding ? ["audio.rpf"] : Array.Empty<string>()];
 
     // `weapon` with its spread against that of GTA V's usual gun of its group, which its donor's is scaled by.
     static Gta6WeaponSourceWeapon WithSpread(Gta6WeaponSourceWeapon weapon, Lazy<IReadOnlyDictionary<string, float>?> usual, List<string> log)
@@ -409,25 +406,28 @@ public static partial class Gta6WeaponPort
         return specs.Where(spec => pictures.ContainsKey(spec.Value)).ToDictionary(spec => spec.Key, spec => pictures[spec.Value], StringComparer.OrdinalIgnoreCase);
     }
 
-    // The addons' pictures in the mods copy of their texture database (as it was before them, when none has any).
-    static void RebuildPictures(string gameFolder, string modsFolder, Rpf9Keys keys, Gta6WeaponAddonState state,
+    // The addons' pictures in their texture database (as it was before them, when none has any).
+    internal static void RebuildPictures(string gameFolder, string modsFolder, Rpf9Keys keys, Gta6WeaponAddonState state,
         Dictionary<string, (Gta6WeaponMetadata.WeaponFile File, byte[] Data)> originals, List<string> log)
     {
+        Gta6TextureBackups.DropOutdated(modsFolder, Gta6WeaponPictures.Database);
         Gta6WeaponPictures.Restore(modsFolder);
         var weapons = state.Weapons.Where(w => w.Pictures).ToList();
-        if (weapons.Count == 0)
-            return;
         try
         {
-            var donors = DonorPictures(gameFolder, keys, weapons, originals);
-            log.AddRange(Gta6WeaponPictures.Install(gameFolder, modsFolder, [.. weapons.Select(w =>
-                (w.Spec, Path.Combine(modsFolder, Gta6ModsPaths.WeaponModels, w.Name), donors[w.Donor]))]));
+            if (weapons.Count > 0)
+            {
+                var donors = DonorPictures(gameFolder, keys, weapons, originals);
+                log.AddRange(Gta6WeaponPictures.Install(gameFolder, modsFolder, [.. weapons.Select(w =>
+                    (w.Spec, Path.Combine(modsFolder, Gta6ModsPaths.WeaponModels, w.Name), donors[w.Donor]))]));
+            }
         }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException or KeyNotFoundException or FileNotFoundException)
         {
             Gta6WeaponPictures.Restore(modsFolder);
             log.Add($"The weapons' own pictures were left out ({error.Message}); the weapon wheel shows their donors'.");
         }
+        Gta6TextureEdits.PutIn(gameFolder, modsFolder, Gta6WeaponPictures.Database, log);
     }
 
     // Each weapon's own gunshot, GTA V's (the mod's audio metadata before the game's) in a bank of its own kept under the
@@ -505,12 +505,13 @@ public static partial class Gta6WeaponPort
     /// <summary>Removes the addon weapons <paramref name="names"/> with their kept files and rebuilds the others once.</summary>
     public static IReadOnlyList<string> Uninstall(IReadOnlyCollection<string> names, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
+        var log = Gta6ModsLayout.Prepare(modsFolder).ToList();
         var state = Load(modsFolder);
         var gone = state.Weapons.Where(w => names.Contains(w.Name, StringComparer.OrdinalIgnoreCase)).ToList();
         if (gone.Count == 0)
             throw new InvalidOperationException($"No addon weapon {string.Join(", ", names)} is installed.");
         state.Weapons.RemoveAll(gone.Contains);
-        var log = Rebuild(new Gta6StockWeapons(gameFolder, keys), gameFolder, modsFolder, keys, state);
+        log.AddRange(Rebuild(new Gta6StockWeapons(gameFolder, keys), gameFolder, modsFolder, keys, state));
         Save(modsFolder, state);
         foreach (var weapon in gone)
         {
@@ -535,13 +536,13 @@ public static partial class Gta6WeaponPort
     /// </summary>
     public static IReadOnlyList<string> RebuildSounds(string gameFolder, string modsFolder, Rpf9Keys keys)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var log = Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
         if (!HasSounds(modsFolder, state))
-            return ["No addon weapon has a gunshot of its own: nothing to rebuild."];
+            return [.. log, "No addon weapon has a gunshot of its own: nothing to rebuild."];
         try
         {
-            return RebuildSounds(gameFolder, modsFolder, keys, state, Place(new Gta6StockWeapons(gameFolder, keys), state).Originals);
+            return [.. log, .. RebuildSounds(gameFolder, modsFolder, keys, state, Place(new Gta6StockWeapons(gameFolder, keys), state).Originals)];
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException
             or NotSupportedException or KeyNotFoundException)
@@ -564,7 +565,7 @@ public static partial class Gta6WeaponPort
         if (!HasSounds(modsFolder, state))
             return null;
         string audio = Path.Combine(modsFolder, "audio.rpf");
-        if (!File.Exists(audio) || Rpf9Manifest.Find(modsFolder, SoundsOwner) is not { } installed)
+        if (!Rpf9Overlay.Exists(audio) || Rpf9Manifest.Find(modsFolder, SoundsOwner) is not { } installed)
             return false;
         var (_, modules) = SoundData(gameFolder, modsFolder, audio, keys, state, Place(new Gta6StockWeapons(gameFolder, keys), state).Originals);
         return modules.Count > 0 && modules.All(module => Gta6AddonParts.RedirectedNestedFile(audio, keys, Gta6WeaponSounds.MetadataArchive, module.Path, installed.Lines)
@@ -648,7 +649,7 @@ public static partial class Gta6WeaponPort
     static List<string> Rebuild(Gta6StockWeapons stock, string gameFolder, string modsFolder, Rpf9Keys keys, Gta6WeaponAddonState state)
     {
         var log = new List<string>();
-        string packs = Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, "packs.rpf", log);
+        string packs = Gta6ModsArchive.Ready(gameFolder, modsFolder, "packs.rpf", keys);
         var (placed, edits, originals, timings, accuracies) = Place(stock, state);
 
         var redirects = new List<Rpf9Redirect>();
@@ -780,7 +781,7 @@ public static partial class Gta6WeaponPort
         return [.. weapons, .. magazines];
     }
 
-    // The addons' own models: their files added to models/weapons.rpf (in the mods copy of data.rpf, found by name through
+    // The addons' own models: their files added to models/weapons.rpf (in data.rpf, found by name through
     // the plugin's named lookup) and their archetypes to its weapons.psin.
     static List<string> RebuildModels(Gta6StockWeapons stock, string gameFolder, string modsFolder, Rpf9Keys keys, Gta6WeaponAddonState state)
     {
@@ -788,7 +789,7 @@ public static partial class Gta6WeaponPort
         var models = state.Weapons.Where(w => w.Model != null).ToList();
         if (models.Count == 0 && Rpf9Manifest.Find(modsFolder, ModelsOwner) == null)
             return log;
-        string data = Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, "data.rpf", log);
+        string data = Gta6ModsArchive.Ready(gameFolder, modsFolder, "data.rpf", keys);
         using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, data, owner => owner == ModelsOwner);
         var lines = new List<string>();
         if (models.Count > 0)
@@ -831,7 +832,7 @@ public static partial class Gta6WeaponPort
         var log = new List<string>();
         if (!HasSounds(modsFolder, state))
             return log;
-        string audio = Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, "audio.rpf", log);
+        string audio = Gta6ModsArchive.Ready(gameFolder, modsFolder, "audio.rpf", keys);
         // Read before the rewind takes the other owners' data out of the archive.
         var (banks, modules) = SoundData(gameFolder, modsFolder, audio, keys, state, originals);
         using var rewind = Gta6ModsRewind.BeginKeepingOld(modsFolder, keys, audio, SoundsOwner);
@@ -872,7 +873,7 @@ public static partial class Gta6WeaponPort
         var log = new List<string>();
         if (items.Count == 0 && Rpf9Manifest.Find(modsFolder, TextOwner) == null)
             return log;
-        string data = Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, "data.rpf", log);
+        string data = Gta6ModsArchive.Ready(gameFolder, modsFolder, "data.rpf", keys);
         using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, data, owner => owner == TextOwner);
         var redirects = new List<Rpf9Redirect>();
         if (items.Count > 0)

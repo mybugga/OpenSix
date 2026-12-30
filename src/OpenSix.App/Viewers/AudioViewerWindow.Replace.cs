@@ -6,7 +6,7 @@ namespace OpenSix.App.Viewers;
 
 /// <summary>
 /// Replace sound (GTA VI, in Edit mode): the chosen WAV file goes to the main window, which writes the sound into the bank
-/// (its copy in the "mods" folder) and gives the bank as it now reads, shown in place of the old one.
+/// (kept in the "mods" folder) and gives the bank as it now reads, shown in place of the old one.
 /// </summary>
 public partial class AudioViewerWindow
 {

@@ -11,10 +11,9 @@ public static partial class Gta6ObjectPort
     public static IReadOnlyList<string> InstallPacks(IReadOnlyList<string> packs, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
         var names = Rpf9Names.Shared();
-        Gta6ModsLayout.Prepare(modsFolder);
-        Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, Levels);
+        var log = Gta6ModsLayout.Prepare(modsFolder).ToList();
+        Gta6ModsArchive.Need(modsFolder, Levels);
         var arriving = packs.SelectMany(Gta6ObjectPack.Read).ToList();
-        var log = new List<string>();
         var (state, places) = Arrange([.. arriving.Select(o => o.Addon)], gameFolder, modsFolder, keys, [], log);
         Directory.CreateDirectory(Path.Combine(modsFolder, Gta6ModsPaths.ObjectModels));
         var before = arriving.Select(o => ModelFile(modsFolder, o.Addon.Name)).ToDictionary(file => file, file => File.Exists(file) ? File.ReadAllBytes(file) : null);
@@ -65,9 +64,9 @@ public static partial class Gta6ObjectPort
     /// <summary>Takes out the props of these names, rebuilding once.</summary>
     public static IReadOnlyList<string> Uninstall(IReadOnlyCollection<string> names, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var log = Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
-        return Uninstall([.. state.Objects.Where(o => names.Contains(o.Name))], state, gameFolder, modsFolder, keys);
+        return [.. log, .. Uninstall([.. state.Objects.Where(o => names.Contains(o.Name))], state, gameFolder, modsFolder, keys)];
     }
 
     static bool SamePlace(Gta6ObjectAddon one, Gta6ObjectAddon other) => one.Name == other.Name || (one.Replaces != null && one.Replaces == other.Replaces);

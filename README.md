@@ -35,9 +35,10 @@ For GTA VI it also comes with the **OpenSix mod loader**, tools that port GTA V 
 and any 3D model, builders for your own scenes and particle effects, animation and sound import, and `.o6mod` files to
 share the result; see [GTA VI modding](#gta-vi-modding).
 
-**New in 0.9:** OpenSix comes as [a setup and keeps itself up to date](#download). Models from Blender and other programs
-can become [GTA VI props](#props-early), and the game takes up to 107 effect dictionaries of your own. In 0.9.1 the
-[Particle Builder](#particle-builder)'s preview shows particles flying the way they do in the game.
+**New in 0.10:** GTA VI mods and your own changes [no longer copy the game's archives](#change-the-games-files), which took up
+to 77 GB each. Changed files stand out in the file list and open beside the original, and everything can be put in again after
+a game update. Mod packages say which mod loader they need, and one button updates it. See the
+[release notes](docs/release-notes/v0.10.0.md).
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.
@@ -74,6 +75,21 @@ Manager**) loads the game's `mods` folder, the `*.asi` plugins in its `asi` fold
 Each tool shows its result before anything is installed, and everything it installs
 can be uninstalled again. These tools are experimental: how a port looks in game varies by model.
 [Put a GTA V mod into GTA VI](docs/user-guide/porting.md) goes from the downloaded mod to the game, step by step.
+
+### Change the game's files
+
+Turn on **Edit mode**, select a file in one of GTA VI's archives and choose **Replace**. Only your version is saved, in the mods
+folder, and the mod loader gives it to the game in place of its own. A change takes about as much space as the changed file, even
+in the 77 GB `levels.rpf`.
+
+- Changed files have an orange name and a dot on their icon, and open beside the game's original.
+- **Restore original** takes one back. **Tools > Changed GTA VI files** lists them all.
+- After a game update, OpenSix says which changes and mods aren't in the game any more. **Put in again** brings your changes back.
+  This was tried with a made-up update, not with a real one yet.
+- A mods folder with the full copies that OpenSix 0.9.1 and older made still works. **Tools > Legacy mods folder** converts it and
+  gives the space back.
+
+See the [mods guide](docs/user-guide/mods.md#gta-vi-larp).
 
 ### Vehicle porter (beta)
 
@@ -187,7 +203,8 @@ replacements of game files, textures, animation dictionaries and ASI plugins. Pl
 plain words what the package installs, warns when it holds ASI plugins and checks it against the player's game first; a
 failed or cancelled install takes out what it had put in, and **Tools > Installed GTA VI packages** uninstalls it again.
 Packages are made in **Tools > GTA VI package builder**, and **Add to package** in the windows that port vehicles,
-clothes, props and weapons puts the finished port straight into it.
+clothes, props and weapons puts the finished port straight into it. The game reads a package's data straight from the package, and
+the installer updates the mod loader first when the package needs a newer one.
 
 | | |
 |---|---|
@@ -216,8 +233,8 @@ example script, and `shv` in the console lists, unloads and reloads scripts.
 | Model viewer: a GTA VI car with its interior, LODs, skeleton and bounds | Animation previewer: GTA VI clips play on a matching, textured model |
 | ![GTA VI map blips in the texture viewer](docs/images/texture-viewer-gta6.png) | ![A GTA VI sound bank in the audio player](docs/images/audio-player-gta6.png) |
 | Texture viewer: list or grid, mip levels, export and replace | Audio player: GTA VI sound banks, with WAV export |
-| ![GTA VI metadata in the text viewer](docs/images/text-viewer-gta6.png) | ![The GTA VI mods and asi folders](docs/images/mods-folder-gta6.png) |
-| Text and metadata editor: GTA VI PSO as XML, with folding and search | Mods folder: edited copies, addons and ASI plugins, loaded by the OpenSix mod loader |
+| ![GTA VI metadata in the text viewer](docs/images/text-viewer-gta6.png) | |
+| Text and metadata editor: GTA VI PSO as XML, with folding and search | |
 
 ## Supported games
 
@@ -228,7 +245,7 @@ example script, and `shv` in the console lists, unloads and reloads scripts.
 | Red Dead Redemption 2 | PC | RPF8 | Browse nested archives, search, extract; textures, audio, metadata and YLDB text tables |
 | GTA IV / Episodes from Liberty City | PC | IMG3, RPF2, RPF3 | Browse, search, extract, edit; GXT text, textures, models, animations, collisions, `.oiv` 1.x packages |
 | Max Payne 3 | PC | RPF4 | Browse, search, extract, edit; textures, models, audio, text |
-| GTA VI | Xbox Series | RPF9 | Browse and extract; textures, models, audio, animations and more open in viewers; experimental: mods folder, in-place archive editing, the [GTA VI mod loader and tools](#gta-vi-modding) (vehicle, weapon, clothes, prop, ped and model porters, scene and particle builders, animation and sound import, `.o6mod` packages, in-game console, ScriptHookVI scripts) |
+| GTA VI | Xbox Series | RPF9 | Browse and extract; textures, models, audio, animations and more open in viewers; experimental: changing files without copying archives, the [GTA VI mod loader and tools](#gta-vi-modding) (vehicle, weapon, clothes, prop, ped and model porters, scene and particle builders, animation and sound import, `.o6mod` packages, in-game console, ScriptHookVI scripts) |
 
 The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and what is still missing for each game.
 
@@ -238,11 +255,11 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
   Nested archives open like folders. Global search looks through every archive of the game.
 - **Edit mode** for GTA V, GTA IV and Max Payne 3 archives: add, replace, rename and delete files, create folders,
   rebuild and defragment archives. Edited GTA V archives keep their encryption, so the unmodified game reads them.
-- **Mods folder** support: copy archives to `<game>\mods` and edit the copies; the game loads them through the OpenSix
-  plugin while the originals stay untouched.
+- **Mods folder** support: for GTA V, archives are copied to `<game>\mods` and the copies edited; for GTA VI, only what
+  changed is kept there. The game loads them through the OpenSix plugin while the originals stay untouched.
 - **ASI Manager**: installs OpenSix's own open-source ASI loader (`dinput8.dll` for GTA V Legacy, `version.dll` for
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
-- **GTA VI modding** (experimental): a "mods" folder and in-place archive editing for GTA VI (Xbox Series) archives,
+- **GTA VI modding** (experimental): changed files and mods in GTA VI (Xbox Series) archives without copying them,
   the OpenSix mod loader for larp and VODKA (in the download and as its own `OpenSix-GTA6-Mod-Loader` zip), porters for
   GTA V vehicles, weapons, clothes, props, peds and any 3D model, animation and sound import, scene and particle
   builders, `.o6mod` packages, an in-game console and scripts written for ScriptHookVI. See

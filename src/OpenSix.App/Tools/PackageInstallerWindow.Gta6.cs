@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -6,6 +5,7 @@ using System.Windows.Media.Imaging;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
 using OpenSix.Core.Formats.Gta6.Packages;
+using OpenSix.Core.Mods;
 
 namespace OpenSix.App.Tools;
 
@@ -18,16 +18,15 @@ public partial class PackageInstallerWindow
 {
     internal const string Gta6LockId = "GTA6";
 
+    readonly TextBlock loaderText = InfoValue("");
     Gta6ModPackage? gta6Package;
+    Gta6PackageCheck? gta6Check;
     CancellationTokenSource? cancelInstall;
 
     sealed class LineProgress(Action<string> report) : IProgress<string>
     {
         public void Report(string value) => report(value);
     }
-
-    static string Localized(string key, params object[] values) =>
-        string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text(key), values);
 
     async Task LoadGta6Package()
     {
@@ -42,7 +41,7 @@ public partial class PackageInstallerWindow
                 var opened = Gta6ModPackage.Open(packagePath);
                 try
                 {
-                    var names = opened.Manifest.Items.Select(item => Gta6PackageItemLabels.PackName(item, file => opened.Has(file) ? opened.Extract(file) : null)).ToList();
+                    var names = opened.Manifest.Items.Select(item => Gta6PackageItemLabels.PackName(item, opened.ExtractIfThere)).ToList();
                     return (opened, names);
                 }
                 catch
@@ -112,6 +111,7 @@ public partial class PackageInstallerWindow
         AddInfo(InterfaceLocalization.Text("Ui.Package.Games"), InfoValue(InterfaceLocalization.Text("Ui.Package.Gta6")));
         if (manifest.GameBuild is { Length: > 0 } build)
             AddInfo(InterfaceLocalization.Text("Ui.Package.GameBuild"), InfoValue(build));
+        AddInfo(InterfaceLocalization.Text("Ui.Package.ModLoader"), loaderText);
         if (p.Licence is { } licence)
         {
             var view = MakeLink(InterfaceLocalization.Text("Ui.Package.ViewLicence"), null);
@@ -149,33 +149,34 @@ public partial class PackageInstallerWindow
     {
         if (gta6Package is not { } p)
             return;
+        gta6Check = null;
         InstallButton.IsEnabled = false;
-        ModsSupportButton.Visibility = Visibility.Collapsed;
+        LoaderButton.Visibility = Visibility.Collapsed;
         CheckRows.Children.Clear();
         CheckPanel.Visibility = Visibility.Visible;
         CheckRows.Children.Add(new TextBlock { Text = InterfaceLocalization.Text("Ui.Package.Checking"), Style = (Style)FindResource("AppMutedTextStyle") });
-        string? modsRoot = mods?.Root, runner = mods?.RunnerFolder;
         var keys = KeyStore.Rpf9;
         Gta6PackageCheck check;
         try
         {
-            check = modsRoot == null
-                ? new Gta6PackageCheck([InterfaceLocalization.Text("Ui.Package.NoMods")], [], false, null)
-                : await Task.Run(() => Gta6PackageInstaller.Check(p, game.Folder, modsRoot, keys, runner));
+            check = mods == null
+                ? new Gta6PackageCheck([InterfaceLocalization.Text("Ui.Package.NoMods")], [], null)
+                : await Task.Run(() => Gta6PackageInstaller.Check(p, mods, keys));
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
         {
-            check = new Gta6PackageCheck([e.Message], [], false, null);
+            check = new Gta6PackageCheck([e.Message], [], null);
         }
         if (!IsLoaded || installing)
             return;
+        gta6Check = check;
         foreach (string problem in check.Problems)
             Log("Problem: " + problem);
         foreach (string warning in check.Warnings)
             Log("Warning: " + warning);
         CheckRows.Children.Clear();
         if (check.Installed is { } installed)
-            CheckRows.Children.Add(CheckRow(Localized("Ui.Package.Replaces", installed.Version, installed.Installed), "AppTextBrush"));
+            CheckRows.Children.Add(CheckRow(InterfaceLocalization.Text("Ui.Package.Replaces", installed.Version, installed.Installed), "AppTextBrush"));
         foreach (string problem in check.Problems)
             CheckRows.Children.Add(CheckRow(problem, "AppErrorTextBrush"));
         // The ASI plugins have their own note under the items.
@@ -183,8 +184,10 @@ public partial class PackageInstallerWindow
             CheckRows.Children.Add(CheckRow(warning, "AppWarningTextBrush"));
         if (CheckRows.Children.Count == 0)
             CheckRows.Children.Add(CheckRow(InterfaceLocalization.Text("Ui.Package.Ready"), "AppMutedTextBrush"));
-        ModsSupportButton.SetResourceReference(ContentProperty, check.ModsSupportTooOld ? "Ui.Package.UpdateModsSupport" : "Ui.Package.InstallModsSupport");
-        ModsSupportButton.Visibility = check.ModsSupportMissing || check.ModsSupportTooOld ? Visibility.Visible : Visibility.Collapsed;
+        loaderText.Text = check.NeededLoader is { } needed ? InterfaceLocalization.Text("Ui.Package.ModLoaderFrom", needed) : "-";
+        LoaderButton.SetResourceReference(ContentProperty, check.NeedsNewerOpenSix ? "Ui.Package.UpdateOpenSix"
+            : check.Loader is { Installed: null } ? "Ui.Package.InstallWithLoader" : "Ui.Package.UpdateAndInstall");
+        LoaderButton.Visibility = check.NeedsNewerOpenSix || check.Loader != null ? Visibility.Visible : Visibility.Collapsed;
         InstallButton.IsEnabled = check.CanInstall;
     }
 
@@ -195,10 +198,30 @@ public partial class PackageInstallerWindow
         return row;
     }
 
-    async void ModsSupport_Click(object sender, RoutedEventArgs e)
+    // Puts the mod loader in place that the package needs, and then the package. One that needs a newer OpenSix waits for that.
+    async void Loader_Click(object sender, RoutedEventArgs e)
     {
-        if (await main.InstallGta6ModsSupport())
-            await CheckGta6Package();
+        bool newerOpenSix = gta6Check is { NeedsNewerOpenSix: true };
+        gta6Check = null;
+        if (newerOpenSix)
+        {
+            // (An update closes OpenSix, which it only does without other windows open.)
+            Close();
+            await main.CheckForUpdatesAsync(userInitiated: true);
+            return;
+        }
+        bool there = await main.InstallGta6Loader(this, goingOn: true);
+        await CheckGta6Package();
+        if (there && gta6Check is { CanInstall: true })
+            InstallGta6();
+    }
+
+    // Once the game that was in the way is closed, the package can go in.
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        if (!installing && gta6Check?.Problems.Contains(Gta6PackageInstaller.GameRunning) == true && ModsFolder.FindRunningRunner() == null)
+            _ = CheckGta6Package();
     }
 
     async void InstallGta6()
@@ -244,7 +267,7 @@ public partial class PackageInstallerWindow
             await Task.Run(() => Gta6PackageInstaller.Install(p, game.Folder, root, keys, progress, cancellation.Token));
             success = true;
             heading = InterfaceLocalization.Text("Ui.Package.Succeeded");
-            message = Localized("Ui.Package.SucceededText", root);
+            message = InterfaceLocalization.Text("Ui.Package.SucceededText", root);
         }
         catch (OperationCanceledException)
         {

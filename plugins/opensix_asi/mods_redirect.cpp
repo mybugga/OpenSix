@@ -176,6 +176,50 @@ bool ContainsRpf(const wchar_t* path)
     return false;
 }
 
+// Only plain reads are redirected; anything that could change a file goes to the original.
+bool IsReadOnlyOpen(DWORD access, DWORD disposition)
+{
+    const DWORD writes = GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | DELETE;
+    return (access & writes) == 0 && disposition == OPEN_EXISTING;
+}
+
+std::atomic<void (*)(HANDLE, const wchar_t*)> g_openedSink;
+std::atomic<void (*)(const wchar_t*, WIN32_FILE_ATTRIBUTE_DATA*)> g_describedSink;
+
+// The path inside the game folder a path names; false outside it and in its mods folder.
+bool GamePath(const wchar_t* path, std::wstring& relative) noexcept
+try {
+    wchar_t full[1024];
+    DWORD length = path ? GetFullPathNameW(path, ARRAYSIZE(full), full, nullptr) : 0;
+    if (length == 0 || length >= ARRAYSIZE(full))
+        return false;
+    const wchar_t* normal = wcsncmp(full, L"\\\\?\\", 4) == 0 ? full + 4 : full;
+    if (_wcsnicmp(normal, g_root.c_str(), g_root.size()) != 0 || normal[g_root.size()] != L'\\')
+        return false;
+    relative = normal + g_root.size() + 1;
+    return _wcsnicmp(relative.c_str(), L"mods\\", 5) != 0;
+} catch (...) { return false; }
+
+void TellOpened(HANDLE handle, const wchar_t* path, DWORD access, DWORD disposition)
+{
+    auto sink = g_openedSink.load();
+    if (!sink || handle == INVALID_HANDLE_VALUE || !IsReadOnlyOpen(access, disposition))
+        return;
+    DWORD error = GetLastError();
+    std::wstring relative;
+    if (GamePath(path, relative))
+        sink(handle, relative.c_str());
+    SetLastError(error);
+}
+
+void TellDescribed(BOOL ok, const wchar_t* path, GET_FILEEX_INFO_LEVELS level, LPVOID info)
+{
+    auto sink = g_describedSink.load();
+    std::wstring relative;
+    if (ok && sink && level == GetFileExInfoStandard && GamePath(path, relative))
+        sink(relative.c_str(), static_cast<WIN32_FILE_ATTRIBUTE_DATA*>(info));
+}
+
 // The mods copy to use instead of path, if any.
 // noexcept: any STL exception here would otherwise propagate up through larp's
 // Rust-wrapped Windows call sites and abort the process.
@@ -183,18 +227,8 @@ bool Redirect(const wchar_t* path, std::wstring& target) noexcept
 try {
     if (!path || (g_archivesOnly && !ContainsRpf(path)))
         return false;
-    wchar_t full[1024];
-    DWORD length = GetFullPathNameW(path, ARRAYSIZE(full), full, nullptr);
-    if (length == 0 || length >= ARRAYSIZE(full))
-        return false;
-    const wchar_t* normal = full;
-    if (wcsncmp(normal, L"\\\\?\\", 4) == 0)
-        normal += 4;
-    size_t rootLength = g_root.size();
-    if (_wcsnicmp(normal, g_root.c_str(), rootLength) != 0 || normal[rootLength] != L'\\')
-        return false;
-    const wchar_t* relative = normal + rootLength + 1;
-    if (_wcsnicmp(relative, L"mods\\", 5) == 0)
+    std::wstring relative;
+    if (!GamePath(path, relative))
         return false;
     std::wstring candidate = g_modsPrefix + relative;
     DWORD attributes = g_GetFileAttributesW(candidate.c_str());
@@ -208,7 +242,7 @@ try {
             return true;
         }
     }
-    Log(L"mods\\%s", relative);
+    Log(L"mods\\%s", relative.c_str());
     target = std::move(candidate);
     return true;
 } catch (...) { return false; }
@@ -223,13 +257,6 @@ try {
     return Redirect(wide, target);
 } catch (...) { return false; }
 
-// Only plain reads are redirected; anything that could change a file goes to the original.
-bool IsReadOnlyOpen(DWORD access, DWORD disposition)
-{
-    const DWORD writes = GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | DELETE;
-    return (access & writes) == 0 && disposition == OPEN_EXISTING;
-}
-
 HANDLE WINAPI HookCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security, DWORD disposition,
     DWORD flags, HANDLE templateFile)
 {
@@ -238,6 +265,7 @@ HANDLE WINAPI HookCreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURIT
         ? g_CreateFileW(target.c_str(), access, share, security, disposition, flags, templateFile)
         : g_CreateFileW(name, access, share, security, disposition, flags, templateFile);
     TraceCreate(h, name);
+    TellOpened(h, name, access, disposition);
     return h;
 }
 
@@ -248,11 +276,14 @@ HANDLE WINAPI HookCreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY
     HANDLE h = IsReadOnlyOpen(access, disposition) && Redirect(name, target)
         ? g_CreateFileW(target.c_str(), access, share, security, disposition, flags, templateFile)
         : g_CreateFileA(name, access, share, security, disposition, flags, templateFile);
-    if (g_trace && h != INVALID_HANDLE_VALUE)
+    if ((g_trace || g_openedSink.load()) && h != INVALID_HANDLE_VALUE)
     {
         wchar_t wide[1024];
         if (name && MultiByteToWideChar(CP_ACP, 0, name, -1, wide, ARRAYSIZE(wide)))
+        {
             TraceCreate(h, wide);
+            TellOpened(h, wide, access, disposition);
+        }
     }
     return h;
 }
@@ -264,6 +295,7 @@ HANDLE WINAPI HookCreateFile2(LPCWSTR name, DWORD access, DWORD share, DWORD dis
         ? g_CreateFile2(target.c_str(), access, share, disposition, parameters)
         : g_CreateFile2(name, access, share, disposition, parameters);
     TraceCreate(h, name);
+    TellOpened(h, name, access, disposition);
     return h;
 }
 
@@ -354,13 +386,19 @@ DWORD WINAPI HookGetFileAttributesA(LPCSTR name)
 BOOL WINAPI HookGetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, LPVOID info)
 {
     std::wstring target;
-    return g_GetFileAttributesExW(Redirect(name, target) ? target.c_str() : name, level, info);
+    BOOL ok = g_GetFileAttributesExW(Redirect(name, target) ? target.c_str() : name, level, info);
+    TellDescribed(ok, name, level, info);
+    return ok;
 }
 
 BOOL WINAPI HookGetFileAttributesExA(LPCSTR name, GET_FILEEX_INFO_LEVELS level, LPVOID info)
 {
     std::wstring target;
-    return Redirect(name, target) ? g_GetFileAttributesExW(target.c_str(), level, info) : g_GetFileAttributesExA(name, level, info);
+    BOOL ok = Redirect(name, target) ? g_GetFileAttributesExW(target.c_str(), level, info) : g_GetFileAttributesExA(name, level, info);
+    wchar_t wide[1024];
+    if (ok && g_describedSink.load() && MultiByteToWideChar(CP_ACP, 0, name, -1, wide, ARRAYSIZE(wide)))
+        TellDescribed(ok, wide, level, info);
+    return ok;
 }
 
 template <typename T>
@@ -433,6 +471,13 @@ void ModsLogLine(const wchar_t* format, ...)
 void SetModsLogSink(void (*sink)(const wchar_t* line))
 {
     g_logSink = sink;
+}
+
+void SetModsFileSinks(void (*opened)(HANDLE handle, const wchar_t* relative),
+    void (*described)(const wchar_t* relative, WIN32_FILE_ATTRIBUTE_DATA* data))
+{
+    g_openedSink = opened;
+    g_describedSink = described;
 }
 
 bool StartReadTrace(const std::wstring& nameFragment, const std::wstring& tracePath)

@@ -88,9 +88,8 @@ static partial class Gta6Cli
         }
         if (install)
         {
-            var copying = new List<string>();
-            Gta6VehicleInstaller.ModsCopy(game, mods, "data.rpf", copying);
-            PrintLog([.. copying, .. Gta6ParticleInstaller.Install(mods, keys, built, label)]);
+            Gta6ModsArchive.Ready(game, mods, "data.rpf", keys);
+            PrintLog(Gta6ParticleInstaller.Install(mods, keys, built, label));
             Console.WriteLine($"Restart the game to load it, then type in the in-game console: particle {name} {effectName}");
         }
         return 0;

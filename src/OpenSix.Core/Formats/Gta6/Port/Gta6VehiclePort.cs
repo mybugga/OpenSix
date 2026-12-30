@@ -721,13 +721,12 @@ public sealed class Gta6VehicleAddonState
 }
 
 /// <summary>
-/// Installs vehicle packs: each pack's body entries are appended to the mods copy of levels.rpf as new entries named after
+/// Installs vehicle packs: each pack's body entries are added to levels.rpf as new entries named after
 /// the model, beside the donor's ("add" lines in the manifest file of owner <c>vehicle:&lt;name&gt;</c>); the model's name
 /// goes into <see cref="Gta6ModsPaths.VehicleNames"/> with its donor, for the larp plugin to register with the donor's
 /// presets. The donor itself is not changed. Every install or uninstall rebuilds all of it from where the vehicles' data
 /// starts (<see cref="Gta6ModsRewind"/> moves other tools' data out of the way and back), so the archives never grow past
-/// what the installed packs need. The game's own archives are never written: levels.rpf and data.rpf are copied into the
-/// mods folder first.
+/// what the installed packs need. The game's own archives are never written (<see cref="Gta6ModsArchive"/>).
 /// </summary>
 public static class Gta6VehicleInstaller
 {
@@ -753,31 +752,13 @@ public static class Gta6VehicleInstaller
         File.WriteAllText(Path.Combine(modsFolder, StateFile), JsonSerializer.Serialize(state, Gta6PortOptions.Json));
     }
 
-    /// <summary>
-    /// The mods folder's copy of one of the game's archives, copied from the game first when there is none (levels.rpf is
-    /// about 75 GB): the vehicle installer only ever appends to the copy.
-    /// </summary>
-    public static string ModsCopy(string gameFolder, string modsFolder, string name, List<string> log)
-    {
-        string copy = Path.Combine(modsFolder, name);
-        if (File.Exists(copy))
-            return copy;
-        Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, name);
-        Gta6ModsWriter.Announce(gameFolder, name, log);
-        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
-        string temporary = copy + Gta6ModsWriter.CopySuffix;
-        File.Copy(Path.Combine(gameFolder, name), temporary, overwrite: true);
-        File.Move(temporary, copy);
-        return copy;
-    }
-
-    /// <summary>The game's archives an installed vehicle adds to, in the mods folder's copies.</summary>
-    public static readonly IReadOnlyList<string> Archives = ["levels.rpf", "data.rpf", "packs.rpf"];
+    /// <summary>The game's archives that installed vehicles change.</summary>
+    public static readonly IReadOnlyList<string> Archives = ["levels.rpf", "data.rpf", "packs.rpf", Gta6ItemCatalog.Archive];
 
     public static IReadOnlyList<string> Install(string packFile, string gameFolder, string modsFolder, Rpf9Keys keys, bool? donorRedirect = null)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
-        Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, Archives);
+        var log = Gta6ModsLayout.Prepare(modsFolder);
+        Gta6ModsArchive.Need(modsFolder, Archives);
         var (manifest, _) = Gta6VehiclePackManifest.Read(packFile);
         var state = Load(modsFolder);
         if (donorRedirect is bool redirect)
@@ -793,24 +774,36 @@ public static class Gta6VehicleInstaller
         state.Vehicles.Add(new Gta6InstalledVehicle(manifest.Name, manifest.Donor, manifest.Class,
             Path.Combine(Gta6AddonInstaller.PacksFolder, manifest.Name + Gta6VehiclePackManifest.Extension)));
         Save(modsFolder, state);
-        return Rebuild(gameFolder, modsFolder, keys);
+        return [.. log, .. Rebuild(gameFolder, modsFolder, keys)];
     }
 
-    public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys)
+    public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys) =>
+        Uninstall([name], gameFolder, modsFolder, keys);
+
+    /// <summary>The vehicles that can be taken out: the installed ones, and those whose uninstall was interrupted.</summary>
+    internal static IReadOnlyList<string> Removable(string modsFolder) =>
+        Gta6AddonInstaller.WithStored(modsFolder, Load(modsFolder).Vehicles.Select(v => v.Name), Gta6VehiclePackManifest.Extension);
+
+    /// <summary>Takes vehicles out and rebuilds the others once.</summary>
+    public static IReadOnlyList<string> Uninstall(IReadOnlyCollection<string> names, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var log = Gta6ModsLayout.Prepare(modsFolder).ToList();
         var state = Load(modsFolder);
-        if (state.Vehicles.RemoveAll(v => v.Name == name) == 0)
-            throw new InvalidOperationException($"{name} is not installed.");
+        if (names.Except(Removable(modsFolder)).FirstOrDefault() is { } unknown)
+            throw new InvalidOperationException($"{unknown} is not installed.");
+        state.Vehicles.RemoveAll(v => names.Contains(v.Name));
         Save(modsFolder, state);
         string namesPath = Path.Combine(modsFolder, NamesFile);
         if (File.Exists(namesPath))
             File.WriteAllLines(namesPath, File.ReadAllLines(namesPath).Where(line =>
-                !(line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var first, ..] && string.Equals(first, name, StringComparison.OrdinalIgnoreCase))));
-        var log = Rebuild(gameFolder, modsFolder, keys).ToList();
-        // (The installed copy, once nothing reads it: a vehicle's took 20 to 60 MB and stayed for good.)
-        File.Delete(Path.Combine(modsFolder, Gta6AddonInstaller.PacksFolder, name + Gta6VehiclePackManifest.Extension));
-        log.Add($"{name} uninstalled.");
+                !(line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var first, ..] && names.Contains(first, StringComparer.OrdinalIgnoreCase))));
+        log.AddRange(Rebuild(gameFolder, modsFolder, keys));
+        foreach (string name in names)
+        {
+            // (The installed copy, once nothing reads it: a vehicle's took 20 to 60 MB and stayed for good.)
+            File.Delete(Path.Combine(modsFolder, Gta6AddonInstaller.PacksFolder, name + Gta6VehiclePackManifest.Extension));
+            log.Add($"{name} uninstalled.");
+        }
         return log;
     }
 
@@ -888,7 +881,7 @@ public static class Gta6VehicleInstaller
         var state = Load(modsFolder);
         // Held for the whole rebuild: every archive opened in it reads its names from here.
         var names = Rpf9Names.Shared();
-        string levels = ModsCopy(gameFolder, modsFolder, "levels.rpf", log);
+        string levels = Gta6ModsArchive.Ready(gameFolder, modsFolder, "levels.rpf", keys);
         times.Done("getting ready");
         var packs = ReadPacks(modsFolder, state.Vehicles);
         times.Done("reading the packs");
@@ -972,7 +965,7 @@ public static class Gta6VehicleInstaller
         rewind.Finish();
         times.Done("finishing levels.rpf");
 
-        log.Add($"{state.Vehicles.Count} vehicle pack(s) installed; levels.rpf ends at {new FileInfo(levels).Length:N0} bytes.");
+        log.Add($"{state.Vehicles.Count} vehicle pack(s) installed; levels.rpf ends at {Rpf9Overlay.LengthOf(levels):N0} bytes.");
         log.AddRange(RebuildPacks(gameFolder, modsFolder, keys, packs, times));
         GC.KeepAlive(names);
         return log;
@@ -1087,8 +1080,8 @@ public static class Gta6VehicleInstaller
         // The handling comes first: a vehicle whose vehicleinfo names handling the game doesn't have crashes it, so nothing is
         // written unless the handling file can be made.
         var moves = state.NativeMetadata ? HandlingMoves(modsFolder, state) : [];
-        var handling = moves.Count > 0 ? Handling(ModsCopy(gameFolder, modsFolder, "data.rpf", log), keys, moves, log) : null;
-        string packs = ModsCopy(gameFolder, modsFolder, "packs.rpf", log);
+        var handling = moves.Count > 0 ? Handling(Gta6ModsArchive.Ready(gameFolder, modsFolder, "data.rpf", keys), keys, moves, log) : null;
+        string packs = Gta6ModsArchive.Ready(gameFolder, modsFolder, "packs.rpf", keys);
         // The seats likewise: a vehicleinfo names its layout.
         var (seats, seatFiles) = state.NativeMetadata ? Seats(modsFolder, state, packs, keys, log) : ([], null);
         using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, packs,
@@ -1217,21 +1210,21 @@ public static class Gta6VehicleInstaller
             Directory.CreateDirectory(Path.GetDirectoryName(namesPath)!);
             File.WriteAllLines(namesPath, lines);
         }
-        log.Add($"Vehicle metadata: packs.rpf ends at {new FileInfo(packs).Length:N0} bytes.");
+        log.Add($"Vehicle metadata: packs.rpf ends at {Rpf9Overlay.LengthOf(packs):N0} bytes.");
         log.AddRange(RebuildData(gameFolder, modsFolder, keys, labels, handling));
         times.Done("names in data.rpf");
         GC.KeepAlive(names);
         return log;
     }
 
-    // The addons' names and handling in the mods copy of data.rpf (rebuilt from where they start there, other tools' data
+    // The addons' names and handling in data.rpf (rebuilt from where they start there, other tools' data
     // moved out of the way and back).
     static List<string> RebuildData(string gameFolder, string modsFolder, Rpf9Keys keys, Dictionary<uint, string> labels, byte[]? handling)
     {
         var log = new List<string>();
         if (labels.Count == 0 && handling == null && Rpf9Manifest.Find(modsFolder, TextOwner) == null && Rpf9Manifest.Find(modsFolder, HandlingOwner) == null)
             return log;
-        string data = ModsCopy(gameFolder, modsFolder, "data.rpf", log);
+        string data = Gta6ModsArchive.Ready(gameFolder, modsFolder, "data.rpf", keys);
         using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, data, owner => owner is TextOwner or HandlingOwner);
         if (labels.Count > 0)
             AddLabels(modsFolder, data, keys, labels, log);

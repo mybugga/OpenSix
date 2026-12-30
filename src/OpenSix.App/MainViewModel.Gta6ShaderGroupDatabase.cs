@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Formats.Gta6;
 
 namespace OpenSix.App;
@@ -29,7 +30,7 @@ public sealed partial class MainViewModel
             byte[] original = node.Size is <= 16 * 1024 * 1024 && ReadBytes(node) is { } data ? data : xml;
             var viewer = Viewers.TextViewerWindow.CreateGta6MetadataViewer(settings, node.Name, original, xml);
             viewer.Owner = Application.Current.MainWindow;
-            viewer.Show();
+            viewer.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or OverflowException)
         {

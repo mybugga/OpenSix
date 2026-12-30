@@ -32,7 +32,7 @@
             <Border Margin="3" Padding="6" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Bottom" Text="{Binding Details}" Style="{StaticResource AppMutedTextStyle}" FontSize="12"/>
-                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Name}" FontWeight="SemiBold"
+                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Name}" Style="{StaticResource NodeNameStyle}" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
                     <Image Stretch="Uniform" StretchDirection="DownOnly" Margin="0,0,0,5">
                         <Image.Source>
@@ -48,7 +48,7 @@
         </DataTemplate>
         <DataTemplate x:Key="TextureRowTemplate">
             <StackPanel Margin="1,0,0,0" TextElement.FontSize="14">
-                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Name}" Style="{StaticResource NodeNameStyle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="{Binding Details}"/>
             </StackPanel>
         </DataTemplate>
@@ -65,6 +65,13 @@
             <GradientStop Color="#FF4A5560" Offset="0.45"/>
             <GradientStop Color="#FF24282C" Offset="1"/>
         </LinearGradientBrush>
+        <Style x:Key="CompareLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource PreviewHeaderBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="0,4"/>
+        </Style>
         <Style x:Key="FrameButton" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource AppTextBrush}"/>
             <Setter Property="Height" Value="32"/>
@@ -265,35 +272,53 @@
                     </DockPanel>
                 </Border>
                 <Border x:Name="PreviewSurface" Background="{StaticResource TexturePreviewBackground}">
-                    <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="*"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Image x:Name="Preview" Stretch="None" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="NearestNeighbor"
-                                   Margin="8,8,8,0" MouseLeftButtonDown="Preview_MouseLeftButtonDown" MouseMove="Preview_MouseMove"
-                                   MouseLeftButtonUp="Preview_MouseLeftButtonUp"/>
-                            <!-- The faded mirror image OpenIV draws under the texture. -->
-                            <Rectangle x:Name="PreviewReflection" Grid.Row="1" Margin="8,2,8,0" IsHitTestVisible="False"
-                                       Width="{Binding ActualWidth, ElementName=Preview}" Height="{Binding ActualHeight, ElementName=Preview}"
-                                       MaxHeight="120">
-                                <Rectangle.Fill>
-                                    <VisualBrush Visual="{Binding ElementName=Preview}" Stretch="None" AlignmentY="Bottom">
-                                        <VisualBrush.RelativeTransform>
-                                            <ScaleTransform ScaleY="-1" CenterY="0.5"/>
-                                        </VisualBrush.RelativeTransform>
-                                    </VisualBrush>
-                                </Rectangle.Fill>
-                                <Rectangle.OpacityMask>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#66000000" Offset="0"/>
-                                        <GradientStop Color="#00000000" Offset="0.5"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.OpacityMask>
-                            </Rectangle>
-                        </Grid>
-                    </ScrollViewer>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="OriginalColumn" Width="0"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <!-- The original beside a changed texture. -->
+                        <DockPanel x:Name="OriginalPane" Visibility="Collapsed" Margin="0,0,2,0">
+                            <TextBlock DockPanel.Dock="Top" Text="{DynamicResource Ui.Viewer.Original}" Style="{StaticResource CompareLabel}"/>
+                            <ScrollViewer x:Name="OriginalScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" ScrollChanged="Preview_ScrollChanged">
+                                <Image x:Name="OriginalPreview" Stretch="None" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                       Margin="8,8,8,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </ScrollViewer>
+                        </DockPanel>
+                        <DockPanel Grid.Column="1">
+                            <TextBlock x:Name="ChangedLabel" DockPanel.Dock="Top" Text="{DynamicResource Ui.Browser.Changed}" Visibility="Collapsed"
+                                       Style="{StaticResource CompareLabel}" Foreground="{DynamicResource AppWarningTextBrush}"/>
+                            <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" ScrollChanged="Preview_ScrollChanged">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Image x:Name="Preview" Stretch="None" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                           Margin="8,8,8,0" MouseLeftButtonDown="Preview_MouseLeftButtonDown" MouseMove="Preview_MouseMove"
+                                           MouseLeftButtonUp="Preview_MouseLeftButtonUp"/>
+                                    <!-- The faded mirror image OpenIV draws under the texture. -->
+                                    <Rectangle x:Name="PreviewReflection" Grid.Row="1" Margin="8,2,8,0" IsHitTestVisible="False"
+                                               Width="{Binding ActualWidth, ElementName=Preview}" Height="{Binding ActualHeight, ElementName=Preview}"
+                                               MaxHeight="120">
+                                        <Rectangle.Fill>
+                                            <VisualBrush Visual="{Binding ElementName=Preview}" Stretch="None" AlignmentY="Bottom">
+                                                <VisualBrush.RelativeTransform>
+                                                    <ScaleTransform ScaleY="-1" CenterY="0.5"/>
+                                                </VisualBrush.RelativeTransform>
+                                            </VisualBrush>
+                                        </Rectangle.Fill>
+                                        <Rectangle.OpacityMask>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#66000000" Offset="0"/>
+                                                <GradientStop Color="#00000000" Offset="0.5"/>
+                                            </LinearGradientBrush>
+                                        </Rectangle.OpacityMask>
+                                    </Rectangle>
+                                </Grid>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Grid>
                 </Border>
             </DockPanel>
         </Grid>

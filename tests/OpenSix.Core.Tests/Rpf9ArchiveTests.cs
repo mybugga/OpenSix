@@ -11,7 +11,9 @@ public class Rpf9ArchiveTests
 {
     // Synthetic cipher material: identity input S-boxes and T-tables that move whole bytes, so with zero round keys every
     // schedule is a byte permutation, and each schedule's output S-boxes add its own constant. Nothing of the game's.
-    internal static readonly Lazy<Rpf9Keys> Synthetic = new(() =>
+    internal static readonly Lazy<Rpf9Keys> Synthetic = new(() => TableMaterial() is var (tables, schedules) ? Rpf9Keys.CreateUnverified(tables, schedules) : null!);
+
+    internal static (byte[] Tables, byte[] Schedules) TableMaterial()
     {
         int[] shifts = [24, 16, 8, 0, 24, 16, 8, 0, 24, 16, 8, 0, 24, 16, 8, 0];
         foreach (var (table, shift) in new[] { (10, 8), (13, 16), (0, 24), (7, 0), (1, 16), (14, 8), (4, 24), (11, 0),
@@ -35,8 +37,8 @@ public class Rpf9ArchiveTests
             for (int i = 0; i < 16 * 256; i++)
                 schedule[4 + 0xF0 + i] = (byte)((i & 0xFF) ^ (0x11 * key + 0x5A));
         }
-        return Rpf9Keys.CreateUnverified(tables, schedules);
-    });
+        return (tables, schedules);
+    }
 
     /// <summary>Encrypts with a synthetic schedule by inverting its byte permutation, learned from unit blocks.</summary>
     internal static void EncryptCbc(Span<byte> data, int schedule)
@@ -246,6 +248,25 @@ public class Rpf9ArchiveTests
         var innerBytes = new byte[text.Length];
         innerStream.ReadExactly(innerBytes);
         Assert.Equal(text, innerBytes);
+    }
+
+    [Fact]
+    public void ASmallFileWhoseStreamTakesAsMuchRoomIsStillCompressed()
+    {
+        // The game has 32-byte files stored as a 20-byte zlib stream and its padding.
+        byte[] small = [.. Enumerable.Repeat((byte)7, 24), 1, 2, 3, 4, 5, 6, 7, 8];
+        byte[] stream = ZlibChain(small);
+        byte[] plain = [0x78, 0xDA, .. Enumerable.Range(0, 30).Select(i => (byte)i)];
+        using var archive = Rpf9Archive.Open(new MemoryStream(BuildArchive(3, new Payload(stream, small.Length), new Payload(plain, plain.Length),
+            new Payload(stream, stream.Length - 4))), "small.rpf", Synthetic.Value);
+
+        Assert.Equal(small.Length, stream.Length);
+        Assert.Equal(Rpf9Compression.Zlib, archive.Entries[0].Compression);
+        Assert.Equal(small, archive.Extract(archive.Entries[0]));
+        // One that only starts like a stream, and one of another size, are files as they are.
+        Assert.Equal(Rpf9Compression.None, archive.Entries[1].Compression);
+        Assert.Equal(plain, archive.Extract(archive.Entries[1]));
+        Assert.Equal(stream[..^4], archive.Extract(archive.Entries[2]));
     }
 
     [Fact]
@@ -662,6 +683,33 @@ public class Rpf9ArchiveTests
         Assert.Equal("00000400", Path.GetFileNameWithoutExtension(archive.Entries[0].Path));
     }
 
+    // (Every second byte that makes a zlib header of 0x78 and asks for a dictionary. "x " is one: many texts begin so.)
+    [Theory]
+    [InlineData(0x20)]
+    [InlineData(0x3F)]
+    [InlineData(0x7D)]
+    [InlineData(0xBB)]
+    [InlineData(0xFA)]
+    public void DataThatBeginsLikeAStreamWithADictionaryIsNotPacked(byte second)
+    {
+        byte[] plain = [0x78, second, .. "= 1, and so on."u8], packed = Compressible(900, 8);
+        byte[] bytes = BuildArchive(5, new Payload(plain, plain.Length), new Payload(ZlibChain(packed), packed.Length));
+
+        using (var archive = Rpf9Archive.Open(new MemoryStream(bytes), "plain.rpf", Synthetic.Value))
+        {
+            Assert.Equal(plain, archive.Extract(archive.Entries[0]));
+            Assert.Equal(Rpf9Compression.None, archive.Entries[0].Compression);
+            Assert.Equal(packed, archive.Extract(archive.Entries[1]));
+        }
+
+        // Without its table, the files are looked for in the data.
+        for (int i = 0x40 + 0x170; i < 0x40 + 0x170 + 48; i++)
+            bytes[i] ^= 0x3C;
+        using var salvaged = Rpf9Archive.Open(new MemoryStream(bytes), "salvaged.rpf", Synthetic.Value);
+        Assert.True(salvaged.IsSalvaged);
+        Assert.Equal(packed, salvaged.Extract(Assert.Single(salvaged.Entries)));
+    }
+
     [Fact]
     public void FindsRecordsOnlyWhereEveryOneLiesInThePayload()
     {
@@ -750,6 +798,24 @@ public class Rpf9ArchiveTests
         Assert.Equal([false, true, true], mixed.Select(entry => entry.IsResource));
         Assert.Equal([0, 1, 2], mixed.Select(entry => entry.Index));
         Assert.Equal([0xA0UL, 0xA1UL, 0xA2UL], mixed.Select(entry => entry.NameHash!.Value));
+
+        // Six entries' index list can look like one more description, as in the game's ui_startup_textures.rpf: the header's
+        // number of columns tells where the descriptions end.
+        table = new byte[0x300];
+        new Random(9).NextBytes(table);
+        Describe(descriptions, "1FF174CE2DB7BC73", 6, 0, 8);
+        Describe(descriptions + 24, "4B1B2D23FB0A18BA", 6, 48, 20);
+        Describe(descriptions + 48, "C584485D7A2DC1E0", 6, 168, 8);
+        byte[] rows = [5, 3, 3, 1, 1, 1, 4, 4, 4, 0, 0, 0, 3, 5, 5, 2, 2, 2, 0, 0, 0, 0, 0, 0];
+        rows.CopyTo(table, descriptions + 72);
+        columnData = descriptions + 72 + rows.Length;
+        for (int i = 0; i < 6; i++)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan(columnData + i * 8), 0xB0UL + (ulong)i);
+            Resource(columnData + 48 + i * 20, 0x00005821_0000327B, 0x10, 0x200 + (uint)i * 0x10, 5);
+        }
+        Assert.Equal([0xB0UL, 0xB1UL, 0xB2UL, 0xB5UL, 0xB4UL, 0xB3UL],
+            Rpf9Archive.FindRecords(table, 6, 0x400, 0x8000, 3)!.Select(entry => entry.NameHash!.Value));
     }
 
     [Fact]

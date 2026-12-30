@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Input;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Formats.Gta6;
 
 namespace OpenSix.App;
@@ -29,7 +30,7 @@ public sealed partial class MainViewModel
             var document = Gta6AnimationData.Write(entry.Flags, data, flags, Gta6AnimationNamesForXml());
             var viewer = Viewers.TextViewerWindow.CreateGta6MetadataViewer(settings, node.Name, data, document.Xml);
             viewer.Owner = Application.Current.MainWindow;
-            viewer.Show();
+            viewer.ShowViewer();
             if (document.Issues.Count != 0)
                 StatusMessage = $"{node.Name} contains {document.Issues.Count:N0} parts that could not be decoded.";
         }

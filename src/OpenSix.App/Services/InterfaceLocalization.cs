@@ -58,6 +58,9 @@ internal static class InterfaceLocalization
 
     internal static string Text(string key) => Application.Current?.TryFindResource(key) as string ?? English[key];
 
+    /// <summary>A text with values in its places ({0}, {1}), written as the interface's language does.</summary>
+    internal static string Text(string key, params object[] values) => string.Format(CultureInfo.CurrentUICulture, Text(key), values);
+
     internal static void Apply(Application application, string? requested)
     {
         string code = AvailableLanguage(requested);

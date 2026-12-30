@@ -1,14 +1,14 @@
 using System.Buffers.Binary;
 using System.Text;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Hashing;
 
 namespace OpenSix.Core.Formats.Gta6;
 
 /// <summary>
-/// Adds ped models to GTA VI beside the stock ones (no ped is renamed or replaced), in a copy of packs.rpf edited in
-/// place. Archive tables are signed, so no entry can be added; two metadata files that already exist grow a record
-/// each instead, which is all the game needs to build the new ped from a donor's assets:
+/// Adds ped models to GTA VI beside the stock ones (no ped is renamed or replaced). Two metadata files of packs.rpf grow a
+/// record each, which is all the game needs to build the new ped from a donor's assets:
 /// <list type="bullet">
 /// <item><c>packs/base/data/metapeds.psin</c>: a copy of the donor's 0x180-byte row is appended. Its <c>+0x0</c> is the
 /// Murmur64 of the new name (the model hash scripts and CREATE_PED use), <c>+0xC</c> the joaat of the new name, and
@@ -19,10 +19,8 @@ namespace OpenSix.Core.Formats.Gta6;
 /// <item><c>packs/base/data/kitped_definitions.psin</c>: an open-addressing hash map (4096 slots of 24 bytes; bucket =
 /// joaat % 4096, linear probing) of ped joaat to outfit list gets the new name, sharing the donor's outfit list.</item>
 /// </list>
-/// Both files are written with <see cref="Rpf9Archive.EditInPlace"/>, which keeps every compressed chunk's place and
-/// length. kitped_definitions' checksum sits in its last compressed chunk; rather than rewrite that chunk, padding
-/// bytes of its first outfit records (bytes 25 to 27 of each, between a bool and a float) are set so the PSO checksum
-/// comes out unchanged.
+/// kitped_definitions keeps its checksum: padding bytes of its first outfit records (bytes 25 to 27 of each, between a bool
+/// and a float) are set so that it comes out unchanged.
 /// </summary>
 public static class Gta6AddonPeds
 {
@@ -32,52 +30,26 @@ public static class Gta6AddonPeds
     const int RowSize = 0x180;
     const uint ChecksumSeed = 0x3FAC7125;
 
-    /// <summary>Adds <paramref name="name"/> to the packs.rpf at <paramref name="packsPath"/> (a copy under mods), using the assets of <paramref name="donor"/>.</summary>
-    /// <param name="owner">The ped whose kit (and so whose outfits' parts) the new one uses: the donor by default; the new
-    /// ped itself when it brings its own kit (an addon model, see Rpf9Addition).</param>
-    public static IReadOnlyList<string> AddPed(string packsPath, Rpf9Keys keys, string name, string donor, string? owner = null)
+    /// <summary>The owner of the names added. It sorts after what a Legacy copy had, which they are added to.</summary>
+    internal const string Owner = "ped-names";
+
+    /// <summary>Adds <paramref name="name"/> to a mods folder, using the assets of <paramref name="donor"/>. Packs installed later keep it.</summary>
+    public static IReadOnlyList<string> AddPed(string gameFolder, string modsFolder, Rpf9Keys keys, string name, string donor)
     {
         name = name.ToLowerInvariant();
         donor = donor.ToLowerInvariant();
         if (name.Length == 0 || name == donor)
             throw new ArgumentException("Give a new model name different from the donor's.");
-        var log = new List<string>();
-        Rpf9Entry metapedsEntry, kitpedEntry;
-        byte[] metapeds, kitped;
-        using (var archive = Rpf9Archive.Open(packsPath, keys))
+        var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
+        string packs = Gta6ModsArchive.Ready(gameFolder, modsFolder, "packs.rpf", keys);
+        Gta6NewContents metapeds, kitped;
+        using (var archive = Rpf9Archive.Open(packs, keys))
         {
-            metapedsEntry = Find(archive, MetapedsPath);
-            kitpedEntry = Find(archive, KitpedPath);
-            metapeds = archive.Extract(metapedsEntry);
-            kitped = archive.Extract(kitpedEntry);
+            Rpf9Entry rows = Find(archive, MetapedsPath), outfits = Find(archive, KitpedPath);
+            metapeds = new([rows.Index], AddMetapedsRow(archive.Extract(rows), name, donor, log));
+            kitped = new([outfits.Index], AddKitpedEntry(archive.Extract(outfits), name, donor, log));
         }
-        var newMetapeds = AddMetapedsRow(metapeds, name, donor, log, owner);
-        // A model with its own kit gets its outfit list (and its place in the map) from a whole new kitped_definitions
-        // (OwnOutfits, redirected), so this one stays as it is: any name works, wherever its map slot falls.
-        bool ownKit = owner != null && owner.Equals(name, StringComparison.OrdinalIgnoreCase);
-        var newKitped = ownKit ? kitped : AddKitpedEntry(kitped, name, donor, log);
-        // kitped_definitions first: whether a name's map slot can be rewritten depends on how tightly its chunk is
-        // packed, and when it can't, nothing has been written yet.
-        if (!ownKit)
-        {
-            try
-            {
-                Rpf9Archive.EditInPlace(packsPath, keys, [new Rpf9EntryEdit([kitpedEntry.Index], Rpf9Replacement.FromBytes(newKitped))]);
-            }
-            catch (InvalidOperationException e) when (e.Message.Contains("does not compress"))
-            {
-                throw new InvalidOperationException(
-                    $"{name}'s place in kitped_definitions falls in a part of the file that can't be rewritten in place; nothing was changed. " +
-                    "Pick a slightly different name (another suffix puts it elsewhere).", e);
-            }
-        }
-        Rpf9Archive.EditInPlace(packsPath, keys, [new Rpf9EntryEdit([metapedsEntry.Index], Rpf9Replacement.FromBytes(newMetapeds))]);
-        using (var archive = Rpf9Archive.Open(packsPath, keys))
-        {
-            if (!archive.Extract(archive.Entries[metapedsEntry.Index]).AsSpan().SequenceEqual(newMetapeds)
-                || !archive.Extract(archive.Entries[kitpedEntry.Index]).AsSpan().SequenceEqual(newKitped))
-                throw new InvalidDataException("The archive does not read back as written.");
-        }
+        Gta6ModsEdits.Replace(modsFolder, packs, [metapeds, kitped], keys, Owner, Rpf9ManifestLayer.Base);
         log.Add($"Added {name} (model hash 0x{Rpf9Names.Hash(name):X16}) using {donor}'s assets.");
         return log;
     }
@@ -245,27 +217,6 @@ public static class Gta6AddonPeds
             if (BinaryPrimitives.ReadUInt64LittleEndian(metapeds.AsSpan(at)) == hash)
                 return at;
         return -1;
-    }
-
-    /// <summary>
-    /// metapeds.psin with the asset owner (+0x8) of <paramref name="name"/>'s row set to <paramref name="owner"/>; null when it is
-    /// already. The row must exist.
-    /// </summary>
-    public static byte[]? SetMetapedsOwner(byte[] original, string name, string owner)
-    {
-        var pso = Gta6Pso.Load(original);
-        if (pso.ChecksumValid != true || pso.Blocks.Count != 2 || pso.Blocks[1].Length % RowSize != 0)
-            throw new InvalidDataException("metapeds.psin is not laid out the way OpenSix expects (2 blocks of 0x180-byte rows): this game build may differ from the one OpenSix knows.");
-        if (RowOf(original, pso.Blocks[1], name) is not (>= 0 and var at))
-            throw new InvalidOperationException($"{name} is not a ped model.");
-        if (BinaryPrimitives.ReadUInt32LittleEndian(original.AsSpan(at + 8)) == GtaHash.Joaat(owner))
-            return null;
-        var data = (byte[])original.Clone();
-        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at + 8), GtaHash.Joaat(owner));
-        WriteChecksum(data);
-        if (Gta6Pso.Load(data).ChecksumValid != true)
-            throw new InvalidDataException("The edited metapeds.psin did not verify.");
-        return data;
     }
 
     /// <summary>kitped_definitions.psin with <paramref name="name"/> mapped to <paramref name="donor"/>'s outfit list, its checksum unchanged.</summary>
@@ -472,7 +423,7 @@ public static class Gta6AddonPeds
     /// <summary>
     /// Sets the <paramref name="free"/> bytes (six or more, after every byte <paramref name="data"/> changed) so the
     /// running checksum state after them equals the original's, which leaves the checksum unchanged. Meet in the middle:
-    /// every value of the first three free bytes forward, every value of the last three backward.
+    /// 2^18 values of the first three free bytes forward and all 2^24 of the last three backward meet about a thousand times.
     /// </summary>
     internal static void KeepChecksum(byte[] data, byte[] original, int[] free)
     {
@@ -487,10 +438,10 @@ public static class Gta6AddonPeds
         uint target = Run(original, 0, last + 1, ChecksumSeed, chks);
 
         // Forward: the state just before the tail's first byte for each value of the head bytes (the bytes between are fixed).
-        const int N = 1 << 24;
-        var states = new uint[N];
-        var values = new int[N];
-        for (int v = 0; v < N; v++)
+        const int Forward = 1 << 18, Backward = 1 << 24;
+        var states = new uint[Forward];
+        var values = new int[Forward];
+        for (int v = 0; v < Forward; v++)
         {
             data[head[0]] = (byte)v; data[head[1]] = (byte)(v >> 8); data[head[2]] = (byte)(v >> 16);
             states[v] = Run(data, head[0], tail[0], before, chks);
@@ -498,7 +449,7 @@ public static class Gta6AddonPeds
         }
         Array.Sort(states, values);
         // Backward: undo the tail (its fixed bytes between the free ones included) from the target state.
-        for (int v = 0; v < N; v++)
+        for (int v = 0; v < Backward; v++)
         {
             data[tail[0]] = (byte)v; data[tail[1]] = (byte)(v >> 8); data[tail[2]] = (byte)(v >> 16);
             uint h = target;

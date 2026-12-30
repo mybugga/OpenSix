@@ -62,20 +62,6 @@ static class Gta6PackageItemLabels
         return all.Count <= shown ? first : Format("Ui.Package.Item.AndMore", first, all.Count - shown);
     }
 
-    /// <summary>Whether a ped pack holds clothes.</summary>
-    public static bool IsClothes(string file)
-    {
-        try
-        {
-            using var pack = Gta6ModelPack.Open(file);
-            return pack.Manifest.Garments.Count > 0;
-        }
-        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or NotSupportedException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>The item in plain words, using the name its pack gives itself when there is one.</summary>
     public static string Label(Gta6ModPackageItem item, string? packName) => item switch
     {

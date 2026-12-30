@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
-using System.Runtime.ExceptionServices;
 using OpenSix.Core.Formats.Gtav;
 
 namespace OpenSix.Core.Formats.Gta6;
@@ -84,7 +83,7 @@ public sealed class Gta6TexturePack
     /// <summary>Reads the file's block table and texture index.</summary>
     public static Gta6TexturePack Open(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+        using var stream = Gta6LooseFile.OpenRead(path);
         Span<byte> header = stackalloc byte[16];
         stream.ReadExactly(header);
         if (BinaryPrimitives.ReadUInt32LittleEndian(header) != Magic)
@@ -139,7 +138,7 @@ public sealed class Gta6TexturePack
 
     /// <summary>
     /// The bytes of the file holding a texture's data: the blocks its pages are stored in. Replacing the texture
-    /// (<see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int, List{ValueTuple{long, long}})"/>) writes only
+    /// (<see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int)"/>) writes only
     /// there, so a copy of them puts the texture back.
     /// </summary>
     public (long Offset, long Length) StoredRange(ulong hash)
@@ -207,7 +206,7 @@ public sealed class Gta6TexturePack
         // come before it, and slices follow one another.
         var (lastOffset, lastLength) = layout.Range(first, slices - 1);
         long bytes = volume ? layout.TotalSize : lastOffset + lastLength;
-        using var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+        using var stream = Gta6LooseFile.OpenRead(Path);
         var data = ReadPages(stream, entry.Page, checked((int)((bytes + PageSize - 1) / PageSize)), out var unread);
         while (first < lastLevel && !LevelIsRead(layout, first, slices, volume, unread))
             first++;
@@ -238,13 +237,11 @@ public sealed class Gta6TexturePack
     }
 
     /// <summary>
-    /// Replaces a 2D BC1 or BC7 texture's pixels in a texture database file, in place (meant for a copy in the mods
-    /// folder): <paramref name="bgra"/> (as large as the texture) and its box-filtered halvings are encoded with the
+    /// Replaces a 2D BC1 or BC7 texture's pixels in a texture database file, in place (never the game's own, but as mods change it, <see cref="Gta6LooseFile"/>): <paramref name="bgra"/> (as large as the texture) and its box-filtered halvings are encoded with the
     /// texture's format and mip count and laid out for the GPU, and each block of the file holding its pages is
     /// recompressed to exactly its stored length; see <see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int)"/>.
     /// </summary>
-    public static int[] ReplaceTexture(string path, ulong hash, byte[] bgra, int width, int height, int maximumStep = 12,
-        List<(long Offset, long Length)>? written = null)
+    public static int[] ReplaceTexture(string path, ulong hash, byte[] bgra, int width, int height, int maximumStep = 12)
     {
         var pack = Open(path);
         var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
@@ -253,12 +250,11 @@ public sealed class Gta6TexturePack
         var levels = new List<byte[]> { bgra };
         for (int w = width, h = height; levels.Count < entry.Levels; w = Math.Max(1, w / 2), h = Math.Max(1, h / 2))
             levels.Add(Halve(levels[^1], w, h));
-        return ReplaceTexture(path, hash, levels, maximumStep, written);
+        return ReplaceTexture(path, hash, levels, maximumStep);
     }
 
     /// <summary>
-    /// Replaces a 2D BC1 or BC7 texture's pixels in a texture database file, in place (meant for a copy in the mods
-    /// folder): <paramref name="levels"/> gives every mip's BGRA pixels, largest first. Each 4x4 block whose pixels are
+    /// Replaces a 2D BC1 or BC7 texture's pixels in a texture database file, in place (never the game's own, but as mods change it, <see cref="Gta6LooseFile"/>): <paramref name="levels"/> gives every mip's BGRA pixels, largest first. Each 4x4 block whose pixels are
     /// the ones the file's block decodes to keeps its bytes; the others are encoded (BC1, or BC7 mode 6), the mips are laid
     /// out for the GPU, and each block of the file holding the texture's pages is recompressed to exactly its stored
     /// length (padded inside the zlib stream), so the block table and every other byte of the file stay as they are. Mips
@@ -267,8 +263,7 @@ public sealed class Gta6TexturePack
     /// box blur over the changed pixels) until they do; the result gives the step each mip took. Nothing is written unless
     /// every block fits.
     /// </summary>
-    public static int[] ReplaceTexture(string path, ulong hash, IReadOnlyList<byte[]> levels, int maximumStep = 12,
-        List<(long Offset, long Length)>? written = null)
+    public static int[] ReplaceTexture(string path, ulong hash, IReadOnlyList<byte[]> levels, int maximumStep = 12)
     {
         var pack = Open(path);
         var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
@@ -281,7 +276,7 @@ public sealed class Gta6TexturePack
         var format = bc7 ? TextureFormat.BC7 : TextureFormat.DXT1;
         var layout = new Gta6SwizzleLayout(width, height, 1, entry.Levels, unit, compressed: true, volume: false, entry.Tiles64K);
         int pageCount = checked((int)((layout.TotalSize + PageSize - 1) / PageSize));
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        using var stream = Gta6LooseFile.OpenWrite(path);
         var original = pack.ReadPages(stream, entry.Page, pageCount, out var unread);
         if (unread.Count > 0)
             throw new NotSupportedException("The texture lies in blocks OpenSix does not decode (BCPack).");
@@ -329,7 +324,6 @@ public sealed class Gta6TexturePack
                 {
                     stream.Position = offset;
                     stream.Write(bytes);
-                    written?.Add((offset, bytes.Length));
                 }
                 return softening;
             }
@@ -350,13 +344,12 @@ public sealed class Gta6TexturePack
     }
 
     /// <summary>
-    /// Replaces a 2D block-compressed texture's data in a texture database file, in place (meant for a copy in the mods
-    /// folder): <paramref name="levels"/> gives every mip's blocks in linear order, largest mip first (as
+    /// Replaces a 2D block-compressed texture's data in a texture database file, in place (never the game's own, but as mods change it, <see cref="Gta6LooseFile"/>): <paramref name="levels"/> gives every mip's blocks in linear order, largest mip first (as
     /// <see cref="ReadTexture"/> gives them), with the texture's format. They are laid out for the GPU and each block of
     /// the file holding the texture's pages is recompressed to exactly its stored length, as by
     /// <see cref="ReplaceTexture(string, ulong, IReadOnlyList{byte[]}, int)"/>; nothing is written unless every block fits.
     /// </summary>
-    public static void ReplaceTextureBlocks(string path, ulong hash, IReadOnlyList<byte[]> levels, List<(long Offset, long Length)>? written = null)
+    public static void ReplaceTextureBlocks(string path, ulong hash, IReadOnlyList<byte[]> levels)
     {
         var pack = Open(path);
         var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
@@ -370,7 +363,7 @@ public sealed class Gta6TexturePack
             throw new ArgumentException($"The texture has {entry.Levels} mips, not {levels.Count}.");
         var layout = new Gta6SwizzleLayout(entry.Width, entry.Height, 1, entry.Levels, probe.BlockSize, compressed: true, volume: false, entry.Tiles64K);
         int pageCount = checked((int)((layout.TotalSize + PageSize - 1) / PageSize));
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        using var stream = Gta6LooseFile.OpenWrite(path);
         var data = pack.ReadPages(stream, entry.Page, pageCount, out var unread);
         if (unread.Count > 0)
             throw new NotSupportedException("The texture lies in blocks OpenSix does not decode (BCPack).");
@@ -391,7 +384,6 @@ public sealed class Gta6TexturePack
         {
             stream.Position = offset;
             stream.Write(bytes);
-            written?.Add((offset, bytes.Length));
         }
     }
 
@@ -402,8 +394,7 @@ public sealed class Gta6TexturePack
     /// into the file's, the smaller mips' colours (then every mip's) are rounded to coarser steps until they do. Returns
     /// the colour steps used (largest mip, smaller mips).
     /// </summary>
-    public static (int Top, int Smaller) ScaleTextureColours(string path, ulong hash, double red, double green, double blue, bool visibleOnly = true,
-        List<(long Offset, long Length)>? written = null)
+    public static (int Top, int Smaller) ScaleTextureColours(string path, ulong hash, double red, double green, double blue, bool visibleOnly = true)
     {
         var pack = Open(path);
         var entry = pack.Find(hash) ?? throw new InvalidOperationException($"That texture (0x{hash:X16}) is not in {System.IO.Path.GetFileName(path)}.");
@@ -438,7 +429,7 @@ public sealed class Gta6TexturePack
             }
             try
             {
-                ReplaceTextureBlocks(path, hash, levels, written);
+                ReplaceTextureBlocks(path, hash, levels);
                 return (top, smaller);
             }
             catch (Gta6TextureDoesNotFitException error)
@@ -452,7 +443,7 @@ public sealed class Gta6TexturePack
     // Each block of the file holding the pages first..end, with them replaced by data, as a zlib stream of the block's
     // stored length (or the pages themselves for a stored block); the byte ranges of data in the blocks that do not fit.
     static (List<(long Offset, byte[] Bytes)> Writes, List<(long First, long End)> Failed, string LastFailure) FitBlocks(
-        Gta6TexturePack pack, FileStream stream, int firstBlock, long first, long end, byte[] data)
+        Gta6TexturePack pack, Stream stream, int firstBlock, long first, long end, byte[] data)
     {
         var writes = new List<(long Offset, byte[] Bytes)>();
         var failed = new List<(long First, long End)>();
@@ -539,7 +530,7 @@ public sealed class Gta6TexturePack
     }
 
     /// <summary>
-    /// Adds textures to a texture database file (meant for a copy in the mods folder), each under a new name hash: its
+    /// Adds textures to a texture database file (never the game's own, but as mods change it, <see cref="Gta6LooseFile"/>), each under a new name hash: its
     /// pixels (BGRA, any size; scaled to the size of a template texture of the file) are encoded with every mip in the
     /// template's format and GPU layout, appended as new zlib blocks after the last page, and an index entry (the
     /// template's description pointing at the new pages) is inserted in hash order into the room the index pages keep
@@ -562,7 +553,7 @@ public sealed class Gta6TexturePack
         var log = new List<string>();
         var pack = Open(path);
         // (Closed by WriteAdded, before the new file takes its place.)
-        using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+        using var source = Gta6LooseFile.OpenRead(path);
         var head = new byte[16];
         source.ReadExactly(head);
         var rowData = new byte[BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(4)) * 8];
@@ -655,15 +646,11 @@ public sealed class Gta6TexturePack
         }
 
         // Several at once, as one core takes minutes for many packs; their blocks go into the file in the order they came.
-        try
+        SharedWork.Run(() =>
         {
             foreach (var encoded in encodings.AsParallel().AsOrdered().WithDegreeOfParallelism(atOnce ?? EncodingsAtOnce()).Select(encode => encode()))
                 blocks.AddRange(encoded);
-        }
-        catch (AggregateException errors)
-        {
-            ExceptionDispatchInfo.Throw(errors.Flatten().InnerExceptions[0]);
-        }
+        });
 
         // The new index, in hash order, in the index's pages.
         entries.Sort((x, y) => x.Hash.CompareTo(y.Hash));
@@ -712,23 +699,44 @@ public sealed class Gta6TexturePack
         var rows = BlockTable(original)!;
         // The first block is the index.
         long start = BlockOffset(rows[1]), end = BlockOffset(rows[^1]), shift = BlockOffset(BlockTable(path)![0]) - BlockOffset(rows[0]);
-        using var first = new FileStream(original, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
-        using var second = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
-        using var file = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
-        var buffer = new byte[4 << 20];
-        void Copy(FileStream from, long at, long length)
+        Gta6LooseFile.Compose(output, Gta6LooseFile.Segment.Range(original, 0, start), Gta6LooseFile.Segment.Range(path, start + shift, end - start),
+            Gta6LooseFile.Segment.Range(original, end, Gta6LooseFile.LengthOf(original) - end));
+    }
+
+    /// <summary>
+    /// A file as ranges of <paramref name="original"/>, the game's own, and of itself where it isn't the same; null when it isn't
+    /// that file with textures added or replaced (<see cref="BlocksAdded"/>).
+    /// </summary>
+    internal static IReadOnlyList<Gta6LooseFile.Segment>? ChangesOf(string original, string path, CancellationToken cancellation = default)
+    {
+        if (BlocksAdded(original, path) == null)
+            return null;
+        // Adding textures moved the original's data down.
+        long shift = BlockOffset(BlockTable(path)![0]) - BlockOffset(BlockTable(original)![0]);
+        using Stream own = Gta6LooseFile.OpenRead(original), changed = Gta6LooseFile.OpenRead(path);
+        // (In steps that leave a changed texture in one piece.)
+        const int step = 1 << 16;
+        var segments = new List<Gta6LooseFile.Segment>();
+        byte[] before = new byte[16 * step], now = new byte[before.Length];
+        int count;
+        for (long at = 0; (count = changed.ReadAtLeast(now, now.Length, throwOnEndOfStream: false)) > 0; at += count)
         {
-            from.Position = at;
-            for (int read; length > 0; length -= read)
+            cancellation.ThrowIfCancellationRequested();
+            int first = (int)Math.Clamp(shift - at, 0, count), end = (int)Math.Clamp(own.Length + shift - at, first, count);
+            own.Position = at + first - shift;
+            own.ReadExactly(before, first, end - first);
+            for (int from = 0; from < count; from += step)
             {
-                read = (int)Math.Min(buffer.Length, length);
-                from.ReadExactly(buffer, 0, read);
-                file.Write(buffer, 0, read);
+                int to = Math.Min(from + step, count);
+                bool isSame = from >= first && to <= end && now.AsSpan(from, to - from).SequenceEqual(before.AsSpan(from, to - from));
+                var range = isSame ? Gta6LooseFile.Segment.Range(original, at + from - shift, to - from) : Gta6LooseFile.Segment.Range(path, at + from, to - from);
+                if (segments.Count > 0 && segments[^1] is var last && last.Path == range.Path && last.Offset + last.Length == range.Offset)
+                    segments[^1] = last with { Length = last.Length + range.Length };
+                else
+                    segments.Add(range);
             }
         }
-        Copy(first, 0, start);
-        Copy(second, start + shift, end - start);
-        Copy(first, end, first.Length - end);
+        return segments;
     }
 
     /// <summary>How many more textures a file's index has room for.</summary>
@@ -738,7 +746,7 @@ public sealed class Gta6TexturePack
         var pack = Open(path);
         // The index: header (its count, then the length of what follows the hashes), 24 bytes a texture, that rest.
         var header = new byte[16];
-        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var file = Gta6LooseFile.OpenRead(path))
         {
             file.Position = BlockOffset(rows[0]);
             file.ReadExactly(header);
@@ -752,7 +760,7 @@ public sealed class Gta6TexturePack
     /// from <paramref name="source"/> (which is closed) with the new index, moved down if the table outgrew its room, and the
     /// new blocks. How far the data moved.
     /// </summary>
-    internal static long WriteAdded(string path, FileStream source, List<ulong> rows, byte[] index, List<(byte[] Stored, long Page)> blocks, long pages)
+    internal static long WriteAdded(string path, Stream source, List<ulong> rows, byte[] index, List<(byte[] Stored, long Page)> blocks, long pages)
     {
         long dataStart = BlockOffset(rows[0]), dataEnd = BlockOffset(rows[^1]);
         int newRows = rows.Count + blocks.Count;
@@ -777,37 +785,11 @@ public sealed class Gta6TexturePack
             at += blocks[b].Stored.Length + padding;
         }
         BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan((newRows - 1) * 8), BlockRow(at, 0, pages, 0));
-        string temp = path + ".tmp";
-        try
-        {
-            using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write))
-            {
-                output.Write(header);
-                output.Write(table);
-                output.Write(index, 0, (int)Math.Min(index.Length, dataEnd - dataStart));
-                source.Position = Math.Min(dataStart + index.Length, dataEnd);
-                var buffer = new byte[4 << 20];
-                for (long left = dataEnd - source.Position; left > 0;)
-                {
-                    int count = (int)Math.Min(buffer.Length, left);
-                    source.ReadExactly(buffer, 0, count);
-                    output.Write(buffer, 0, count);
-                    left -= count;
-                }
-                foreach (var (stored, _) in blocks)
-                {
-                    output.Write(stored);
-                    output.Write(new byte[PaddingOf(stored)]);
-                }
-            }
-            source.Dispose();
-            File.Move(temp, path, overwrite: true);
-        }
-        catch
-        {
-            File.Delete(temp);
-            throw;
-        }
+        source.Dispose();
+        long rest = Math.Min(dataStart + index.Length, dataEnd);
+        Gta6LooseFile.Compose(path, [Gta6LooseFile.Segment.Of(header), Gta6LooseFile.Segment.Of(table), Gta6LooseFile.Segment.Of(index.AsMemory(0, (int)(rest - dataStart))),
+            Gta6LooseFile.Segment.Range(path, rest, dataEnd - rest),
+            .. blocks.SelectMany(block => new[] { Gta6LooseFile.Segment.Of(block.Stored), Gta6LooseFile.Segment.Of(new byte[PaddingOf(block.Stored)]) })]);
         return shift;
     }
 
@@ -823,10 +805,13 @@ public sealed class Gta6TexturePack
 
     static long BlockPage(ulong row) => (long)(row >> 30) & 0x3FFFFF;
 
+    /// <summary>Whether a file is a texture database, and no part of its data is missing.</summary>
+    internal static bool IsWhole(string path) => BlockTable(path) != null;
+
     // The rows of a file's block table; null when it isn't a texture database, or ends before its data does.
     static ulong[]? BlockTable(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var stream = Gta6LooseFile.OpenRead(path);
         Span<byte> header = stackalloc byte[16];
         if (stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) < header.Length || !IsTexturePack(header))
             return null;
@@ -851,7 +836,7 @@ public sealed class Gta6TexturePack
         int to = Array.BinarySearch(pack.hashes, hash), from = Array.BinarySearch(pack.hashes, source);
         if (to < 0 || from < 0)
             throw new InvalidOperationException("Both textures must be in the file.");
-        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite);
+        using var file = Gta6LooseFile.OpenWrite(path);
         long at = pack.blockOffsets[0] + 16 + to * 16L;
         file.Position = at;
         file.Write(BitConverter.GetBytes(pack.descriptions[from * 2]));

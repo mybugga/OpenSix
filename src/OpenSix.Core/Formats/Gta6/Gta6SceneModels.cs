@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.ExceptionServices;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Mods;
 
@@ -218,20 +217,13 @@ public sealed class Gta6SceneModels(string gameFolder, Rpf9Keys keys, string? mo
     {
         int done = 0;
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(MostArchivesAtOnce, Environment.ProcessorCount), CancellationToken = cancellation };
-        try
+        SharedWork.Run(() => Parallel.For(0, paths.Count, options, OpenLevels, (index, _, levels) =>
         {
-            Parallel.For(0, paths.Count, options, OpenLevels, (index, _, levels) =>
-            {
-                using (var archive = OpenNested(levels, paths[index]))
-                    work(archive, paths[index], index);
-                progress?.Report(Interlocked.Increment(ref done) / (float)paths.Count);
-                return levels;
-            }, levels => levels.Dispose());
-        }
-        catch (AggregateException errors)
-        {
-            ExceptionDispatchInfo.Throw(errors.Flatten().InnerExceptions[0]);
-        }
+            using (var archive = OpenNested(levels, paths[index]))
+                work(archive, paths[index], index);
+            progress?.Report(Interlocked.Increment(ref done) / (float)paths.Count);
+            return levels;
+        }, levels => levels.Dispose()));
     }
 
     Rpf9Archive OpenLevels() => Rpf9Archive.Open(Path.Combine(gameFolder, "levels.rpf"), keys, Rpf9Names.Shared());

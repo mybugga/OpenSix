@@ -204,10 +204,9 @@
                     <CheckBox x:Name="OnlyInMods" Content="{DynamicResource Ui.Options.OnlyInMods}" Margin="14,4,0,0"/>
                     <StackPanel x:Name="Gta6EditTargetPanel" Visibility="Collapsed" Margin="0,14,0,0">
                         <TextBlock x:Name="Gta6EditTargetLabel" Text="{DynamicResource Ui.Options.Gta6EditTarget}" Style="{StaticResource FieldLabel}"/>
-                        <ComboBox x:Name="Gta6EditTarget" Style="{StaticResource WideList}" SelectedValuePath="Tag"
+                        <ComboBox x:Name="Gta6EditTarget" Style="{StaticResource WideList}" Width="440" SelectedValuePath="Tag"
                                   AutomationProperties.LabeledBy="{Binding ElementName=Gta6EditTargetLabel}">
-                            <ComboBoxItem Content="{DynamicResource Ui.Options.Gta6EditTarget.Ask}" Tag="{x:Static services:Gta6EditTarget.Ask}"/>
-                            <ComboBoxItem Content="{DynamicResource Ui.Options.Gta6EditTarget.ModsCopy}" Tag="{x:Static services:Gta6EditTarget.ModsCopy}"/>
+                            <ComboBoxItem Content="{DynamicResource Ui.Options.Gta6EditTarget.Mods}" Tag="{x:Static services:Gta6EditTarget.Mods}"/>
                             <ComboBoxItem Content="{DynamicResource Ui.Options.Gta6EditTarget.GameFile}" Tag="{x:Static services:Gta6EditTarget.GameFile}"/>
                         </ComboBox>
                     </StackPanel>

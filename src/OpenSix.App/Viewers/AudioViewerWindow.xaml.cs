@@ -58,6 +58,7 @@ public partial class AudioViewerWindow : Window
     bool exporting;
     bool closed;
     bool ready;
+    readonly bool waitsToPlay;
     bool refreshingTracks;
     bool updatingPosition;
 
@@ -80,6 +81,7 @@ public partial class AudioViewerWindow : Window
                     searchNames.TryAdd(match.Id, match.Name);
         Title = $"{fileName} - OpenSix Audio Player";
         PlayWhenOpen.IsChecked = settings.AudioPlayWhenOpen;
+        waitsToPlay = ViewerPair.OpensOriginal;
         AutoPlayNext.IsChecked = settings.AudioAutoPlayNext;
         ShowTrackHash.IsChecked = settings.AudioShowTrackHash;
         ShowSortChecks();
@@ -241,7 +243,7 @@ public partial class AudioViewerWindow : Window
     async void PlayOnFirstLoad(object sender, RoutedEventArgs e)
     {
         Loaded -= PlayOnFirstLoad;
-        if (PlayWhenOpen.IsChecked == true)
+        if (PlayWhenOpen.IsChecked == true && !waitsToPlay)
             await PlayAsync();
     }
 

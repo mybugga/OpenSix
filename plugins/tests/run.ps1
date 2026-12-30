@@ -114,6 +114,8 @@ Copy-Item (Join-Path $repo "artifacts\plugins-build\test\test_shv.asi") "$game\a
 $env:OPENSIX_TEST_WAIT_MS = "1000"
 $output = & "$work\larp\bin\larp-standin.exe" "$game\packs.rpf" 2>&1 | Out-String
 Remove-Item Env:OPENSIX_TEST_WAIT_MS
+Check "larp answers a plugin's questions for keys" ($output -match 'asi keys => xinput1_4\.dll')
+Check "larp's own questions for keys are answered too" ($output -match 'larp keys => xinput1_4\.dll')
 Check "larp without ScriptHookVI.dll can't load ScriptHookVI scripts" ($output -notmatch 'shv test_shv.asi' -and
     (Get-Content "$work\larp\logs\opensix-asi.log" -Raw) -match 'test_shv.asi" failed to load')
 Copy-Item (Join-Path $repo "artifacts\plugins\gta6-larp\ScriptHookVI.dll") "$work\larp\bin"
@@ -213,6 +215,15 @@ $output = & $tablesTest 2>&1 | Out-String
 Write-Host $output.Trim()
 Check "archive table copies" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
 
+# Mods' data read straight from their files, on a made-up game folder.
+$overlayTest = Join-Path $repo "artifacts\plugins-build\test\overlay_files_test.exe"
+Write-Host "--- direct data"
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("opensix-direct-test-" + [guid]::NewGuid().ToString("N"))
+$output = & $overlayTest $work 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "mods' data is read from their files" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+Remove-Item -Recurse -Force $work
+
 # The console's wear command, on a made-up game.
 $wearTest = Join-Path $repo "artifacts\plugins-build\test\wear_test.exe"
 Write-Host "--- wear"
@@ -240,6 +251,13 @@ Write-Host "--- scripts"
 $output = & $scriptTest 2>&1 | Out-String
 Write-Host $output.Trim()
 Check "the plugin's turn in the game's scripts" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
+
+# How key presses are kept for everybody who follows them, on a made-up keyboard.
+$keysTest = Join-Path $repo "artifacts\plugins-build\test\keys_test.exe"
+Write-Host "--- keys"
+$output = & $keysTest 2>&1 | Out-String
+Write-Host $output.Trim()
+Check "key presses" ($LASTEXITCODE -eq 0 -and $output -notmatch 'FAIL')
 
 # The lists of the game's entities, on made-up pools.
 $poolsTest = Join-Path $repo "artifacts\plugins-build\test\pools_test.exe"

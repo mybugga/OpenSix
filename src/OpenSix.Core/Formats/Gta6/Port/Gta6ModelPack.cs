@@ -72,6 +72,20 @@ public sealed class Gta6ModelPack : IDisposable
         Manifest = manifest;
     }
 
+    /// <summary>Whether a pack holds clothes; not one that can't be read.</summary>
+    public static bool IsClothes(string path)
+    {
+        try
+        {
+            using var pack = Open(path);
+            return pack.Manifest.Garments.Count > 0;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static Gta6ModelPack Open(string path)
     {
         var zip = ZipFile.OpenRead(path);

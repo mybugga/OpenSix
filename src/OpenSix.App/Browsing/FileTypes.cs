@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
+using OpenSix.App.Services;
+
 namespace OpenSix.App.Browsing;
 
 public enum NodeIcon
@@ -382,12 +384,16 @@ public static class FileTypes
     public static string FormatItemCount(int count) => $"{count} items";
 
     /// <summary>OpenIV's attribute list for an archive entry, each flag followed by a semicolon, or "No" without flags.</summary>
-    public static string FormatAttributes(bool resource, int? resourceVersion, bool compressed, bool encrypted)
+    /// <param name="changed">What to say of a file that isn't as the game has it.</param>
+    /// <summary>What the Attributes column says of a file of GTA VI that the user or a mod changed.</summary>
+    public static string ChangedText(bool byUser) => InterfaceLocalization.Text(byUser ? "Ui.Browser.Changed" : "Ui.Browser.ChangedByMod");
+
+    public static string FormatAttributes(bool resource, int? resourceVersion, bool compressed, bool encrypted, string? changed = null)
     {
         string kind = resource
             ? resourceVersion is int version ? $"Resource [Version: {version}];" : "Resource;"
             : compressed ? "Compressed;" : "";
-        string text = kind + (encrypted ? "Encrypted;" : "");
+        string text = kind + (encrypted ? "Encrypted;" : "") + (changed == null ? "" : changed + ";");
         return text.Length == 0 ? NoValue : text;
     }
 }

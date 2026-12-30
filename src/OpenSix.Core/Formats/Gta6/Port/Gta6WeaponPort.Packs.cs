@@ -29,18 +29,18 @@ public static partial class Gta6WeaponPort
     /// </summary>
     public static IReadOnlyList<string> InstallPacks(IReadOnlyList<string> packs, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var log = Gta6ModsLayout.Prepare(modsFolder).ToList();
         var template = new Lazy<byte[]>(() => Gta6WeaponSounds.Template(gameFolder, keys));
         var arriving = packs.SelectMany(Gta6WeaponPack.Read).Select(w => (w.Addon, Files: w.Addon.OwnShot ? WithBank(w.Addon.Name, w.Files, template.Value) : w.Files)).ToList();
         var stock = new Gta6StockWeapons(gameFolder, keys);
         var state = Arrange([.. arriving.Select(w => w.Addon)], stock, modsFolder, []);
-        Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, Archives(state.Weapons.Any(w => w.Sound != null)));
+        Gta6ModsArchive.Need(modsFolder, Archives(state.Weapons.Any(w => w.Sound != null)));
         var kept = arriving.ToDictionary(w => w.Addon.Name, w => FilesIn(KeptFolder(modsFolder, w.Addon.Name)), StringComparer.OrdinalIgnoreCase);
         try
         {
             foreach (var (addon, files) in arriving)
                 Keep(modsFolder, addon.Name, files);
-            var log = Rebuild(stock, gameFolder, modsFolder, keys, state);
+            log.AddRange(Rebuild(stock, gameFolder, modsFolder, keys, state));
             Save(modsFolder, state);
             log.AddRange(arriving.Select(w => $"{w.Addon.Name} \"{w.Addon.DisplayName}\" installed, on {w.Addon.Donor}."));
             return log;

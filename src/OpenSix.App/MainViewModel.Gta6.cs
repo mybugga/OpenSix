@@ -13,7 +13,7 @@ public sealed partial class MainViewModel
 {
     CancellationTokenSource? gta6KeyScan;
 
-    /// <summary>Tools > Import GTA V Ped: puts a GTA V ped on a GTA VI ped, in place in copies under the game's mods folder.</summary>
+    /// <summary>Tools > Import GTA V Ped: puts a GTA V ped on a GTA VI ped, through the game's mods folder.</summary>
     void ShowPedImport()
     {
         if (Game is not { Kind: GameKind.GtaVi } game || KeyStore.Rpf9 is not { } keys)

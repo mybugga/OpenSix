@@ -108,6 +108,8 @@ public class Gta6PackageInstallerTests : IDisposable
         var log = Install(Saberpack());
 
         var installed = Assert.Single(Gta6PackageInstaller.List(Mods));
+        Assert.Equal(installed.Name, Gta6ModsOwners.Describe(Mods, Gta6PackageInstaller.Owner(installed.Id)));
+        Assert.Equal("a mod package", Gta6ModsOwners.Describe(Mods, Gta6PackageInstaller.Owner(OtherId)));
         Assert.True(installed.Complete);
         Assert.Equal("1.0", installed.Version);
         Assert.Equal(["replace", "replace", "asi", "asi"], installed.Records.Select(r => r.Type));
@@ -124,7 +126,6 @@ public class Gta6PackageInstallerTests : IDisposable
         Gta6PackageInstaller.Uninstall("Test package", Game, Mods, Keys);
 
         AssertNothingLeft(stockEnd);
-        Assert.False(Directory.Exists(Path.Combine(Mods, Gta6ModsPaths.PackageBackups, installed.Id)));
     }
 
     [Fact]
@@ -212,6 +213,7 @@ public class Gta6PackageInstallerTests : IDisposable
         var check = Gta6PackageInstaller.Check(package, Game, Mods, Keys);
 
         Assert.False(check.CanInstall);
+        Assert.True(check.NeedsNewerOpenSix);
         Assert.Contains("This package needs a newer OpenSix (sounds items are not supported yet).", check.Problems);
         Assert.Throws<InvalidDataException>(() => Gta6PackageInstaller.Install(package, Game, Mods, Keys));
         Assert.False(File.Exists(Path.Combine(Mods, Gta6ModsPaths.PackageState)));
@@ -221,7 +223,7 @@ public class Gta6PackageInstallerTests : IDisposable
     public void TheCheckSaysWhatTheInstallWouldMeet()
     {
         // The user's own edit of entry A, an ASI file of another mod, and a replacement of an archive the game hasn't.
-        Gta6ModsWriter.ModsCopy(Path.Combine(Game, "data.rpf"), Game);
+        Gta6ModsArchive.Ready(Game, Mods, "data.rpf", Keys);
         Gta6ModsEdits.Replace(Mods, DataCopy, [0], Data(64, 9), Keys);
         Directory.CreateDirectory(Asi);
         File.WriteAllText(Path.Combine(Asi, "saber.asi"), "other");
@@ -236,14 +238,14 @@ public class Gta6PackageInstallerTests : IDisposable
 
         var check = Gta6PackageInstaller.Check(package, Game, Mods, Keys);
 
-        Assert.Contains(check.Warnings, w => w.Contains($"data.rpf/{EntryA} is changed by edits too", StringComparison.Ordinal));
+        Assert.Contains(check.Warnings, w => w.Contains($"data.rpf/{EntryA} is changed by you too", StringComparison.Ordinal));
         Assert.Contains(check.Warnings, w => w.Contains("1 ASI plugin(s)", StringComparison.Ordinal));
         Assert.Contains(check.Warnings, w => w.Contains("game version 9.9.9.9; yours is 1.0.2.1", StringComparison.Ordinal));
         Assert.Contains(check.Problems, p => p.Contains("The game has no missing.rpf", StringComparison.Ordinal));
         Assert.Contains(check.Problems, p => p.StartsWith("data.rpf/data/none.xml:", StringComparison.Ordinal));
         Assert.Contains(check.Problems, p => p.Contains("asi\\saber.asi is there already", StringComparison.Ordinal));
         Assert.Null(check.Installed);
-        Assert.False(check.ModsSupportMissing);
+        Assert.Null(check.Loader);
     }
 
     [Fact]
@@ -289,6 +291,225 @@ public class Gta6PackageInstallerTests : IDisposable
         Assert.Empty(Gta6AnimationImporter.Installed(Mods));
     }
 
+    const ulong ClipFlags = 0x0000010000000200;
+    string AnimCopy => Path.Combine(Mods, "anim.rpf");
+
+    // A package of this many dictionaries, <name>_0 and on, each with contents of its own.
+    string Moves(string name, int count, int seed, string nested, string? id = null)
+    {
+        var numbers = Enumerable.Range(0, count).ToList();
+        var manifest = Gta6ModPackageTests.Manifest([.. numbers.Select(i =>
+            new Gta6PackageAnimationItem($"{name}_{i}", $"content/{name}_{i}.zcd", ClipFlags, [new($"clip{i}", $"{name} & clip {i}")], nested))]);
+        manifest.Name = name;
+        if (id != null)
+            manifest.Id = id;
+        return Package(name, manifest, [.. numbers.Select(i => ($"content/{name}_{i}.zcd", Data(0x300, seed + i)))]);
+    }
+
+    // Every installed dictionary with the data its line points at.
+    Dictionary<string, string> InstalledData()
+    {
+        var starts = Gta6ModsRewind.NestedStarts(AnimCopy, Keys);
+        using var file = Rpf9Overlay.OpenRead(AnimCopy);
+        return Gta6AnimationImporter.Installed(Mods).ToDictionary(name => name, name =>
+        {
+            var range = Rpf9PayloadRange.Of(Rpf9Manifest.Find(Mods, "anim " + name)!.Lines.Single())!;
+            var data = new byte[range.Length];
+            file.Position = starts[range.ArchiveId] + range.Offset;
+            file.ReadExactly(data);
+            return Convert.ToHexString(data);
+        });
+    }
+
+    // What the game reads: the archive, the lines, and the menu's list.
+    Dictionary<string, string> GameFiles()
+    {
+        var files = Directory.EnumerateFiles(Rpf9Manifest.FolderOf(Mods)).Append(Path.Combine(Mods, Gta6ModsPaths.AnimationCatalog))
+            .ToDictionary(path => Path.GetFileName(path), path => Convert.ToHexString(File.ReadAllBytes(path)));
+        using var archive = Rpf9Overlay.OpenRead(AnimCopy);
+        var data = new byte[archive.Length];
+        archive.ReadExactly(data);
+        files["anim.rpf"] = Convert.ToHexString(data);
+        return files;
+    }
+
+    // The game's archive of dictionaries, and its Legacy copy when there is to be one: the nested archive they go into.
+    string AnimArchive(bool legacy)
+    {
+        string nested = Gta6PackageUndoTests.MakeAnim(Path.Combine(Game, "anim.rpf"));
+        if (legacy)
+        {
+            Directory.CreateDirectory(Mods);
+            File.Copy(Path.Combine(Game, "anim.rpf"), AnimCopy);
+        }
+        return nested;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APackagesDictionariesComeOutAsIfTheyHadNeverBeenThere(bool legacy)
+    {
+        string nested = AnimArchive(legacy);
+        string first = Moves("jumps", 40, 1000, nested), second = Moves("kicks", 30, 2000, nested, OtherId);
+        Install(second);
+        var alone = GameFiles();
+        Gta6PackageInstaller.Uninstall("kicks", Game, Mods, Keys);
+
+        // The second package's lie behind the first's, and one of them in between.
+        Gta6AnimationImporter.Install(Mods, Keys, "jumps_0", Data(0x300, 1), ClipFlags, [], nested);
+        Gta6AnimationImporter.Install(Mods, Keys, "kicks_0", Data(0x300, 2000), ClipFlags, [("clip0", "kicks & clip 0")], nested);
+        Install(first);
+        Install(second);
+        var before = InstalledData();
+        Assert.Equal(70, before.Count);
+
+        var log = Gta6PackageInstaller.Uninstall("jumps", Game, Mods, Keys);
+
+        Assert.Equal(40, log.Count(line => line.StartsWith("Took jumps_", StringComparison.Ordinal)));
+        Assert.Equal(before.Where(pair => pair.Key.StartsWith("kicks_", StringComparison.Ordinal)).ToDictionary(), InstalledData());
+        Assert.Empty(Gta6ModsRewind.Validate(Mods, Keys, [AnimCopy]));
+        // (In a Legacy copy the others' data moves down, too.)
+        if (legacy)
+            Assert.Equal(alone, GameFiles());
+        else
+            Assert.Equal(alone.Keys, GameFiles().Keys);
+        Assert.False(Directory.Exists(Path.Combine(Mods, Gta6ModsPaths.Rewind)));
+        Assert.Equal("kicks", Assert.Single(Gta6PackageInstaller.List(Mods)).Name);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DictionariesInstalledAtOnceAreAsIfInstalledOneByOne(bool legacy)
+    {
+        string nested = AnimArchive(legacy);
+        Install(Moves("kicks", 10, 2000, nested, OtherId));
+        // (Only the first says which archive: the others go beside it.)
+        Gta6AnimationAddon Jump(int i, int seed = 1000) =>
+            new($"jumps_{i}", Data(0x300, seed + i), ClipFlags, i % 3 == 1 ? [] : [($"clip{i}", $"Jump {i}")], i == 0 ? nested : null);
+        void OneByOne(IEnumerable<Gta6AnimationAddon> addons)
+        {
+            foreach (var addon in addons)
+                Gta6AnimationImporter.Install(Mods, Keys, addon.Dictionary, addon.Data, addon.Flags, addon.Clips, addon.NestedArchive);
+        }
+        List<Gta6AnimationAddon> jumps = [.. Enumerable.Range(0, 20).Select(i => Jump(i))];
+        OneByOne(jumps);
+        var expected = GameFiles();
+        Gta6AnimationImporter.Uninstall(Mods, Keys, [.. jumps.Select(jump => jump.Dictionary)]);
+
+        Gta6AnimationImporter.Install(Mods, Keys, jumps);
+        Assert.Equal(expected, GameFiles());
+
+        // Two of them anew with one that wasn't there: another package's lie between and behind them.
+        Install(Moves("kicks", 10, 3000, nested, OtherId));
+        List<Gta6AnimationAddon> again = [Jump(3, 5000), Jump(20), Jump(12, 5000)];
+        OneByOne(again);
+        var data = InstalledData();
+        OneByOne([Jump(3), Jump(12)]);
+        Gta6AnimationImporter.Uninstall(Mods, Keys, "jumps_20");
+
+        var log = Gta6AnimationImporter.Install(Mods, Keys, again);
+
+        Assert.Equal(["Replaced the earlier jumps_3 entry.", "Registered jumps_20 as a new entry.", "Replaced the earlier jumps_12 entry."],
+            log.Where(line => line.StartsWith("Re", StringComparison.Ordinal)));
+        Assert.Equal(data, InstalledData());
+        Assert.Empty(Gta6ModsRewind.Validate(Mods, Keys, [AnimCopy]));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DictionariesThatCannotAllGoInChangeNothing(bool legacy)
+    {
+        string nested = AnimArchive(legacy);
+        Install(Moves("jumps", 5, 1000, nested));
+        Install(Moves("kicks", 5, 2000, nested, OtherId));
+        var before = GameFiles();
+        var data = InstalledData();
+
+        // The archive one of them wants isn't there.
+        bool started = false;
+        var error = Assert.Throws<InvalidDataException>(() => Gta6AnimationImporter.Install(Mods, Keys,
+            [new("jumps_1", Data(0x300, 9), ClipFlags, [], nested), new("turns", Data(0x300, 8), ClipFlags, [], "nowhere.rpf")], () => started = true));
+        Assert.Contains("nowhere.rpf", error.Message, StringComparison.Ordinal);
+        Assert.False(started);
+        Assert.Equal(before, GameFiles());
+
+        // There are 254 places in the archive's table, and it has one entry of its own and ten added.
+        var many = Enumerable.Range(0, 244).Select(i => new Gta6AnimationAddon($"many_{i}", Data(0x300, i), ClipFlags, [], nested)).ToList();
+        Assert.Contains("no room", Assert.Throws<InvalidDataException>(() => Gta6AnimationImporter.Install(Mods, Keys, many)).Message, StringComparison.Ordinal);
+        Assert.Equal(before, GameFiles());
+
+        // A package whose fourth can't be written is taken out whole.
+        string blocked = Path.Combine(Rpf9Manifest.FolderOf(Mods), Rpf9Manifest.FileName(Rpf9ManifestLayer.Animations, "anim spins_3") + ".tmp");
+        Directory.CreateDirectory(blocked);
+        Assert.Throws<Gta6PackageException>(() => Install(Moves("spins", 8, 4000, nested, Guid.NewGuid().ToString())));
+        Directory.Delete(blocked);
+        // (A Legacy copy may end with the empty bytes before where the first one began.)
+        Assert.Equal(before.Where(file => file.Key != "anim.rpf").ToDictionary(), GameFiles().Where(file => file.Key != "anim.rpf").ToDictionary());
+        Assert.InRange(Rpf9Overlay.LengthOf(AnimCopy) - before["anim.rpf"].Length / 2, 0, 0xFFF);
+        Assert.Equal(data, InstalledData());
+        Assert.Empty(Gta6ModsRewind.Validate(Mods, Keys, [AnimCopy]));
+        Assert.Equal(["jumps", "kicks"], Gta6PackageInstaller.List(Mods).Select(p => p.Name).Order());
+    }
+
+    // Stopped while the package's lines went and nothing was cut yet, after the cut and before any of the others' data was
+    // put back, and while their lines were being changed.
+    [Theory]
+    [InlineData("jumps_20")]
+    [InlineData(null)]
+    [InlineData("kicks_20")]
+    public void AnInterruptedUninstallIsFinishedTheNextTime(string? stoppedAt)
+    {
+        string nested = AnimArchive(legacy: true);
+        Install(Moves("kicks", 30, 2000, nested, OtherId));
+        var alone = InstalledData();
+        var files = GameFiles();
+        Gta6PackageInstaller.Uninstall("kicks", Game, Mods, Keys);
+        Install(Moves("jumps", 40, 1000, nested));
+        Install(Moves("kicks", 30, 2000, nested, OtherId));
+        string journal = Path.Combine(Mods, Gta6ModsPaths.Rewind, "journal.json");
+        string[] lines = [.. Enumerable.Range(0, 30).Select(i => Rpf9Manifest.Find(Mods, $"anim kicks_{i}")!.Lines.Single())];
+
+        int Left() => Gta6AnimationImporter.Installed(Mods).Count(name => name.StartsWith("jumps_", StringComparison.Ordinal));
+        if (stoppedAt != null)
+        {
+            // One of the files that have to be changed can't be.
+            using (File.Open(Rpf9Manifest.Find(Mods, "anim " + stoppedAt)!.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var error = Assert.Throws<Gta6PackageException>(() => Gta6PackageInstaller.Uninstall("jumps", Game, Mods, Keys));
+                Assert.Contains(error.Log, line => line.StartsWith("Couldn't take out animation jumps_39, jumps_38, jumps_37 and 37 more: ", StringComparison.Ordinal));
+            }
+            int moved = lines.Where((line, i) => Rpf9Manifest.Find(Mods, $"anim kicks_{i}")!.Lines.Single() != line).Count();
+            if (stoppedAt == "kicks_20")
+                Assert.InRange(moved, 1, 29);
+            else
+                Assert.InRange(Left(), 1, 39);
+            Assert.Equal(40, Gta6PackageInstaller.List(Mods).Single(p => p.Name == "jumps").Records.Count);
+        }
+        else
+            Gta6ModsRewind.Begin(Mods, Keys, AnimCopy, owner => owner.StartsWith("anim jumps_", StringComparison.Ordinal));
+        Assert.True(File.Exists(journal));
+
+        Gta6ModsLayout.Prepare(Mods);
+
+        Assert.False(File.Exists(journal));
+        Assert.Equal(0, Left());
+        Assert.Equal(alone, InstalledData());
+        Assert.Empty(Gta6ModsRewind.Validate(Mods, Keys, [AnimCopy]));
+
+        // What is left of the package goes the next time.
+        Gta6PackageInstaller.Uninstall("jumps", Game, Mods, Keys);
+        Assert.Equal(alone, InstalledData());
+        Assert.Empty(Gta6ModsRewind.Validate(Mods, Keys, [AnimCopy]));
+        // (Put back a second time, the others' data lies behind an unused copy of it.)
+        if (stoppedAt != "kicks_20")
+            Assert.Equal(files, GameFiles());
+        Assert.DoesNotContain("jumps_", File.ReadAllText(Path.Combine(Mods, Gta6ModsPaths.AnimationCatalog)), StringComparison.Ordinal);
+        Assert.Equal("kicks", Assert.Single(Gta6PackageInstaller.List(Mods)).Name);
+    }
+
     [Theory]
     [InlineData("scene 2 other_dance 30 61\n", "is not made for it")]
     [InlineData("hello", "is not made for it")]
@@ -316,25 +537,32 @@ public class Gta6PackageInstallerTests : IDisposable
         Install(file);
 
         string copy = Path.Combine(Mods, relative);
-        Assert.NotEqual(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
-        Assert.Single(Directory.GetFiles(Path.Combine(Mods, Gta6ModsPaths.PackageBackups), "*.bin", SearchOption.AllDirectories));
-        // A second package can't take the same texture while the first has it.
+        Assert.False(File.Exists(copy));
+        Assert.NotEqual(File.ReadAllBytes(stock), Read());
+        Assert.Equal(Gta6PackageInstaller.Owner(Gta6PackageInstaller.List(Mods).Single().Id), Assert.Single(Gta6TextureEdits.Load(Mods)).Owner);
+        // Of two packages with the same texture the later one shows.
         string other = Package("texture2", WithId(Gta6ModPackageTests.Manifest(new Gta6PackageTextureItem("data/ttdb/ui/platform.ttpf", $"0x{texture.Hash:X16}", "content/sign.png")), OtherId),
             ("content/sign.png", image));
         using (var second = Gta6ModPackage.Open(other))
-            Assert.Contains(Gta6PackageInstaller.Check(second, Game, Mods, null).Problems, p => p.Contains("is replaced by Test package already", StringComparison.Ordinal));
+        {
+            var check = Gta6PackageInstaller.Check(second, Game, Mods, null);
+            Assert.DoesNotContain(check.Problems, p => p.Contains("Test package", StringComparison.Ordinal));
+            Assert.Contains(check.Warnings, w => w.Contains("is changed by Test package too", StringComparison.Ordinal));
+        }
 
         Gta6PackageInstaller.Uninstall("Test package", Game, Mods, null);
 
-        Assert.Equal(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
-        Assert.Empty(Directory.GetFiles(Path.Combine(Mods, Gta6ModsPaths.PackageBackups), "*.bin", SearchOption.AllDirectories));
+        Assert.Equal(File.ReadAllBytes(stock), Read());
+        Assert.False(Gta6LooseFile.Exists(copy));
+        Assert.Empty(Directory.GetFiles(Path.Combine(Mods, Gta6ModsPaths.TextureEditData)));
 
-        // Also when the user has deleted the backups folder: from the game's own file then (found 2026-12-23).
-        Install(file);
-        Assert.NotEqual(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
-        Directory.Delete(Path.Combine(Mods, Gta6ModsPaths.Backups), recursive: true);
-        Gta6PackageInstaller.Uninstall("Test package", Game, Mods, null);
-        Assert.Equal(File.ReadAllBytes(stock), File.ReadAllBytes(copy));
+        byte[] Read()
+        {
+            using var file = Gta6LooseFile.OpenRead(Gta6LooseFile.Exists(copy) ? copy : stock);
+            var data = new byte[file.Length];
+            file.ReadExactly(data);
+            return data;
+        }
     }
 
     static Gta6ModPackageManifest WithId(Gta6ModPackageManifest manifest, string id)
@@ -343,8 +571,7 @@ public class Gta6PackageInstallerTests : IDisposable
         return manifest;
     }
 
-    // The real game is only read: the mods folder is a scratch one (packs.rpf, the ped texture databases and data.rpf are
-    // copied into it, about 10 GB; with a vehicle or props, levels.rpf too, about 75 GB more; with a weapon, story000.rpf, 20 GB).
+    // The real game is only read: the mods folder is a scratch one, and nothing of the game is copied into it.
     [Gta6PackageGameFact]
     public void APedVehicleAndReplacementPackageGoesInAndOutOfTheRealGame()
     {
@@ -358,9 +585,11 @@ public class Gta6PackageInstallerTests : IDisposable
         ulong batonFlags;
         using (var found = Gta6ArchivePath.Open(Path.Combine([game, archive, .. baton.Split('/')]), keys, names))
             (batonData, batonFlags) = (found.Extract(), found.Entry.ResourceFlags!.Value);
+        string[] Copies() => Directory.Exists(mods) ? Directory.GetFiles(mods, "*.rpf") : [];
+        IReadOnlyList<string> Problems() => Gta6ModsRewind.Validate(mods, keys, [.. Copies(), .. Rpf9Overlay.Archives(mods)]);
         var before = Installed(mods);
-        string[] problemsBefore = Directory.Exists(mods) ? [.. Gta6ModsRewind.Validate(mods, keys, Directory.GetFiles(mods, "*.rpf"))] : [];
-        Assert.Empty(problemsBefore);
+        string[] copies = Copies();
+        Assert.Empty(Problems());
         var items = new List<Gta6ModPackageItem> { new Gta6PackageReplaceItem(archive, baton, "content/baton.zft") };
         var files = new List<(string, byte[])> { ("content/baton.zft", batonData) };
         if (Gta6PackageGameFactAttribute.Ped is { } ped)
@@ -386,7 +615,7 @@ public class Gta6PackageInstallerTests : IDisposable
         using var package = Gta6ModPackage.Open(Package("real", Gta6ModPackageTests.Manifest([.. items]), [.. files]));
 
         var check = Gta6PackageInstaller.Check(package, game, mods, keys);
-        Assert.DoesNotContain(check.Problems, p => !check.ModsSupportMissing || !p.Contains("mods support", StringComparison.Ordinal));
+        Assert.Empty(check.Problems);
         Gta6PackageInstaller.Install(package, game, mods, keys);
 
         var installed = Assert.Single(Gta6PackageInstaller.List(mods), p => !before.Contains("package " + p.Id));
@@ -396,14 +625,15 @@ public class Gta6PackageInstallerTests : IDisposable
         Assert.All(models, model => Assert.DoesNotContain(model, before));
         Assert.Subset(Installed(mods), models.ToHashSet());
         Assert.Equal(batonFlags, Gta6ModsEdits.Load(mods).Single(e => e.Owner == Gta6PackageInstaller.Owner(installed.Id)).Flags);
-        var archives = Directory.GetFiles(mods, "*.rpf");
-        Assert.Empty(Gta6ModsRewind.Validate(mods, keys, archives));
+        Assert.Equal(copies, Copies());
+        Assert.Contains(Path.Combine(mods, archive), copies.Concat(Rpf9Overlay.Archives(mods)));
+        Assert.Empty(Problems());
 
         Gta6PackageInstaller.Uninstall(installed.Id, game, mods, keys);
 
         Assert.Equal(before, Installed(mods));
         Assert.DoesNotContain(Rpf9Manifest.Read(mods), file => file.Owner.StartsWith(Gta6PackageInstaller.OwnerPrefix, StringComparison.Ordinal));
-        Assert.Empty(Gta6ModsRewind.Validate(mods, keys, archives));
+        Assert.Empty(Problems());
     }
 
     // What a mods folder has installed: a line for each package, ped, vehicle, edit and owner of redirects.
@@ -435,10 +665,10 @@ public class Gta6PackageInstallerTests : IDisposable
 }
 
 /// <summary>
-/// The real-game package test: the game files and keys, a model pack (<c>OPENSIX_GTA6_PACKAGE_PED</c>, else the first in the
-/// game's mods\opensix\packs) and <c>OPENSIX_GTA6_PACKAGE_TEST=1</c>, as it copies some 10 GB. <c>OPENSIX_GTA6_PACKAGE_VEHICLE</c>
-/// adds a vehicle pack, and then <c>OPENSIX_GTA6_PACKAGE_PED=none</c> leaves the ped out. <c>OPENSIX_GTA6_PACKAGE_MODS</c> names a copy of a mods folder to work in, which then has to look as
-/// before again (it is written to: never the one the game uses).
+/// The real-game package test: the game files and keys, and a model pack (<c>OPENSIX_GTA6_PACKAGE_PED</c>, else the first in
+/// the game's mods\opensix\packs). <c>OPENSIX_GTA6_PACKAGE_VEHICLE</c>, <c>_PROP</c> and <c>_WEAPON</c> add a pack of those, and
+/// then <c>OPENSIX_GTA6_PACKAGE_PED=none</c> leaves the ped out. <c>OPENSIX_GTA6_PACKAGE_MODS</c> names a copy of a mods folder
+/// to work in, which then has to look as before again (it is written to: never the one the game uses).
 /// </summary>
 sealed class Gta6PackageGameFactAttribute : FactAttribute
 {
@@ -457,9 +687,7 @@ sealed class Gta6PackageGameFactAttribute : FactAttribute
 
     public Gta6PackageGameFactAttribute()
     {
-        if (Environment.GetEnvironmentVariable("OPENSIX_GTA6_PACKAGE_TEST") != "1")
-            Skip = "Set OPENSIX_GTA6_PACKAGE_TEST=1 to run it: it copies some 10 GB of the game into a scratch mods folder.";
-        else if (!File.Exists(Path.Combine(Gta6GameFactAttribute.Folder, "packs.rpf")) || !File.Exists(Rpf9Keys.DefaultFile))
+        if (!File.Exists(Path.Combine(Gta6GameFactAttribute.Folder, "packs.rpf")) || !File.Exists(Rpf9Keys.DefaultFile))
             Skip = "The GTA VI Xbox Series files or OpenSix's GTA VI keys are not available.";
         else if (Ped is { } ped ? !File.Exists(ped) : (Vehicle ?? Prop ?? Weapon) == null)
             Skip = "No model pack (.o6ped) to install: set OPENSIX_GTA6_PACKAGE_PED.";

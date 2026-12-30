@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Input;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
 
@@ -39,7 +40,7 @@ public sealed partial class MainViewModel
                 return false;
             var script = Gta6Script.Load(data);
             var source = new Viewers.Gta6ScriptViewerSource(script, Gta6ScriptNamesForListing(), Gta6ScriptImports(node));
-            new Viewers.ScoViewerWindow(settings, node.Name, source) { Owner = Application.Current.MainWindow }.Show();
+            new Viewers.ScoViewerWindow(settings, node.Name, source) { Owner = Application.Current.MainWindow }.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {
@@ -59,7 +60,7 @@ public sealed partial class MainViewModel
             return false;
         string listing = Gta6ScriptListing.Write(Gta6Script.Load(data), Gta6ScriptNamesForListing());
         new Viewers.TextViewerWindow(settings, node.Name, data, hex: false, contentKind: Gta6ScriptKind, displayText: listing,
-            textExportName: Path.ChangeExtension(node.Name, ".txt")) { Owner = Application.Current.MainWindow }.Show();
+            textExportName: Path.ChangeExtension(node.Name, ".txt")) { Owner = Application.Current.MainWindow }.ShowViewer();
         return true;
     }
 

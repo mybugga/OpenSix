@@ -52,6 +52,12 @@ int wmain(int argc, wchar_t** argv)
     DWORD waitLength = GetEnvironmentVariableW(L"OPENSIX_TEST_WAIT_MS", wait, ARRAYSIZE(wait));
     if (waitLength && waitLength < ARRAYSIZE(wait))
         Sleep(wcstoul(wait, nullptr, 10));
+    if (auto who = reinterpret_cast<void (*)()>(GetProcAddress(GetModuleHandleW(L"test.asi"), "WhoAnswersForKeys")))
+        who();
+    HMODULE answers = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&GetAsyncKeyState), &answers);
+    wprintf(L"larp keys => %s\n", answers == GetModuleHandleW(L"xinput1_4.dll") ? L"xinput1_4.dll" : L"the system");
     // No pad is connected in the test, so the system's answer is "not connected".
     XINPUT_STATE state = {};
     DWORD result = XInputGetState(0, &state);

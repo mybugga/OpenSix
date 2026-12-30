@@ -7,7 +7,7 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 /// The ported weapons' own pictures: the three a weapon's catalog item names (<see cref="Gta6ItemCatalog"/>), drawn from its
 /// model (<see cref="Gta6WeaponPicture"/>) in the size and place of its donor's. The game's are in
 /// <c>data/ttdb/ui/ttdb_ui.ttpf</c>, 845 MB; the pictures of one kind are spread over that and the packs' databases, so the
-/// addons' go into a mods copy of the smallest (<see cref="Database"/>, 38 KB), each with the index description of its donor's
+/// addons' go into the smallest (<see cref="Database"/>, 38 KB), each with the index description of its donor's
 /// picture.
 /// </summary>
 public static class Gta6WeaponPictures
@@ -17,7 +17,7 @@ public static class Gta6WeaponPictures
     /// <summary>The one the game's weapon pictures are in.</summary>
     public const string GameDatabase = @"data\ttdb\ui\ttdb_ui.ttpf";
     /// <summary>The database as it was before the weapons' pictures; empty when the mods folder had no copy of it.</summary>
-    const string BeforeSuffix = ".opensix-before-weapons";
+    internal const string BeforeSuffix = ".opensix-before-weapons";
     /// <summary>What a weapon's pictures are kept as, beside its model.</summary>
     internal static readonly string[] Files = ["picture_colour.png", "picture_grey.png", "picture_inhand.png"];
 
@@ -54,7 +54,7 @@ public static class Gta6WeaponPictures
     }
 
     /// <summary>
-    /// Adds the pictures kept in each weapon's folder to the mods copy of <see cref="Database"/> (which <see cref="Restore"/> has
+    /// Adds the pictures kept in each weapon's folder to <see cref="Database"/> as mods change it (which <see cref="Restore"/> has
     /// put back to what it was before), in the shapes of its donor's. The grey one takes that of the one in colour: the game's is
     /// BC3, which there is no encoder for.
     /// </summary>
@@ -76,34 +76,36 @@ public static class Gta6WeaponPictures
             }
         }
         string copy = Path.Combine(modsFolder, Database), before = Gta6ModsPaths.TextureBackup(modsFolder, Database, BeforeSuffix);
-        if (File.Exists(copy))
-            File.Copy(copy, before, overwrite: true);
+        if (Gta6LooseFile.Exists(copy))
+            Gta6LooseFile.Copy(copy, before);
         else
         {
             File.WriteAllBytes(before, []);
-            Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, Database);
+            Gta6ModsArchive.ReadyTextures(gameFolder, modsFolder, Database);
         }
         var log = Gta6TexturePack.AddTextures(copy, textures, shapes: shapes);
         return [$"Weapon pictures: {weapons.Count} weapon(s) shown by their own. {log[^1]}"];
     }
 
     /// <summary>
-    /// The textures in the mods copy of <see cref="Database"/> (none without a copy): a weapon whose picture is among them shows its own.
+    /// The textures in <see cref="Database"/> as mods change it (none when they don't, or did in another version of the game's): a
+    /// weapon whose picture is among them shows its own.
     /// Not told by the backup <see cref="Install"/> keeps: users delete the backups folder, and every weapon would lose its pictures.
     /// </summary>
     internal static IReadOnlySet<ulong> Installed(string modsFolder) =>
-        Path.Combine(modsFolder, Database) is var copy && File.Exists(copy) ? Gta6TexturePack.Open(copy).Hashes.ToHashSet() : new HashSet<ulong>();
+        Path.Combine(modsFolder, Database) is var copy && Gta6LooseFile.Exists(copy) && !Gta6LooseFile.IsOutdated(copy) ? Gta6TexturePack.Open(copy).Hashes.ToHashSet() : new HashSet<ulong>();
 
-    /// <summary>Puts the mods copy of <see cref="Database"/> back to what it was before the weapons' pictures: another mod's, or none.</summary>
+    /// <summary>Puts <see cref="Database"/> back to what it was before the weapons' pictures: another mod's, or none.</summary>
     internal static void Restore(string modsFolder)
     {
         string copy = Path.Combine(modsFolder, Database), before = Gta6ModsPaths.TextureBackup(modsFolder, Database, BeforeSuffix);
-        if (!File.Exists(before))
+        if (!Gta6LooseFile.Exists(before))
             return;
-        if (new FileInfo(before).Length > 0)
-            File.Copy(before, copy, overwrite: true);
-        else if (File.Exists(copy))
-            File.Delete(copy);
-        File.Delete(before);
+        if (Gta6LooseFile.LengthOf(before) > 0)
+            Gta6LooseFile.Copy(before, copy);
+        else
+            Gta6LooseFile.Delete(copy);
+        Gta6LooseFile.Delete(before);
+        Gta6LooseFile.Collect(modsFolder);
     }
 }

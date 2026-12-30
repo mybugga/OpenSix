@@ -24,7 +24,10 @@ public partial class TextureViewerWindow
 
     void PreviewOptions_Click(object sender, RoutedEventArgs e)
     {
-        settings.TextureEditorOriginalSize = OriginalSize.IsChecked == true;
+        if (comparing)
+            comparedOriginalSize = OriginalSize.IsChecked == true;
+        else
+            settings.TextureEditorOriginalSize = OriginalSize.IsChecked == true;
         settings.TextureEditorAlphaBackground = AlphaBackground.IsChecked == true;
         settings.Save();
         ApplyPreviewOptions();
@@ -35,10 +38,10 @@ public partial class TextureViewerWindow
     void ApplyPreviewOptions()
     {
         bool original = OriginalSize.IsChecked == true;
-        Preview.Stretch = original ? Stretch.None : Stretch.Uniform;
+        Preview.Stretch = OriginalPreview.Stretch = original ? Stretch.None : Stretch.Uniform;
         var bars = original ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        PreviewScroller.HorizontalScrollBarVisibility = bars;
-        PreviewScroller.VerticalScrollBarVisibility = bars;
+        PreviewScroller.HorizontalScrollBarVisibility = OriginalScroller.HorizontalScrollBarVisibility = bars;
+        PreviewScroller.VerticalScrollBarVisibility = OriginalScroller.VerticalScrollBarVisibility = bars;
         if (AlphaBackground.IsChecked == true)
             PreviewSurface.Background = (Brush)FindResource("TextureCheckerboard");
         else

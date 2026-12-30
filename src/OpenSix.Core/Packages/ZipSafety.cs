@@ -87,6 +87,38 @@ internal static class ZipSafety
         }
     }
 
+    /// <summary>Where the data of the files under a folder starts in a ZIP that passed <see cref="ValidateStructure"/>; they must be stored as they are.</summary>
+    public static Dictionary<string, long> StoredFiles(Stream stream, string folder)
+    {
+        ValidateStructure(stream);
+        var tail = new byte[(int)Math.Min(stream.Length, 65536 + 22)];
+        stream.Position = stream.Length - tail.Length;
+        stream.ReadExactly(tail);
+        int end = tail.AsSpan().LastIndexOf("PK\x05\x06"u8);
+        var directory = new byte[BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 12))];
+        stream.Position = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 16));
+        stream.ReadExactly(directory);
+        var files = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        Span<byte> local = stackalloc byte[30];
+        for (int at = 0; at < directory.Length;)
+        {
+            var record = directory.AsSpan(at);
+            int nameLength = BinaryPrimitives.ReadUInt16LittleEndian(record[28..]);
+            string name = System.Text.Encoding.UTF8.GetString(record.Slice(46, nameLength));
+            if (name.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+            {
+                if (BinaryPrimitives.ReadUInt16LittleEndian(record[10..]) != 0)
+                    throw new UnsafeZipException($"\"{name}\" is not stored as it is");
+                uint header = BinaryPrimitives.ReadUInt32LittleEndian(record[42..]);
+                stream.Position = header;
+                stream.ReadExactly(local);
+                files[name] = header + local.Length + BinaryPrimitives.ReadUInt16LittleEndian(local[26..]) + BinaryPrimitives.ReadUInt16LittleEndian(local[28..]);
+            }
+            at += 46 + nameLength + BinaryPrimitives.ReadUInt16LittleEndian(record[30..]) + BinaryPrimitives.ReadUInt16LittleEndian(record[32..]);
+        }
+        return files;
+    }
+
     /// <summary>
     /// The entries' names and sizes, for a package whose entries are unpacked: no <c>..</c>, absolute paths or drive letters,
     /// no two entries of one name (ignoring case and slash style), at most <see cref="MaxEntrySize"/> each and

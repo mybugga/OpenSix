@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
 using OpenSix.Core.Formats.Gta6.Port;
@@ -62,7 +63,7 @@ public sealed class Gta6VehicleInstallTests : IDisposable
         foreach (string pack in packs)
             Assert.DoesNotContain(Gta6VehicleInstaller.Install(pack, Game, mods, keys.Value), line => line.Contains("WARNING", StringComparison.Ordinal));
         Assert.Empty(Gta6ModsRewind.Validate(mods, keys.Value, Directory.GetFiles(mods, "*.rpf")));
-        return [.. Rpf9Manifest.Read(mods).OrderBy(file => file.Owner, StringComparer.Ordinal).SelectMany(file => file.Lines.Select(line => $"{file.Owner}: {line}"))];
+        return Lines(mods);
     }
 
     // Only the app makes the list of file names; the command line had a vehicle class's registry, a donor's metadata and
@@ -85,11 +86,36 @@ public sealed class Gta6VehicleInstallTests : IDisposable
         // (Four of metadata each: three copies of the donor's files and the vehicleinfo. Two of the 13 languages' texts take labels.)
         Assert.Equal(
         [
-            "vehicle:handling: redirect 1", "vehicle:meta-manifest: redirect 1", "vehicle:meta:testbus: add 4", "vehicle:meta:testtruck: add 4",
+            "items:catalog: redirect 4", "vehicle:handling: redirect 1", "vehicle:meta-manifest: redirect 1", "vehicle:meta:testbus: add 4", "vehicle:meta:testtruck: add 4",
             "vehicle:registry:bus: redirect 1", "vehicle:registry:cars_pickup: redirect 1", "vehicle:seats: redirect 2", "vehicle:slot-lists: redirect 1",
             "vehicle:testbus: add 3", "vehicle:testbus: redirect 3", "vehicle:testtruck: add 3", "vehicle:testtruck: redirect 3", "vehicle:text: redirect 2",
         ], without.GroupBy(line => string.Join(' ', line.Split(' ')[..2])).Select(lines => $"{lines.Key} {lines.Count()}").Order(StringComparer.Ordinal));
         if (Rpf9Names.Shared().Count > 0)
             Assert.Equal(Install("with", packs), without);
+
+        // Both out at once leaves what one after the other does, also when an earlier try was stopped once one was off the list.
+        string mods = Path.Combine(root, "without");
+        var state = Gta6VehicleInstaller.Load(mods);
+        state.Vehicles.RemoveAt(0);
+        File.WriteAllText(Path.Combine(mods, Gta6VehicleInstaller.StateFile), JsonSerializer.Serialize(state, Gta6PortOptions.Json));
+        var left = Uninstall("without", names => Gta6VehicleInstaller.Uninstall(names, Game, mods, keys.Value));
+        Assert.DoesNotContain(left, line => line.StartsWith("vehicle:test", StringComparison.Ordinal) || line.StartsWith("vehicle:registry:", StringComparison.Ordinal));
+        if (Rpf9Names.Shared().Count > 0)
+            Assert.Equal(Uninstall("with", names => names.SelectMany(name => Gta6VehicleInstaller.Uninstall(name, Game, Path.Combine(root, "with"), keys.Value))), left);
     }
+
+    List<string> Uninstall(string name, Func<IReadOnlyList<string>, IEnumerable<string>> uninstall)
+    {
+        string mods = Path.Combine(root, name);
+        string[] names = [.. Vehicles.Select(v => v.Name)];
+        var log = uninstall(names).ToList();
+        Assert.All(names, vehicle => Assert.Contains($"{vehicle} uninstalled.", log));
+        Assert.Empty(Gta6VehicleInstaller.Load(mods).Vehicles);
+        Assert.Empty(Directory.GetFiles(Path.Combine(mods, Gta6AddonInstaller.PacksFolder)));
+        Assert.Empty(Gta6ModsRewind.Validate(mods, keys.Value, Directory.GetFiles(mods, "*.rpf")));
+        return Lines(mods);
+    }
+
+    static List<string> Lines(string mods) =>
+        [.. Rpf9Manifest.Read(mods).OrderBy(file => file.Owner, StringComparer.Ordinal).SelectMany(file => file.Lines.Select(line => $"{file.Owner}: {line}"))];
 }

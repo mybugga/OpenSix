@@ -148,15 +148,23 @@ public class Gta6WeaponPictureTests
 
             // Out again: no copy where there was none, and another mod's as it was.
             Gta6WeaponPictures.Restore(mods);
-            Assert.False(File.Exists(copy));
+            Assert.False(Gta6LooseFile.Exists(copy));
             Assert.Empty(Gta6WeaponPictures.Installed(mods));
-            Gta6TexturePack.AddTextures(File.Exists(copy) ? copy : Gta6ImportManifest.EnsureCopy(Gta6Folder, mods, Gta6WeaponPictures.Database),
+            Gta6TexturePack.AddTextures(Gta6ModsArchive.ReadyTextures(Gta6Folder, mods, Gta6WeaponPictures.Database),
                 [(42, pixels[names.Colour], 512, 256)], shapes: new Dictionary<ulong, Gta6TextureShape> { [42] = game.ShapeOf(donor.Single(p => p.Kind == Gta6ItemCatalog.ColourPicture).Texture)! });
-            var others = File.ReadAllBytes(copy);
+            var others = Read();
             Gta6WeaponPictures.Install(Gta6Folder, mods, [("WEAPONSPEC_TEST_A_DEFAULT", kept, donor)]);
-            Assert.NotEqual(others, File.ReadAllBytes(copy));
+            Assert.NotEqual(others, Read());
             Gta6WeaponPictures.Restore(mods);
-            Assert.Equal(others, File.ReadAllBytes(copy));
+            Assert.Equal(others, Read());
+
+            byte[] Read()
+            {
+                using var file = Gta6LooseFile.OpenRead(copy);
+                var data = new byte[file.Length];
+                file.ReadExactly(data);
+                return data;
+            }
 
             // The catalog's item of a weapon with pictures of its own names them, each of its donor's kind.
             var own = Gta6ItemCatalog.AddItems(catalog, [new Gta6CatalogItem(spec, 0x11111111, 1, 2, Pictures: names), new Gta6CatalogItem(spec, 0x22222222, 3, 4)]);

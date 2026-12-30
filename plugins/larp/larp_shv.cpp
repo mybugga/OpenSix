@@ -10,8 +10,9 @@
 // logged in the ASI loader's log.
 //
 // Keyboard handlers get the key changes larp's raw input leaves no messages for: the keys are polled once per frame
-// while a window of this process has the focus. Present callbacks run on the render thread through the overlay's
-// Present hook, put in when the first one registers. ScriptHookVI's menu bridge is larp_shv_ui.
+// while a window of this process has the focus, and a press shorter than a frame is told too (larp_input keeps them).
+// Present callbacks run on the render thread through the overlay's Present hook, put in when the first one registers.
+// ScriptHookVI's menu bridge is larp_shv_ui.
 //
 // shviReloadPlugins (and the console's "shv reload") unloads the plugins that use ScriptHookVI and loads every plugin of
 // the asi folder that isn't loaded, so a script author can rebuild a script and load it again without restarting.
@@ -31,6 +32,7 @@
 #include "larp_asi.h"
 #include "larp_console.h"
 #include "larp_image.h"
+#include "larp_input.h"
 #include "larp_natives.h"
 #include "larp_overlay.h"
 #include "larp_script.h"
@@ -72,6 +74,7 @@ std::atomic<bool> g_unloading;
 std::atomic<uint64_t> g_frames;
 std::atomic<int> g_faults;
 bool g_keyDown[256];
+KeyListener g_handlerKeys;
 
 thread_local Script* t_script;
 thread_local void* t_mainFiber;
@@ -218,27 +221,34 @@ std::vector<Script*> DueScripts()
     return due;
 }
 
-// WM_KEYDOWN reports VK_SHIFT, VK_CONTROL and VK_MENU rather than their left and right keys, and no mouse buttons.
+// WM_KEYDOWN reports VK_SHIFT, VK_CONTROL and VK_MENU rather than their left and right keys, and no mouse buttons. A
+// key that was only down between two frames is told as down in this one and as up in the next.
 void PollKeys()
 {
     std::vector<ShviKeyboardHandler> handlers = Copy(g_keyHandlers);
     if (handlers.empty())
         return;
-    DWORD process = 0;
-    HWND focus = GetForegroundWindow();
-    bool focused = focus && GetWindowThreadProcessId(focus, &process) && process == GetCurrentProcessId() && !ConsoleHasKeys();
-    bool alt = focused && (GetAsyncKeyState(VK_MENU) & 0x8000);
+    bool focused = GameFocused() && !ConsoleHasKeys();
+    bool alt = focused && KeyDown(VK_MENU);
     for (int vk = VK_BACK; vk < 256; vk++)
     {
         if (vk >= VK_LSHIFT && vk <= VK_RMENU)
             continue;
-        bool down = focused && (GetAsyncKeyState(vk) & 0x8000);
-        if (down == g_keyDown[vk])
-            continue;
-        UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
-        for (ShviKeyboardHandler handler : handlers)
-            handler(vk, 1, static_cast<shvi_byte_t>(scan & 0xFF), (scan & 0xFF00) != 0, alt, g_keyDown[vk], !down);
-        g_keyDown[vk] = down;
+        KeyLook key = g_handlerKeys.Look(vk);
+        bool down = focused && key.down, pressed = focused && key.pressed;
+        auto tell = [&](bool nowDown)
+        {
+            UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+            for (ShviKeyboardHandler handler : handlers)
+                handler(vk, 1, static_cast<shvi_byte_t>(scan & 0xFF), (scan & 0xFF00) != 0, alt, g_keyDown[vk], !nowDown);
+            g_keyDown[vk] = nowDown;
+        };
+        if (pressed && g_keyDown[vk])
+            tell(false);
+        if ((pressed || down) && !g_keyDown[vk])
+            tell(true);
+        else if (!down && g_keyDown[vk])
+            tell(false);
     }
 }
 

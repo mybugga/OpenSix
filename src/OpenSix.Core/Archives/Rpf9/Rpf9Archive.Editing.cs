@@ -120,7 +120,7 @@ public sealed partial class Rpf9Archive
     {
         if (edits.Any(edit => edit.Location.Count == 0))
             throw new ArgumentException("An edit names no entry.", nameof(edits));
-        var archive = new Rpf9Archive(file, 0, file.Length, name, false, new object(), null, keys, null);
+        var archive = new Rpf9Archive(file, 0, file.Length, name, false, new object(), null, keys, null, null);
         if (archive.KeySchedule < 0)
             throw new InvalidOperationException($"{name}'s table can't be decrypted, so its entries can't be replaced.");
 
@@ -330,7 +330,7 @@ public sealed partial class Rpf9Archive
     {
         if (edits.Any(edit => edit.Location.Count == 0))
             throw new ArgumentException("An edit names no entry.", nameof(edits));
-        var archive = new Rpf9Archive(file, 0, file.Length, name, false, new object(), null, keys, null);
+        var archive = new Rpf9Archive(file, 0, file.Length, name, false, new object(), null, keys, null, null);
         if (archive.KeySchedule < 0)
             throw new InvalidOperationException($"{name}'s table can't be decrypted, so its entries can't be replaced.");
 

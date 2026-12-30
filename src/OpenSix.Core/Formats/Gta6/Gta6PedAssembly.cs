@@ -415,7 +415,7 @@ public static class Gta6PedAssembly
     public static Gta6Ped Load(string gameFolder, Rpf9Keys keys, string body, IEnumerable<string> parts, Gta6BoneNames? names = null,
         string? packsPath = null)
     {
-        using var packs = Rpf9Archive.Open(packsPath ?? Path.Combine(gameFolder, "packs.rpf"), keys);
+        using var packs = packsPath == null ? Rpf9Archive.Open(Path.Combine(gameFolder, "packs.rpf"), keys) : Port.Gta6ModsArchive.Open(packsPath, keys);
         var issues = new List<string>();
         var skeleton = LoadBody(packs, body);
         var drawables = new List<Gta6Drawable>();

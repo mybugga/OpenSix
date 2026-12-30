@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -130,6 +131,69 @@ public class ModsFolderTests
 
         Assert.Equal([4, 5, 6], File.ReadAllBytes(otherScriptHook));
         Assert.False(File.Exists(otherScriptHook + ".opensix-backup"));
+    }
+
+    // Since 0.10.0 the plugin says its own version; before, its file had OpenSix's (builds of no release 1.0.0).
+    [Theory]
+    [InlineData("0.4.0", "opensix-redirects.txt", "0.4.0")]
+    [InlineData("0.9.1", "opensix-redirects.txt PtFxAssetStore", "0.9.1")]
+    [InlineData("1.0.0", "opensix-redirects.txt", "0.8.0")]
+    [InlineData("1.0.0", "opensix-redirects.txt PtFxAssetStore", "0.9.0")]
+    [InlineData("1.0.0", "opensix-redirects.txt PtFxAssetStore|OpenSix mod loader |OpenSix mod loader 0.10.0", "0.10.0")]
+    [InlineData("0.12.0", "opensix-redirects.txt|OpenSix mod loader 0.11.2", "0.11.2")]
+    [InlineData("0.9.1", "another xinput1_4.dll", null)]
+    public void TheModLoaderIsToldByItsVersion(string file, string says, string? version)
+    {
+        var folder = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        MakePlugin(Path.Combine(folder, ModsFolder.RunnerPluginFile), file, says);
+        var mods = new ModsFolder(MakeGame()) { LoadedByRunner = true, RunnerFolder = folder };
+        Assert.Null(ModsFolder.RecordedLoader(mods.Root));
+        Assert.Equal(version, ModsFolder.LoaderVersionOf(Path.Combine(folder, ModsFolder.RunnerPluginFile))?.ToString());
+        Assert.Equal(version, mods.RunnerPluginVersion?.ToString());
+
+        Directory.CreateDirectory(Path.Combine(mods.Root, "opensix", "state"));
+        File.WriteAllText(Path.Combine(mods.Root, "opensix", "state", "loader.txt"), $"folder={folder}\n");
+        Assert.Equal(version, ModsFolder.RecordedLoader(mods.Root)?.ToString());
+    }
+
+    [Fact]
+    public void AnOlderPluginIsNotOfferedAsAnUpdate()
+    {
+        var runner = Directory.CreateTempSubdirectory("opensix-larp-").FullName;
+        var shipped = Directory.CreateTempSubdirectory("opensix-plugins-").FullName;
+        string installed = Path.Combine(runner, ModsFolder.RunnerPluginFile), plugin = Path.Combine(shipped, ModsFolder.RunnerPluginFile);
+        var mods = new ModsFolder(MakeGame()) { LoadedByRunner = true, RunnerFolder = runner };
+        bool IsOffered(string from, string fromLoader, string to, string toLoader)
+        {
+            MakePlugin(installed, from, "opensix-redirects.txt|OpenSix mod loader " + fromLoader);
+            MakePlugin(plugin, to, "opensix-redirects.txt|OpenSix mod loader " + toLoader);
+            return mods.IsRunnerPluginOutdated(plugin);
+        }
+
+        Assert.True(IsOffered("0.10.0", "0.10.0", "0.11.0", "0.11.0"));
+        Assert.True(IsOffered("0.10.0", "0.10.0", "0.11.0", "0.10.0"));
+        Assert.False(IsOffered("0.11.0", "0.10.0", "0.10.0", "0.10.0"));
+        Assert.False(IsOffered("0.10.0", "0.11.0", "0.11.0", "0.10.0"));
+        Assert.False(IsOffered("0.10.0", "0.10.0", "0.10.0", "0.10.0"));
+    }
+
+    // A small .dll with a file version, and what the plugin's own has in it: the parts are UTF-16 texts, after a space ASCII.
+    // (Written at once: a virus scanner that looks at a new .dll keeps Windows from changing the resources in it.)
+    static void MakePlugin(string path, string file, string says)
+    {
+        var parts = Version.Parse(file);
+        byte[] plugin = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "xunit.abstractions.dll"));
+        // (VS_FIXEDFILEINFO, by its signature.)
+        var version = plugin.AsSpan(plugin.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xBD, 0x04, 0xEF, 0xFE]));
+        BinaryPrimitives.WriteUInt32LittleEndian(version[8..], (uint)(parts.Major << 16 | parts.Minor));
+        BinaryPrimitives.WriteUInt32LittleEndian(version[12..], (uint)parts.Build << 16);
+        var output = new MemoryStream();
+        output.Write(plugin);
+        foreach (string part in says.Split('|'))
+            output.Write([.. new byte[-output.Length & 1], .. Encoding.Unicode.GetBytes(part + "\0")]);
+        if (says.Contains("PtFxAssetStore", StringComparison.Ordinal))
+            output.Write(Encoding.ASCII.GetBytes("PtFxAssetStore"));
+        File.WriteAllBytes(path, output.ToArray());
     }
 
     [Fact]

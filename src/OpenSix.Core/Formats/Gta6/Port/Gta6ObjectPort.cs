@@ -52,8 +52,11 @@ public static partial class Gta6ObjectPort
     // The stock props the addon objects are added next to: their metadata's chunk list has room for more, and the donor
     // is a plain drawable without extensions.
     const string Archive = "levels/americas/props/furniture/am_chairs", Donor = "mint_ferry_lounge_seating_01";
-    const string Props = "levels/americas/props/", Metadata = "_metadata", Levels = "levels.rpf";
-    const string Owner = "objects", ReplacementSuffix = "_o6", AddonSuffix = "_addon";
+    /// <summary>The game's archive that installed objects change.</summary>
+    public const string Levels = "levels.rpf";
+    const string Props = "levels/americas/props/", Metadata = "_metadata";
+    internal const string Owner = "objects";
+    const string ReplacementSuffix = "_o6", AddonSuffix = "_addon";
     const int NamesTried = 4;
     // The manifest section whose additions the plugin finds by name.
     const string NamedLookupSection = Gta6AssetAddons.Group;
@@ -117,12 +120,12 @@ public static partial class Gta6ObjectPort
         // Held for the whole run: every archive opened in it reads its names from here.
         var paths = Rpf9Names.Shared();
         bool installs = buildOnly == null && pack == null;
+        var log = new List<string>();
         if (installs)
         {
-            Gta6ModsLayout.Prepare(modsFolder);
-            Gta6ModsWriter.NeedRoom(gameFolder, modsFolder, Levels);
+            log.AddRange(Gta6ModsLayout.Prepare(modsFolder));
+            Gta6ModsArchive.Need(modsFolder, Levels);
         }
-        var log = new List<string>();
         var state = pack == null ? Load(modsFolder) : new();
         replaces = replaces?.ToLowerInvariant();
         name = name?.ToLowerInvariant() ?? (replaces == null ? null : replaces + ReplacementSuffix);
@@ -156,15 +159,13 @@ public static partial class Gta6ObjectPort
         {
             Gta6ObjectPack.Write(pack, built);
             GC.KeepAlive(paths);
-            return [.. log, Gta6ModsWriter.Plan(gameFolder, modsFolder, Levels)];
+            return log;
         }
         Directory.CreateDirectory(Path.Combine(buildOnly ?? modsFolder, Gta6ModsPaths.ObjectModels));
         foreach (var (addon, data) in built)
             File.WriteAllBytes(ModelFile(buildOnly ?? modsFolder, addon.Name), data);
         if (installs)
             log.AddRange(Rebuild(gameFolder, modsFolder, keys, state, places));
-        else
-            log.Add(Gta6ModsWriter.Plan(gameFolder, modsFolder, Levels));
         GC.KeepAlive(paths);
         return log;
     }
@@ -172,12 +173,12 @@ public static partial class Gta6ObjectPort
     /// <summary>Takes out the object <paramref name="name"/>, or every object of the mod file or folder of that name.</summary>
     public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var log = Gta6ModsLayout.Prepare(modsFolder);
         var state = Load(modsFolder);
         var gone = state.Objects.Where(o => new[] { o.Name, o.Replaces, o.Source }.Contains(name, StringComparer.OrdinalIgnoreCase)).ToList();
         if (gone.Count == 0)
             throw new InvalidOperationException($"{name} is not an installed addon object, nor a mod with any.");
-        return Uninstall(gone, state, gameFolder, modsFolder, keys);
+        return [.. log, .. Uninstall(gone, state, gameFolder, modsFolder, keys)];
     }
 
     static IReadOnlyList<string> Uninstall(List<Gta6ObjectAddon> gone, Gta6ObjectAddonState state, string gameFolder, string modsFolder, Rpf9Keys keys)
@@ -302,13 +303,13 @@ public static partial class Gta6ObjectPort
         return (addon, built.Data);
     }
 
-    // Adds every installed object to the mods copy of levels.rpf anew, and lists them for the menu.
+    // Adds every installed object to levels.rpf anew, and lists them for the menu.
     static List<string> Rebuild(string gameFolder, string modsFolder, Rpf9Keys keys, Gta6ObjectAddonState state,
         IReadOnlyList<(Gta6ObjectAddon Addon, string Archive)> places)
     {
         var log = new List<string>();
         var before = Load(modsFolder).Objects.Select(o => o.SpawnName).ToHashSet();
-        string levels = Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, Levels, log);
+        string levels = Gta6ModsArchive.Ready(gameFolder, modsFolder, Levels, keys);
         using (var rewind = Gta6ModsRewind.Begin(modsFolder, keys, levels, owner => owner == Owner))
         {
             var lines = new List<string>();
@@ -317,14 +318,17 @@ public static partial class Gta6ObjectPort
                 var (data, flags) = Describe(gameFolder, keys, added);
                 lines.Add(Gta6AddonParts.RedirectEntry(levels, keys, Archive + Metadata, FindMetadata, data, flags, Gta6AssetAddons.ArchetypeKind).Redirect.ToLine());
             }
+            byte[] ModelOf(Gta6ObjectAddon addon) => File.ReadAllBytes(ModelFile(modsFolder, addon.Name));
             Gta6AddonParts.EntryHost? host = null;
-            foreach (var (addon, archive) in places)
+            // New models are packed several at once, which nearly all of the time goes into; a stock object's new one is packed for its entry.
+            SharedWork.Run(() =>
             {
-                byte[] model = File.ReadAllBytes(ModelFile(modsFolder, addon.Name));
-                lines.Add(addon.Replaces == null
-                    ? (host ??= new(levels, keys, archive, FindTemplate)).Add(addon.Name, Gta6AddonParts.Chain(model, addon.Flags), addon.Flags, Gta6DrawableFile.DrawableKind).ToLine()
-                    : Gta6AddonParts.RedirectEntry(levels, keys, archive, a => FindModel(a, addon.Replaces), model, addon.Flags, Gta6DrawableFile.DrawableKind).Redirect.ToLine());
-            }
+                var packed = places.AsParallel().AsOrdered().Select(place => place.Addon.Replaces == null ? Gta6AddonParts.Chain(ModelOf(place.Addon), place.Addon.Flags) : default);
+                foreach (var ((addon, archive), chain) in places.Zip(packed))
+                    lines.Add(addon.Replaces == null
+                        ? (host ??= new(levels, keys, archive, FindTemplate)).Add(addon.Name, chain, addon.Flags, Gta6DrawableFile.DrawableKind).ToLine()
+                        : Gta6AddonParts.RedirectEntry(levels, keys, archive, a => FindModel(a, addon.Replaces), ModelOf(addon), addon.Flags, Gta6DrawableFile.DrawableKind).Redirect.ToLine());
+            });
             if (lines.Count > 0)
                 Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.AssetAddons, Owner, [new Rpf9ManifestSection(NamedLookupSection, lines)]);
             else

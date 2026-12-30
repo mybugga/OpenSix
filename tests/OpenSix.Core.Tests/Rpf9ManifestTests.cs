@@ -48,6 +48,22 @@ public class Rpf9ManifestTests
         Assert.Null(Rpf9Manifest.Find(mods, "peds"));
     }
 
+    // They tell the plugin where data lies, and can be redirects too (archives read at a second place).
+    [Fact]
+    public void LinesAfterTheHeadingAreThePluginsAlone()
+    {
+        string mods = MakeMods();
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.Peds, "peds", [new Rpf9ManifestSection("models", [Line("2")])]);
+        string path = Rpf9Manifest.Find(mods, "peds")!.Path;
+        File.AppendAllLines(path, ["# where the data above lies", "archive data.rpf 1000 1", "source pieces/a.bin 10", "data data.rpf 2000 10 pieces/a.bin 0", Line("3")]);
+
+        Assert.Equal([Line("2")], Rpf9Manifest.AllLines(mods));
+        Assert.Null(Rpf9Changes.Of(Rpf9Manifest.Read(mods)).In(0x1122334455667788)!.GetValueOrDefault(3).Owner);
+        Rpf9Manifest.RefreshData(mods);
+        Assert.Equal([Line("2")], Rpf9Manifest.AllLines(mods));
+        Assert.DoesNotContain(File.ReadAllLines(path), line => line == Line("3"));
+    }
+
     [Fact]
     public void MergeReplacesOnlyTheOwnersOwnLinesForAnEntry()
     {
@@ -68,7 +84,15 @@ public class Rpf9ManifestTests
     {
         string mods = MakeMods();
         Rpf9Manifest.Write(mods, Rpf9ManifestLayer.Vehicles, "vehicle:a", [new Rpf9ManifestSection("x", [Line("1"), Line("2")]), new Rpf9ManifestSection("y", [Line("3")])]);
-        Rpf9Manifest.ReplaceLines(mods, "vehicle:a", new Dictionary<string, string> { [Line("2")] = Line("9") });
+        Rpf9Manifest.Write(mods, Rpf9ManifestLayer.Dev, "dev:parts", [new Rpf9ManifestSection("z", [Line("2"), Line("4")])]);
+        Rpf9Manifest.ReplaceLines(mods, new Dictionary<string, Dictionary<string, string>>
+        {
+            ["vehicle:a"] = new() { [Line("2")] = Line("9") },
+            ["dev:parts"] = new() { [Line("4")] = Line("8") },
+            ["vehicle:gone"] = new() { [Line("1")] = Line("7") },
+        });
+        Assert.Equal([Line("2"), Line("8")], Rpf9Manifest.Find(mods, "dev:parts")!.Lines);
+        Assert.Equal(2, Rpf9Manifest.Read(mods).Count);
         var file = Rpf9Manifest.Find(mods, "vehicle:a")!;
         Assert.Equal([Line("1"), Line("9")], file.Sections[0].Lines);
         Assert.Equal([Line("3")], file.Sections[1].Lines);

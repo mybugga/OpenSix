@@ -211,7 +211,7 @@ Legend: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [x] ASI manager window (state detection, install/update/uninstall, "create mods folder" offer)
 - [x] GTA VI (larp) ASI loader: OpenSix's xinput1_4.dll beside larp.exe loads every `*.asi` in `<game>\asi` once larp
       has mapped the game image (`larp-image-*`), with or without a mods folder; log in larp's `logs\opensix-asi.log`.
-      Installing mods support for GTA VI makes the `asi` folder **(new)**
+      Installing the mod loader for GTA VI makes the `asi` folder **(new)**
 - [x] Package installer for `.oiv` packages, including formats 1.0 and 1.1 for GTA IV, EFLC and Max Payne 3,
       and formats 2.0–2.2 for GTA V. Legacy packages select a matching content section and use the game folder.
       The installer checks package sources before changing files and reports failures in its installation log. It restores
@@ -1094,15 +1094,14 @@ executable is found. Only the fingerprints are in the source. Tests read the key
       `sound-export`, `sound-replace`, `meta-export`, `script-export` and `anim-export`, and `ls` goes into nested
       archives. A path goes through the archive on disk and the archives nested in it (`C:\Game\data.rpf\models\
       weapons.rpf\w_me_baseballbat_01.zft`; `#<index>` and `0x<name hash>` name an entry too: `Gta6ArchivePath`).
-      Changes go to the file's copy in the mods folder, made first (`Gta6ModsWriter`): in place when the new contents
-      fit, else appended and redirected (`Gta6ModsEdits`), so the CLI's edits show in the app's list and the reverse. A
+      Changes go into the mods folder without a copy of the archive (`Gta6ModsArchive`, `Gta6ModsEdits`), so the CLI's
+      edits show in the app's list and the reverse. A
       resource of another size keeps its graphics section and grows its system one (the nine lightsaber models of a
       bat-and-baton mod, each 960 bytes longer, installed so), or takes `--flags`. Textures are read from PNG (written
       by `PngCodec`, without WPF), DDS or TGA and written as PNG or DDS; `--resize yes` scales an image of another size.
       Verified on the dump: nested listing and extraction, texture pack, dictionary and model texture listing, export
       and replacement (a 2048x2048 saber texture read back within 0.33 of 255 per channel), Opus sound listing and WAV
-      export, PSO, script and parameterized-motion exports, replacement in place and redirected, and restoring.
-      `sound-replace` uses the app's writer and the same write path, but was not run on the 28 GB `audio.rpf` copy.
+      export, PSO, script and parameterized-motion exports, replacement and restoring, a sound of `audio.rpf` too.
       XMA sounds can't be decoded without the app's decoder.
 
 ### GTA V console keys

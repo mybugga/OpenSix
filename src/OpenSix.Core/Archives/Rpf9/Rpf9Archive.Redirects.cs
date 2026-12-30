@@ -23,7 +23,7 @@ public sealed partial class Rpf9Archive
     {
         var table = DecryptedTable();
         if (FindColumn(table, JoaatColumnHash, sizeof(uint)) is not { } column
-            || DescribedColumnData(table, column.At, Header.EntryCount) is not long start)
+            || DescribedColumnData(table, column.At, Header.EntryCount, Header.ColumnCount) is not long start)
             return false;
         start += column.Offset;
         if (start < 0 || start + column.Count * 4L > table.Length)
@@ -97,23 +97,29 @@ public sealed partial class Rpf9Archive
         uint declared = Header.EntryCount;
         var described = FindColumn(table, FileColumnHash, RecordSize) ?? FindColumn(table, ResourceColumnHash, ResourceRecordSize)
             ?? throw new InvalidDataException($"{Name} has no record columns.");
-        if (DescribedColumnData(table, described.At, declared) is not { } columnData)
+        if (DescribedColumnData(table, described.At, declared, Header.ColumnCount) is not { } columnData)
             throw new InvalidDataException($"{Name} has no index list.");
-        int first = described.At;
-        while (first >= 24 && IsDescription(table, first - 24, declared))
-            first -= 24;
+        var (first, end) = Descriptions(table, described.At, declared, Header.ColumnCount);
         int fileCount = Entries.Count(e => !e.IsResource && e.RecordAt >= 0);
-        for (int at = first; IsDescription(table, at, declared); at += 24)
+        for (int at = first; at < end; at += 24)
         {
-            if ((BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(at + 18)) & 1) != 0)
+            if (!IsKeptInTable(table, at))
                 continue;
             ulong id = BinaryPrimitives.ReadUInt64LittleEndian(table.AsSpan(at));
             if (only is { } wanted && id != wanted)
                 continue;
             int rowSize = BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(at + 16));
             var column = new Column(BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(at + 8)), BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(at + 12)), at);
-            yield return (id, rowSize, EntryRows(table, declared, columnData, column, rowSize, Entries.Count, fileCount) ?? []);
+            yield return (id, rowSize, EntryRows(table, declared, Header.ColumnCount, columnData, column, rowSize, Entries.Count, fileCount) ?? []);
         }
+    }
+
+    /// <summary>The redirect that has the game read an entry where the table itself has it.</summary>
+    internal Rpf9Redirect RedirectTo(Rpf9Entry entry)
+    {
+        var place = TablePlace(entry);
+        byte[] record = DecryptedTable().AsSpan(place.RecordAt, entry.IsResource ? ResourceRecordSize : RecordSize).ToArray();
+        return new(Header.ArchiveId, place.RecordAt, place.ChunkRowAt, record, place.Row.Length > 7 ? place.Row[7] : (byte)0, place.Items);
     }
 
     /// <summary>Where <paramref name="entry"/>'s record and chunk list are in the table.</summary>
@@ -127,10 +133,10 @@ public sealed partial class Rpf9Archive
         var resourceColumn = FindColumn(table, ResourceColumnHash, ResourceRecordSize);
         var described = fileColumn ?? resourceColumn ?? throw new InvalidDataException($"{Name} has no record columns.");
         int fileCount = Entries.Count(e => !e.IsResource && e.RecordAt >= 0);
-        if (DescribedColumnData(table, described.At, declared) is not { } columnData
+        if (DescribedColumnData(table, described.At, declared, Header.ColumnCount) is not { } columnData
             || FindColumn(table, ChunkColumnHash, 8) is not { } chunks)
             return new Rpf9TablePlace(entry.RecordAt, -1, [], []);
-        var rows = EntryRows(table, declared, columnData, chunks, 8, Entries.Count, fileCount) ?? [];
+        var rows = EntryRows(table, declared, Header.ColumnCount, columnData, chunks, 8, Entries.Count, fileCount) ?? [];
         int match = rows.FindIndex(row => row.Index == entry.Index);
         long rowAt = match >= 0 ? rows[match].RowAt : -1;
         if (rowAt < 0)

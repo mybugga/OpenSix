@@ -18,7 +18,7 @@ does anything, and the closest one it has is named.
 
 The porters (`port-auto`, `port`, `vehicle-port`, `weapon-port`, `clothing-port`, `object-port`) install what they make. With
 `--pack-only` they just make the pack, a file to share or to put into a mod package, and change neither the game nor the mods
-folder. Packs of weapons and objects leave out what is GTA V's own: gunshots, and the parts and textures a mod leaves to GTA V. A gunshot you give yourself (`weapon-port --shot`) goes in. `--dry-run` (or `--dry`) says what would come out and which of the game's files would be copied, and changes neither as
+folder. Packs of weapons and objects leave out what is GTA V's own: gunshots, and the parts and textures a mod leaves to GTA V. A gunshot you give yourself (`weapon-port --shot`) goes in. `--dry-run` (or `--dry`) says what would come out and whether the [mod loader](mods.md#install-the-mod-loader) is new enough for it, and changes neither as
 well. `port-auto` then only prints the settings; the others port to find out, which takes as long as usual. `--install`, which some of them needed before, is still taken and changes nothing.
 
 ## Common tasks
@@ -55,6 +55,60 @@ opensix gta6 anim-help
 # Check Blender and its add-ons for the porters
 opensix gta6 blender-check
 ```
+
+## GTA VI's mod loader
+
+`opensix gta6 mods-loader` says which [mod loader](mods.md#install-the-mod-loader) is installed and which one this OpenSix has;
+`--update` installs or updates it (close the game first). The first time, `--runner <folder>` says where `larp.exe` or `vodka.exe` is.
+Commands that need a newer one stop before they change anything and say so.
+
+## Change GTA VI's files
+
+These do what [Edit mode](mods.md#change-a-file-yourself) does in the app, and the two know each other's changes. A path goes
+through the archives, nested ones too:
+
+```powershell
+# See what is there, and take a file out
+opensix gta6 ls "<game>\data.rpf\models\weapons.rpf"
+opensix gta6 extract "<game>\data.rpf\models\weapons.rpf\w_me_baseballbat_01.zft" bat.zft
+
+# Replace it. Only the new file is saved, in the "mods" folder; the game's archive stays as it is
+opensix gta6 mods-replace "<game>\data.rpf\models\weapons.rpf\w_me_baseballbat_01.zft" my_bat.zft
+
+# The same for a texture and a sound
+opensix gta6 texture-replace "<game>\data\ttdb\ui\platform.ttpf" 0xA55E8BE9366FB118 logo.png
+opensix gta6 sound-replace "<path of a sound bank>.awc" 0x1A2B3C4D shot.wav
+
+# What you changed, and taking it back
+opensix gta6 mods-edits
+opensix gta6 mods-restore "<game>\data.rpf\models\weapons.rpf\w_me_baseballbat_01.zft"
+
+# After an update of the game: put your changes in again
+opensix gta6 mods-reapply
+```
+
+A path in the "mods" folder (`<game>\mods\data.rpf\...`) is the same file as the game loads it, with what mods and you changed.
+A model or another resource of a different size keeps its graphics part and grows its other one; `--flags <hex>` gives its page flags
+instead.
+Of a file that the update changed too, `mods-reapply` keeps the game's new one unless you add `--anyway`; `mods-restore waiting` drops
+the changes that wait.
+
+`opensix gta6 mods-convert` does without the [Legacy copies](mods.md#legacy-mods-folders) in the "mods" folder: `--dry-run` lists them, and once you
+have tried the game, `--delete-old` deletes them and `--back` goes back to them.
+
+## Mod packages
+
+```powershell
+opensix gta6 package-info saber.o6mod
+opensix gta6 package-install saber.o6mod --update-loader
+opensix gta6 package-list
+opensix gta6 package-uninstall "Lightsaber"
+opensix gta6 package-build .\saber\package.json saber.o6mod
+```
+
+`package-info` says what a package holds and which mod loader it needs. `package-install` stops when yours is older, unless
+`--update-loader` lets it update the loader first (with `--runner <folder>` when OpenSix doesn't know where larp is). It asks before it
+installs; `--yes` skips that.
 
 ## Scene Builder
 
@@ -168,10 +222,9 @@ says so. When none is free, the port stops and asks you to uninstall one.
 In the mod shops, a ported vehicle keeps paint, wheels, engine and the like. The parts, liveries and off-road kits of the GTA VI
 vehicle it is made from aren't offered, as they don't fit it. Painting has been tried in the game on one pickup.
 
-Ported vehicles can't be registered as your own at a Pay 'n' Spray unless the mods folder has a
-copy of the story pack (`pack\story000\story000.rpf`, 19 GB), where the shops' items are. An installed addon weapon brings it
-along. Without one, run `opensix gta6 vehicle-shops` once: it makes the copy and adds the vehicles installed. Those installed
-later are added by themselves. Registering costs what it does for the GTA VI vehicle yours is made from. It has been tried in the
+Ported vehicles can be registered as your own at a Pay 'n' Spray. Those installed with OpenSix 0.9.1 or older can when
+an addon weapon is installed too; otherwise run `opensix gta6 vehicle-shops` once.
+Registering costs what it does for the GTA VI vehicle yours is made from. It has been tried in the
 game on one pickup: it stayed registered after saving and loading and after starting the game again, and the mod shops only take
 registered vehicles. The game says itself that unowned vehicles are lost when you load a save, so register one you want to keep.
 If you uninstall a vehicle you have registered, your save still loads, but the vehicle is gone from it and the
@@ -188,8 +241,7 @@ reloaded like the GTA VI weapon it is made from: the one of its kind most like i
 (a magazine or not) and fired. It keeps that one when it is ported again; `--donor WEAPON_...` picks another. Give one in game with the console: `weapon weapon_pistol44`. A gun from the console or a menu, or one an enemy dropped, counts as unowned, and the game drops unowned guns when you load a save, its own too; just give it again. The game says you can stow a few unowned long guns in the trunk of your personal vehicle to keep them; that hasn't been tried with ported guns. You carry two sidearms and two long guns at most, and small SMGs count as sidearms. If a new gun doesn't show up, drop one of the same kind first: hold Tab, point at it in the weapon wheel and hold R. `weapon-list` lists them and
 `weapon-uninstall <WEAPON_...>` takes one out; `weapon-install <file.o6weapon>` installs a pack made with `--pack-only`, which
 goes on the GTA VI weapon it was made from or, when that has no room left, not at all. A replace mod (models only, for a weapon GTA V already has)
-needs your GTA V: it comes over as the GTA V weapon it is for, with that weapon's name, damage and sound. Close the game first. The first install copies the story pack
-(`pack\story000\story000.rpf`, 19 GB) into the mods folder, as the item catalog lives there.
+needs your GTA V: it comes over as the GTA V weapon it is for, with that weapon's name, damage and sound. Close the game first.
 
 How far its shots scatter follows the mod too, as far as GTA VI's own guns of the kind go. That is only checked in the files: it
 should show in fast aimed fire alone, which wasn't measured in game.

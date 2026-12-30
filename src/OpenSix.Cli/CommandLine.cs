@@ -5,9 +5,9 @@
 static partial class CommandLine
 {
     // Options without a value.
-    static readonly HashSet<string> Flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "full-check", "female", "install", "in-place",
+    static readonly HashSet<string> Flags = ["deep", "ytd", "adjacent", "protect-mesh", "dry-run", "female", "install", "in-place",
         "keep-rest-frames", "footsteps", "stiff", "movable", "colours", "yes", "keep-skin", "donor-masks", "no-donor-masks", "pack-only", "reset", "keep",
-        "thrown", "falls", "cycle", "walking", "with-parts", "help"];
+        "thrown", "falls", "cycle", "walking", "with-parts", "back", "delete-old", "update", "update-loader", "help"];
 
     // Taken by every command of a group, whether it needs them or not.
     static readonly string[] Everywhere = ["keys", "help"], Gta6Everywhere = [.. Everywhere, "game", "mods", "blender"];

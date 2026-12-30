@@ -20,6 +20,9 @@ namespace OpenSix.Core.Archives.Rpf9;
 /// <param name="Items">The chunk items (see <see cref="ChunkItem"/>), 8 bytes each.</param>
 public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt, byte[] Record, byte RowKind, byte[] Items)
 {
+    /// <summary>How far a resource's record reaches from the start of the archive it is in: 64 GB.</summary>
+    internal const long ResourceReach = 1L << 36;
+
     /// <summary>
     /// A chunk item: one zlib stream of an entry as the game requests it: u32 inflated size / 16, the stored size / 16
     /// rounded up in 24 bits (u16 then a byte; the game's own multi-megabyte streams use the high byte), and 0xC0 | the
@@ -49,6 +52,39 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
         return BitConverter.GetBytes(value);
     }
 
+    /// <summary>A file's chunks from its items (<see cref="FileChunkItem"/>): where each starts in the entry's stored data, and its sizes.</summary>
+    internal static IEnumerable<(long Start, int Stored, int Inflated, bool IsCompressed)> FileChunks(byte[] items)
+    {
+        for (int at = 0; at + 8 <= items.Length; at += 8)
+        {
+            ulong item = BinaryPrimitives.ReadUInt64LittleEndian(items.AsSpan(at));
+            int Size(int shift) => (int)(-(long)(item >> shift) & 0xFFFF) is > 0 and var size ? size : 0x10000;
+            yield return ((long)(item >> 32 & 0xFFF_FFFF) * 16, Size(16), Size(0), (item >> 60 & 3) != 0);
+        }
+    }
+
+    /// <summary>
+    /// Points an entry's record at data <paramref name="offset"/> bytes (a multiple of 16) from the start of the entry's
+    /// archive: a resource's 32-bit offset at +12, or a file's 40 bits at the start, both in 16-byte units.
+    /// </summary>
+    internal static void SetOffset(byte[] record, long offset)
+    {
+        if (offset < 0 || offset % 16 != 0)
+            throw new ArgumentException("Archive data starts on a 16-byte boundary.", nameof(offset));
+        if (offset >= ReachOf(record))
+            throw new OverflowException("The data lies further from the start of its archive than the entry's record reaches.");
+        if (record.Length == Rpf9Archive.ResourceRecordSize)
+            BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), (uint)(offset / 16));
+        else
+        {
+            ulong location = BinaryPrimitives.ReadUInt64LittleEndian(record);
+            BinaryPrimitives.WriteUInt64LittleEndian(record, (location & ~0xFF_FFFF_FFFFUL) | (ulong)(offset / 16));
+        }
+    }
+
+    /// <summary>How far a record reaches from the start of the archive it is in.</summary>
+    internal static long ReachOf(byte[] record) => record.Length == Rpf9Archive.ResourceRecordSize ? ResourceReach : 1L << 44;
+
     public string ToLine() => string.Create(CultureInfo.InvariantCulture,
         $"redirect {ArchiveId:X16} {RecordAt:X} {(ChunkRowAt < 0 ? "-" : ChunkRowAt.ToString("X", CultureInfo.InvariantCulture))} " +
         $"{Convert.ToHexString(Record)} {RowKind:X2} {(Items.Length == 0 ? "-" : Convert.ToHexString(Items))}");
@@ -68,7 +104,7 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
     /// <summary>Where an archive file's data ends (its trailer starts).</summary>
     public static long DataEnd(string path)
     {
-        using var file = File.OpenRead(path);
+        using var file = Rpf9Overlay.OpenRead(path);
         var head = new byte[Rpf9Header.Size];
         file.ReadExactly(head);
         return file.Length - Rpf9Header.Parse(head).TrailerSize;
@@ -99,9 +135,17 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
 
     /// <summary>
     /// Appends <paramref name="blob"/> to the archive file at <paramref name="path"/> (4 KB aligned, before the trailer,
-    /// which moves to the new end) and gives its offset in the file.
+    /// which moves to the new end), points <paramref name="record"/> at it and gives its offset in the file. The record is an
+    /// entry's of the archive that starts at <paramref name="start"/> of the file: 0 for the file's own.
     /// </summary>
-    public static long Append(string path, ReadOnlySpan<byte> blob)
+    public static long Append(string path, ReadOnlySpan<byte> blob, byte[] record, long start)
+    {
+        long at = Rpf9Overlay.IsDirect(path) ? Rpf9Overlay.Append(path, blob, start, ReachOf(record)) : AppendToFile(path, blob, start, ReachOf(record));
+        SetOffset(record, at - start);
+        return at;
+    }
+
+    static long AppendToFile(string path, ReadOnlySpan<byte> blob, long start, long reach)
     {
         using var file = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
         var head = new byte[Rpf9Header.Size];
@@ -112,6 +156,9 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
         file.Position = dataEnd;
         file.ReadExactly(trailer);
         long at = (dataEnd + 0xFFF) & ~0xFFFL;
+        if (at - start >= reach)
+            throw new NotSupportedException($"{Path.GetFileName(path)} in the mods folder is a Legacy copy. New data goes to its end, more than 64 GB after the archive this file is in, " +
+                "where the game can't find it. Convert the Legacy mods folder first.");
         file.Position = dataEnd;
         file.Write(new byte[at - dataEnd]);
         file.Write(blob);
@@ -155,8 +202,7 @@ public sealed record Rpf9Redirect(ulong ArchiveId, int RecordAt, int ChunkRowAt,
             blob = top.ReadStored(nestedStart + offsetUnits * 16, checked((int)(storedUnits * 16)));
             redirect = new Rpf9Redirect(archive.Header.ArchiveId, toPlace.RecordAt, toPlace.ChunkRowAt, record, fromPlace.Row[7], fromPlace.Items);
         }
-        long at = Append(packsPath, blob);
-        BinaryPrimitives.WriteUInt32LittleEndian(redirect.Record.AsSpan(12), checked((uint)((at - nestedStart) / 16)));
+        Append(packsPath, blob, redirect.Record, nestedStart);
         return redirect;
     }
 }

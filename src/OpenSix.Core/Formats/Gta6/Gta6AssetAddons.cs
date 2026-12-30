@@ -13,7 +13,6 @@ public static class Gta6AssetAddons
     /// <summary>The staged additions' manifest owner; its section name also turns on the plugin's named lookup.</summary>
     public const string Group = "asset-addons";
     const ulong FileColumn = Rpf9Addition.FileColumn;
-    const ulong FileOffsetMask = 0xFF_FFFF_FFFF;
     internal const uint ArchetypeKind = 74;
     static readonly JsonSerializerOptions Json = new()
     {
@@ -442,22 +441,10 @@ public static class Gta6AssetAddons
                 File.Copy(Path.Combine(game, group.Key), path);
                 foreach (var entry in group)
                 {
-                    ulong units = checked((ulong)((Rpf9Redirect.Append(path, entry.Payload) - entry.ArchiveOffset) / 16));
-                    if (entry.Kind.HasValue)
-                        BinaryPrimitives.WriteUInt32LittleEndian(entry.Rows[Rpf9Addition.ResourceColumn].AsSpan(12), checked((uint)units));
-                    else
-                    {
-                        var file = entry.Rows[FileColumn];
-                        if (units > FileOffsetMask)
-                            throw new InvalidDataException($"'{entry.Name}' exceeds the range of an RPF9 file offset.");
-                        ulong location = BinaryPrimitives.ReadUInt64LittleEndian(file);
-                        BinaryPrimitives.WriteUInt64LittleEndian(file, (location & ~FileOffsetMask) | units);
-                    }
+                    byte[] record = entry.Rows[entry.Kind.HasValue ? Rpf9Addition.ResourceColumn : FileColumn];
+                    Rpf9Redirect.Append(path, entry.Payload, record, entry.ArchiveOffset);
                     if (entry.Replaces is { } place)
-                    {
-                        byte[] record = entry.Rows[entry.Kind.HasValue ? Rpf9Addition.ResourceColumn : FileColumn];
                         redirects.Add(new(entry.ArchiveId, place.RecordAt, place.ChunkRowAt, record, entry.RowKind, entry.Items));
-                    }
                     else
                         additions.Add(new(entry.ArchiveId, entry.RowKind, entry.Items, entry.Rows.Select(row => (row.Key, row.Value)).ToArray()));
                 }

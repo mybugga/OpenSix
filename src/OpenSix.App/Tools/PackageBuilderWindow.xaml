@@ -43,7 +43,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
-                            <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                            <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
                         </Grid.RowDefinitions>
                         <TextBlock Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.Name}"/>
                         <TextBox x:Name="NameBox" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center"
@@ -63,6 +63,12 @@
                         <TextBlock Grid.Row="5" Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.Id}"/>
                         <TextBox x:Name="IdBox" Grid.Row="5" Grid.Column="1" Style="{StaticResource Field}" VerticalContentAlignment="Center" IsReadOnly="True"
                                  ToolTip="{DynamicResource Ui.PackageBuilder.IdHint}"/>
+                        <TextBlock Grid.Row="6" Style="{StaticResource FieldLabel}" Text="{DynamicResource Ui.PackageBuilder.Field.ModLoader}"/>
+                        <DockPanel Grid.Row="6" Grid.Column="1">
+                            <TextBox x:Name="LoaderBox" Style="{StaticResource Field}" Width="70" VerticalContentAlignment="Center"
+                                     ToolTip="{DynamicResource Ui.PackageBuilder.LoaderHint}" LostKeyboardFocus="Loader_LostFocus"/>
+                            <TextBlock x:Name="LoaderReason" Style="{StaticResource Hint}" Margin="8,6,0,0" VerticalAlignment="Center"/>
+                        </DockPanel>
                     </Grid>
                     <StackPanel Grid.Column="1" Margin="16,6,0,0" Width="140">
                         <Border Width="128" Height="128" BorderThickness="1" BorderBrush="{DynamicResource AppBorderBrush}" Background="{DynamicResource PaneBrush}">

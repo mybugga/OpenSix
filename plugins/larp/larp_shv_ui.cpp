@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "larp_asi.h"
+#include "larp_input.h"
 #include "larp_overlay.h"
 
 namespace
@@ -64,6 +65,7 @@ std::vector<Command>* g_commands;
 int g_icons = -1;
 bool g_toggleWasDown, g_acceptWasDown, g_backWasDown, g_tabPrevWasDown, g_tabNextWasDown, g_mouseWasDown;
 Repeat g_up, g_down, g_left, g_right;
+KeyListener g_menuKeys;
 POINT g_lastCursor;
 bool g_pointer;
 float g_mouseX, g_mouseY;
@@ -316,9 +318,11 @@ std::vector<uint8_t> BakeIcons(int& width, int& height)
     return coverage;
 }
 
-bool KeyDown(int vk)
+// Down now, or pressed since the last frame and let go again.
+bool KeyHit(int vk)
 {
-    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+    KeyLook key = g_menuKeys.Look(vk);
+    return key.down || key.pressed;
 }
 
 bool Pressed(bool down, bool& wasDown)
@@ -342,13 +346,6 @@ bool Repeated(bool down, Repeat& repeat, ULONGLONG now)
         return true;
     }
     return false;
-}
-
-bool GameFocused()
-{
-    DWORD process = 0;
-    HWND focus = GetForegroundWindow();
-    return focus && GetWindowThreadProcessId(focus, &process) && process == GetCurrentProcessId();
 }
 
 LRESULT CALLBACK WheelHook(int code, WPARAM message, LPARAM data)
@@ -405,9 +402,12 @@ void PollInput(NodInput& input)
     if (!GameFocused())
         return;
     uint32_t custom = g_toggleVk;
-    input.toggleMenu = Pressed(KeyDown(VK_INSERT) || KeyDown(VK_MULTIPLY) || (custom && KeyDown(static_cast<int>(custom))), g_toggleWasDown);
+    input.toggleMenu = Pressed(KeyHit(VK_INSERT) || KeyHit(VK_MULTIPLY) || (custom && KeyHit(static_cast<int>(custom))), g_toggleWasDown);
     if (!g_menuMode && !input.toggleMenu)
+    {
+        g_menuKeys.Forget();
         return;
+    }
     POINT cursor = {};
     RECT client = {};
     HWND window = GameWindow();
@@ -420,23 +420,23 @@ void PollInput(NodInput& input)
         g_mouseX = input.mouseX = cursor.x * (input.screenW / width);
         g_mouseY = input.mouseY = cursor.y * (input.screenH / height);
     }
-    bool mouse = KeyDown(VK_LBUTTON);
+    bool mouse = KeyHit(VK_LBUTTON);
     input.mousePressed = mouse && !g_mouseWasDown;
     input.mouseReleased = !mouse && g_mouseWasDown;
     input.mouseDown = mouse;
     g_mouseWasDown = mouse;
     input.hasPointer = g_pointer;
-    input.mouseWheel = g_wheel.exchange(0) / 120.0f + (KeyDown(VK_PRIOR) ? 0.35f : 0) - (KeyDown(VK_NEXT) ? 0.35f : 0);
+    input.mouseWheel = g_wheel.exchange(0) / 120.0f + (KeyHit(VK_PRIOR) ? 0.35f : 0) - (KeyHit(VK_NEXT) ? 0.35f : 0);
     ULONGLONG tick = GetTickCount64();
-    bool shift = KeyDown(VK_SHIFT), tab = KeyDown(VK_TAB);
-    input.navUp = Repeated(KeyDown(VK_UP) || KeyDown(VK_NUMPAD8), g_up, tick);
-    input.navDown = Repeated(KeyDown(VK_DOWN) || KeyDown(VK_NUMPAD2), g_down, tick);
-    input.navLeft = Repeated(KeyDown(VK_LEFT) || KeyDown(VK_NUMPAD4), g_left, tick);
-    input.navRight = Repeated(KeyDown(VK_RIGHT) || KeyDown(VK_NUMPAD6), g_right, tick);
-    input.navAccept = Pressed(KeyDown(VK_RETURN) || KeyDown(VK_SPACE) || KeyDown(VK_NUMPAD5), g_acceptWasDown);
-    input.navBack = Pressed(KeyDown(VK_BACK) || KeyDown(VK_ESCAPE) || KeyDown(VK_NUMPAD0), g_backWasDown);
-    input.tabPrev = Pressed((shift && tab) || KeyDown(VK_NUMPAD7), g_tabPrevWasDown);
-    input.tabNext = Pressed((!shift && tab) || KeyDown(VK_NUMPAD9), g_tabNextWasDown);
+    bool shift = KeyDown(VK_SHIFT), tab = KeyHit(VK_TAB);
+    input.navUp = Repeated(KeyHit(VK_UP) || KeyHit(VK_NUMPAD8), g_up, tick);
+    input.navDown = Repeated(KeyHit(VK_DOWN) || KeyHit(VK_NUMPAD2), g_down, tick);
+    input.navLeft = Repeated(KeyHit(VK_LEFT) || KeyHit(VK_NUMPAD4), g_left, tick);
+    input.navRight = Repeated(KeyHit(VK_RIGHT) || KeyHit(VK_NUMPAD6), g_right, tick);
+    input.navAccept = Pressed(KeyHit(VK_RETURN) || KeyHit(VK_SPACE) || KeyHit(VK_NUMPAD5), g_acceptWasDown);
+    input.navBack = Pressed(KeyHit(VK_BACK) || KeyHit(VK_ESCAPE) || KeyHit(VK_NUMPAD0), g_backWasDown);
+    input.tabPrev = Pressed((shift && tab) || KeyHit(VK_NUMPAD7), g_tabPrevWasDown);
+    input.tabNext = Pressed((!shift && tab) || KeyHit(VK_NUMPAD9), g_tabNextWasDown);
     input.navFast = shift;
     if (g_menuMode == 1)
         ClipCursor(nullptr);

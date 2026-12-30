@@ -27,7 +27,8 @@ public partial class TextureViewerWindow : Window
     ];
     static readonly string[] CubeFaces = ["+X", "−X", "+Y", "−Y", "+Z", "−Z"];
 
-    public sealed record TextureItem(Texture Texture)
+    /// <param name="IsChanged">Whether the game's own texture is another one.</param>
+    public sealed record TextureItem(Texture Texture, bool IsChanged = false)
     {
         public string Name => Texture.Name;
         public string SizeText => Texture.IsVolume ? $"{Texture.Width}x{Texture.Height}x{Texture.VolumeDepth}"
@@ -65,13 +66,14 @@ public partial class TextureViewerWindow : Window
     /// <param name="replaceInGame">
     /// With <paramref name="readOnlyGame"/>: the viewer offers Replace only, and a texture is written at once by this (the
     /// texture and the chosen image file), which gives the texture to show in its place, or null when nothing was written
-    /// (it tells the user why itself). For GTA VI, whose files are changed only as copies in the "mods" folder.
+    /// (it tells the user why itself). For GTA VI, whose changed files are kept in the "mods" folder.
     /// </param>
+    /// <param name="original">The game's own textures, to show beside those that were changed.</param>
     public TextureViewerWindow(string fileName, TextureDictionary dictionary, Func<byte[], string?>? saveBack, AppSettings settings,
         string? readOnlyGame = null, IReadOnlyList<string>? issues = null, Func<byte[]>? serialize = null,
         IReadOnlyList<TextureFormat>? editorFormats = null, Action<Texture>? validateTexture = null,
         Func<Texture, bool>? canReplaceEmbedded = null, bool embeddedTextures = false, bool allowLegacyDdsVolumesAndCubemaps = false,
-        Func<Texture, string, Task<Texture?>>? replaceInGame = null)
+        Func<Texture, string, Task<Texture?>>? replaceInGame = null, TextureDictionary? original = null)
     {
         this.readOnlyGame = readOnlyGame;
         this.replaceInGame = replaceInGame;
@@ -86,6 +88,8 @@ public partial class TextureViewerWindow : Window
         };
         this.fileName = fileName;
         this.dictionary = dictionary;
+        foreach (var texture in original?.Textures ?? [])
+            originals.TryAdd(texture.Name, texture);
         this.saveBack = saveBack;
         this.settings = settings;
         this.serialize = serialize ?? dictionary.Save;
@@ -117,7 +121,7 @@ public partial class TextureViewerWindow : Window
                 TextureActions.Visibility = Visibility.Visible;
                 foreach (var control in new UIElement[] { PropertiesButton, RenameButton, RemoveButton })
                     control.Visibility = Visibility.Collapsed;
-                ReplaceButton.ToolTip = "Replace this texture with an image of the same size (written to the copy in the \"mods\" folder).";
+                ReplaceButton.ToolTip = "Replace this texture with an image of the same size (kept in the \"mods\" folder).";
             }
         }
         else if (canReplaceEmbedded != null)
@@ -135,7 +139,7 @@ public partial class TextureViewerWindow : Window
 
     void Reload(string? select = null)
     {
-        var items = dictionary.Textures.OrderBy(t => t.Name, NaturalNameComparer.Instance).Select(t => new TextureItem(t)).ToList();
+        var items = dictionary.Textures.OrderBy(t => t.Name, NaturalNameComparer.Instance).Select(t => new TextureItem(t, OriginalOf(t) != null)).ToList();
         var view = CollectionViewSource.GetDefaultView(items);
         view.Filter = TextureMatchesFilter;
         TextureList.ItemsSource = view;
@@ -227,6 +231,7 @@ public partial class TextureViewerWindow : Window
         if (Current == null || MipLevel.SelectedItem is not int level)
             return;
         var t = Current.Texture;
+        ShowOriginal(ShowThumbnails ? null : OriginalOf(t));
         int w = Math.Max(1, t.Width >> level), h = Math.Max(1, t.Height >> level);
         // The preview header and the texture count already describe the selection, as in OpenIV; the status line
         // only reports what they cannot show.
@@ -242,11 +247,7 @@ public partial class TextureViewerWindow : Window
         }
         try
         {
-            var pixels = BcDecoder.DecodeToBgra(t, level, SelectedSurface);
-            if (ShowAlpha.IsChecked != true)
-                for (int i = 3; i < pixels.Length; i += 4)
-                    pixels[i] = 255;
-            shown = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, w * 4);
+            shown = Picture(t, level, SelectedSurface);
             Preview.Source = shown;
             Status.Content = details;
         }
@@ -262,6 +263,7 @@ public partial class TextureViewerWindow : Window
     {
         shown = null;
         Preview.Source = null;
+        ShowOriginal(null);
         SetPreviewChoices(null);
         Status.Content = (dictionary.Textures.Count == 0 ? "This dictionary has no displayable textures."
             : TextureList.Items.Count == 0 ? "No matching textures." : $"{TextureList.Items.Count:N0} textures shown") + TextureIssues();

@@ -183,6 +183,16 @@ public class Gta6ParticleAddonTests : IDisposable
         SameFile(Path.Combine(Gta6GameFactAttribute.Folder, "data.rpf"), data, stock);
         Assert.Equal(before, File.ReadAllText(catalog));
         Assert.ThrowsAny<ArgumentException>(() => Gta6ParticleInstaller.Uninstall(mods, GameKeys.Value, "other_fx"));
+
+        // Two at once, with one between them that stays.
+        foreach (string name in new[] { "my_first", "my_second", "my_third" })
+            Gta6ParticleInstaller.Install(mods, GameKeys.Value, Build(dictionary: name, name: name), name);
+        Assert.Contains("other_fx", Assert.ThrowsAny<ArgumentException>(() => Gta6ParticleInstaller.Uninstall(mods, GameKeys.Value, ["my_first", "other_fx"])).Message);
+        Gta6ParticleInstaller.Uninstall(mods, GameKeys.Value, ["my_third", "my_first"]);
+        var staying = Build(dictionary: "my_second", name: "my_second");
+        Assert.Equal(["other_fx", "my_second"], Gta6ParticleInstaller.List(mods).Select(effect => effect.Dictionary));
+        Assert.Equal(Gta6AddonParts.Chain(staying.Data, staying.Flags).Chain, Stored(data, Assert.Single(Rpf9Manifest.Read(mods)).Lines.Single()));
+        Assert.Empty(Gta6ModsRewind.Validate(mods, GameKeys.Value, [data]));
     }
 
     // One file to share: written, written again (the same mod, so it replaces the installed one), and read back to install.

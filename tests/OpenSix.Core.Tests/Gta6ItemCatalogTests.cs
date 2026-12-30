@@ -122,15 +122,16 @@ public class Gta6ItemCatalogTests
             File.WriteAllBytes(story, Rpf9ArchiveTests.BuildArchive(6, 0xB2B2B2B2B2B2B2B2, new Rpf9ArchiveTests.Payload(nested, nested.Length, 0, Path.ChangeExtension(Gta6ItemCatalog.NestedPath, null))));
             byte[] untouched = File.ReadAllBytes(story);
 
-            // Nothing installed: no copy of the story pack is made.
+            // Nothing installed: the story pack isn't touched.
             Gta6ItemInstaller.Rebuild(game, mods, keys);
-            Assert.False(File.Exists(copy));
+            Assert.False(Rpf9Overlay.Exists(copy));
 
             var weapons = Weapons();
             byte[] weaponsOnly = Gta6ItemCatalog.AddItems(Stock.Value, weapons);
             Gta6ItemInstaller.Rebuild(game, mods, keys, weapons);
             Assert.Equal(weaponsOnly, Installed());
-            long length = new FileInfo(copy).Length;
+            Assert.False(File.Exists(copy));
+            long length = Rpf9Overlay.LengthOf(copy);
 
             // The catalog under the weapon installer's name, as before the vehicles had items: taken over, not kept beside.
             string line = Rpf9Manifest.Find(mods, Gta6ItemInstaller.Owner)!.Lines.Single();
@@ -142,16 +143,16 @@ public class Gta6ItemCatalogTests
             // The vehicle gone again: the weapons' as they were, in as much room.
             Gta6ItemInstaller.Rebuild(game, mods, keys, weapons);
             Assert.Equal(weaponsOnly, Installed());
-            Assert.Equal(length, new FileInfo(copy).Length);
+            Assert.Equal(length, Rpf9Overlay.LengthOf(copy));
 
             // An older OpenSix wrote the weapons' catalog again, its data behind the shared one's: both go, one is left.
             Rpf9Manifest.Write(mods, Rpf9ManifestLayer.Weapons, "weapon:catalog",
-                [Gta6AddonParts.RedirectDeflatedFile(copy, keys, Gta6ItemCatalog.NestedPath, Gta6ItemCatalog.FilePath, Stock.Value).Redirect]);
+                [Gta6AddonParts.RedirectNestedFile(copy, keys, Gta6ItemCatalog.NestedPath, Gta6ItemCatalog.FilePath, Stock.Value).Redirect]);
             Assert.Equal(2, Rpf9Manifest.Read(mods).Count);
-            Assert.True(new FileInfo(copy).Length > length);
+            Assert.True(Rpf9Overlay.LengthOf(copy) > length);
             Gta6ItemInstaller.Rebuild(game, mods, keys, weapons);
             Assert.Equal(weaponsOnly, Installed());
-            Assert.Equal(length, new FileInfo(copy).Length);
+            Assert.Equal(length, Rpf9Overlay.LengthOf(copy));
 
             // An item that can't be made leaves what is installed.
             Assert.Throws<InvalidDataException>(() => Gta6ItemInstaller.Rebuild(game, mods, keys, [new Gta6CatalogItem(1, 2)]));
@@ -168,7 +169,7 @@ public class Gta6ItemCatalogTests
                 Assert.Equal((Gta6ItemInstaller.Owner, "27-items~catalog.txt"), (file.Owner, Path.GetFileName(file.Path)));
                 Assert.Empty(Gta6ModsRewind.Validate(mods, keys, [copy]));
                 var range = Rpf9PayloadRange.Of(Assert.Single(file.Lines))!;
-                using var stored = File.OpenRead(copy);
+                using var stored = Rpf9Overlay.OpenRead(copy);
                 stored.Position = Gta6ModsRewind.NestedStarts(copy, keys)[range.ArchiveId] + range.Offset;
                 using var inflate = new DeflateStream(stored, CompressionMode.Decompress);
                 var data = new MemoryStream();

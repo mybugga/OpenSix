@@ -4,39 +4,48 @@ using OpenSix.Core.Formats.Gta6;
 using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 using OpenSix.Core.Imaging;
+using OpenSix.Core.Mods;
 
 // Any GTA VI file from the command line, as the app's Edit mode handles it: extracting files of archives (nested ones
-// too), replacing them, their textures and sounds in copies in the "mods" folder, and exporting metadata, scripts and
+// too), replacing them, their textures and sounds through the "mods" folder, and exporting metadata, scripts and
 // animation data as text. Paths go through archives: C:\Game\data.rpf\models\weapons.rpf\w_me_baseballbat_01.zft.
 static partial class Gta6Cli
 {
     const string FilesUsage = """
         Files, textures and sounds (any GTA VI file; paths go through archives, nested ones too, e.g.
-        C:\Game\data.rpf\models\weapons.rpf\w_me_baseballbat_01.zft; #<index> or 0x<name hash> name an entry):
+        C:\Game\data.rpf\models\weapons.rpf\w_me_baseballbat_01.zft; #<index> or 0x<name hash> name an entry.
+        C:\Game\mods\data.rpf\... is the same file as the game loads it, with what mods and you changed):
         opensix gta6 extract <path> <output>              extract a file (a resource as its two inflated sections)
         opensix gta6 mods-replace <path> <input> [--flags <hex>] [--game <game>]
-                                                          replace a file in its archive's copy in the mods folder (copied
-                                                          from the game first): in place when it fits, else appended and
-                                                          redirected at run time by OpenSix's runner plugin, any size.
+                                                          replace a file, with one of any size: it is saved in the mods
+                                                          folder, and OpenSix's mod loader has the game read it there.
+                                                          Nothing is copied, and the game's archive stays as it is.
                                                           A resource of another size keeps its graphics section and grows
                                                           its system one, unless --flags gives its page flags.
-        opensix gta6 mods-edits [--game <game>]           the redirected replacements in the mods folder
-        opensix gta6 mods-restore <path> [--game <game>]  take a redirected replacement back (the file reads as before)
+        opensix gta6 mods-edits [--game <game>]           the files and textures you replaced
+        opensix gta6 mods-restore <path> [--game <game>]  take a replacement back (the file reads as before); of a texture
+                                                          database those of all its textures, or of one that the path goes
+                                                          on to (...\ttdb_ui.ttpf\<name|0xhash>)
+        opensix gta6 mods-reapply [--anyway] [--game <game>]
+                                                          put your replacements in again after an update of the game, which
+                                                          has none of them until then. A file that the update changed too
+                                                          is left alone; --anyway puts yours in without that change.
+        opensix gta6 mods-restore waiting [--game <game>] take back all that wait to be put in again
 
         opensix gta6 textures <path>                      the textures of a texture database (.ttpf on disk), a texture
                                                           dictionary (.ztd) or a model (.zdr, .zdd, .zft: its embedded ones)
         opensix gta6 texture-export <path> <name|0xhash|all> <output> [--format png|dds]
                                                           export a texture (output: a file), or all of them (a folder)
         opensix gta6 texture-replace <path> <name|0xhash> <image.png|.dds|.tga> [--resize yes] [--game <game>]
-                                                          replace a texture in the mods copy, keeping its size and format
-                                                          (--resize scales an image of another size)
+                                                          replace a texture through the mods folder, keeping its size and
+                                                          format (--resize scales an image of another size)
 
         opensix gta6 sounds <path.awc>                    the sounds of a sound bank
         opensix gta6 sound-export <path.awc> <id|all> <output>
                                                           a sound as WAV (output: a file), or all of them (a folder)
         opensix gta6 sound-replace <path.awc> <id> <input.wav> [--trim yes] [--game <game>]
-                                                          replace a sound in the mods copy (the bank keeps its size;
-                                                          --trim shortens a sound that doesn't fit)
+                                                          replace a sound through the mods folder (the bank keeps its
+                                                          size; --trim shortens a sound that doesn't fit)
 
         opensix gta6 meta-export <path> <output.xml>      metadata (PSO, .psin and metadata resources) as XML
         opensix gta6 script-export <path> <output.txt>    a script as a disassembly listing
@@ -45,9 +54,12 @@ static partial class Gta6Cli
 
     static readonly Rpf9Names? PathNames = Rpf9Names.Shared();
 
+    // A path in a mods folder leads to the file as the game loads it.
+    static Gta6ArchivePath OpenFile(string path, Rpf9Keys keys) => Gta6ArchivePath.Open(path, keys, PathNames, Gta6ModsArchive.ChangesFor(path));
+
     static int ExtractFile(string path, string output, Rpf9Keys keys)
     {
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         byte[] data = found.Extract();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
         File.WriteAllBytes(output, data);
@@ -57,80 +69,136 @@ static partial class Gta6Cli
 
     // The game folder from --game, or the one the path lies in.
     static string GameOf(string diskPath, Dictionary<string, string> options) =>
-        options.GetValueOrDefault("game") ?? Gta6ModsWriter.FindGameRoot(diskPath)
+        options.GetValueOrDefault("game") ?? Gta6ModsArchive.FindGameRoot(diskPath)
         ?? throw new InvalidOperationException($"{diskPath} is not in a GTA VI game folder (one with packs.rpf); give it with --game.");
 
-    // The same path in the archive's copy in the mods folder (made first), opened.
-    static (Gta6ArchivePath Found, string ModsRoot) OpenInMods(string path, Dictionary<string, string> options, Rpf9Keys keys)
+    // A file of the game's archives by its path in the mods folder, where changes of it go.
+    static (string Game, string Mods, string Archive, string Path) InMods(string path, Dictionary<string, string> options)
     {
         var (diskPath, inner) = Gta6ArchivePath.Split(path) ?? throw new FileNotFoundException($"{path} doesn't go through a GTA VI archive on disk.");
-        string game = GameOf(diskPath, options);
-        string copy = Gta6ModsWriter.ModsCopy(diskPath, game, new ConsolePercent($"Copying {Path.GetFileName(diskPath)} to the mods folder"));
-        if (!string.Equals(copy, Path.GetFullPath(diskPath), StringComparison.OrdinalIgnoreCase))
-            Console.WriteLine($"Working on the copy in the mods folder: {copy}");
-        return (Gta6ArchivePath.Open(Path.Combine(copy, inner.Replace('/', Path.DirectorySeparatorChar)), keys, PathNames), Path.Combine(game, "mods"));
+        string game = GameOf(diskPath, options), mods = Path.Combine(game, ModsFolder.FolderName), archive = Gta6ModsArchive.NameOf(game, diskPath);
+        return (game, mods, archive, Path.Combine(mods, archive, inner.Replace('/', Path.DirectorySeparatorChar)));
     }
 
-    // An entry's contents as last replaced: a redirected replacement's, else the archive's own.
-    static byte[] CurrentContents(Gta6ArchivePath found, string modsRoot)
+    // The file as the game loads it, with its archive ready to be changed.
+    static (Gta6ArchivePath Found, string Mods) OpenToChange(string path, Dictionary<string, string> options, Rpf9Keys keys)
     {
-        if (Gta6ModsEdits.Find(modsRoot, found.DiskPath, found.Location) is { } edit && File.Exists(Path.Combine(modsRoot, edit.Data)))
-            return File.ReadAllBytes(Path.Combine(modsRoot, edit.Data));
-        return found.Extract();
+        var (game, mods, archive, file) = InMods(path, options);
+        PrintLog(Gta6ModsLayout.Prepare(mods));
+        Gta6ModsArchive.Ready(game, mods, archive, keys);
+        return (OpenFile(file, keys), mods);
     }
 
-    static void Written(string what, (bool InPlace, string? Note) result)
+    // Saves a file's new contents; when only a part of it was changed, they are made from what the game loads now.
+    static void Change(Gta6ArchivePath found, string mods, byte[] data, ulong? flags, bool part, string what, Rpf9Keys keys)
     {
-        Console.WriteLine(result.InPlace
-            ? $"{what}: written in place."
-            : $"{what}: appended to the archive and redirected; the game reads it through OpenSix's runner plugin (xinput1_4.dll beside larp.exe).");
-        if (result.Note != null)
-            Console.WriteLine($"Note: {result.Note}");
+        Gta6ModsEdits.Replace(mods, found.DiskPath, found.Location, data, keys, flags, found.Entry.IsResource ? found.Entry.Flags : null);
+        Console.WriteLine($"{what}: replaced. The game reads it from its next start, through OpenSix's mod loader.");
+        if (found.Entry.ChangedBy is { } owner and not Gta6ModsEdits.Owner)
+            Console.WriteLine($"Note: this file was changed by {Gta6ModsOwners.Describe(mods, owner)} already. {(part ? "Yours is made from that version." : "The game now reads yours instead.")}");
     }
 
     static int ModsReplace(string path, string input, Dictionary<string, string> options, Rpf9Keys keys)
     {
-        var (found, modsRoot) = OpenInMods(path, options, keys);
+        var (found, mods) = OpenToChange(path, options, keys);
         using (found)
         {
             byte[] data = File.ReadAllBytes(input);
-            Rpf9Replacement replacement;
+            ulong? flags = null;
             if (found.Entry.ResourceFlags is ulong old)
             {
                 long size = (long)(old & 0xFFFFFFF0) + (long)(old >> 32 & 0xFFFFFFF0);
-                ulong flags = options.GetValueOrDefault("flags") is { } given ? ulong.Parse(given.Replace("0x", "", StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
-                    : data.Length == size ? old : Gta6ModsWriter.GrownFlags(old, data.Length);
+                flags = options.GetValueOrDefault("flags") is { } given ? ulong.Parse(given.Replace("0x", "", StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+                    : data.Length == size ? old : Gta6ModsEdits.GrownFlags(old, data.Length);
                 if (flags != old)
                     Console.WriteLine($"Page flags {old:X16} -> {flags:X16}");
-                replacement = Rpf9Replacement.FromResource(data, flags, found.Entry.Flags);
             }
-            else
-                replacement = Rpf9Replacement.FromBytes(data);
-            Written(found.Inner, Gta6ModsWriter.Write(modsRoot, found.DiskPath, found.Location, replacement, keys));
+            Change(found, mods, data, flags, part: false, found.Inner, keys);
         }
         return 0;
     }
 
     static int ModsEditsList(Dictionary<string, string> options)
     {
-        string game = options.GetValueOrDefault("game") ?? throw new InvalidOperationException("Give the game folder with --game.");
-        var edits = Gta6ModsEdits.Load(Path.Combine(game, "mods"));
+        string mods = Folders(options).Mods;
+        var (edits, textures) = (Gta6ModsEdits.Users(mods), Gta6TextureEdits.Users(mods));
+        static string Notes(DateTime? made, bool waits) => $"{(made is { } when ? $"  ({when:yyyy-MM-dd HH:mm})" : "")}{(waits ? "  (waits: the game's files have changed since)" : "")}";
         foreach (var edit in edits)
-            Console.WriteLine($"{edit.Archive,-28} {string.Join('/', edit.Location),-12} {edit.Name}");
-        Console.WriteLine($"{edits.Count} redirected replacement(s).");
+            Console.WriteLine($"{edit.Archive,-28} {string.Join('/', edit.Location),-12} {edit.Name}{Notes(edit.Made, edit.Waits)}");
+        foreach (var edit in textures)
+            Console.WriteLine($"{edit.Database} {edit.Texture}{Notes(edit.Made, edit.Waits)}");
+        Console.WriteLine($"{edits.Count} file(s) and {textures.Count} texture(s) replaced.");
+        return 0;
+    }
+
+    static int ModsReapply(Dictionary<string, string> options, Rpf9Keys keys)
+    {
+        var (game, mods) = Folders(options);
+        var (files, textures, log) = Gta6GameUpdate.PutBack(game, mods, keys, options.ContainsKey("anyway") ? Gta6ModsEdits.Load(mods) : null);
+        void Print(IEnumerable<Gta6ModsEdit> edits, string own, string ofMod)
+        {
+            foreach (var edit in edits)
+                Console.WriteLine($"{edit.Name}: {(Gta6ModsEdits.IsUsers(edit.Owner ?? Gta6ModsEdits.Owner) ? own : string.Format(CultureInfo.InvariantCulture, ofMod, Gta6ModsOwners.Describe(mods, edit.Owner!)))}");
+        }
+        Print(files.PutIn, "put in again.", "put in again ({0}).");
+        Print(files.Changed, "the game's own may have changed too since you made yours, which waits. --anyway puts it in without what was changed there.",
+            "the game's own may have changed too, so what {0} changed is left out. Install that again.");
+        Print(files.Lost, "the game has no such file any more, or your version of it is gone. mods-restore waiting takes it off the list.",
+            "the game has no such file any more, so what {0} changed is left out. Look for a newer version of that.");
+        foreach (string line in log)
+            Console.WriteLine(line);
+        Console.WriteLine($"{files.PutIn.Count} file(s) and {textures.Count} texture(s) put in again. The game reads them from its next start.");
+        if (Gta6GameUpdate.ModsOut(game, mods, keys).Names is { Count: > 0 } modsOut)
+            Console.WriteLine($"Out of the game until they are installed again: {string.Join(", ", modsOut)}.");
+        return files.Changed.Count + files.Lost.Count + log.Count == 0 ? 0 : 1;
+    }
+
+    // A texture database on disk, and the texture of it that a path goes on to.
+    static (string Database, string? Texture)? InTexturePack(string path) => IsTexturePackFile(path) ? (path, null)
+        : Path.GetDirectoryName(Path.GetFullPath(path)) is { } parent && IsTexturePackFile(parent) ? (parent, Path.GetFileName(path)) : null;
+
+    static int RestoreTextures(string database, string? texture, Dictionary<string, string> options)
+    {
+        string game = GameOf(database, options), mods = Path.Combine(game, ModsFolder.FolderName), name = Gta6ModsArchive.NameOf(game, database);
+        var edits = Gta6TextureEdits.Users(mods).Where(edit => edit.Database.Equals(name, StringComparison.OrdinalIgnoreCase) && (texture == null || edit.Hash == TextureHash(texture))).ToList();
+        if (edits.Count == 0)
+            throw new InvalidOperationException($"{texture ?? name} has no replacement of yours.");
+        foreach (string line in Gta6TextureEdits.Remove(game, mods, edits))
+            Console.WriteLine(line);
+        foreach (var edit in edits)
+            Console.WriteLine($"{edit.Texture} in {name}: your replacement is taken back.");
+        return 0;
+    }
+
+    static int RestoreWaiting(Dictionary<string, string> options)
+    {
+        var (game, mods) = Folders(options);
+        var (edits, textures) = (Gta6ModsEdits.Users(mods).Where(edit => edit.Waits).ToList(), Gta6TextureEdits.Users(mods).Where(edit => edit.Waits).ToList());
+        Gta6ModsEdits.Remove(mods, edits);
+        foreach (string line in Gta6TextureEdits.Remove(game, mods, textures))
+            Console.WriteLine(line);
+        Console.WriteLine($"{edits.Count} file(s) and {textures.Count} texture(s) that waited are taken off the list.");
         return 0;
     }
 
     static int ModsRestore(string path, Dictionary<string, string> options, Rpf9Keys keys)
     {
-        var (found, modsRoot) = OpenInMods(path, options, keys);
-        using (found)
+        if (path == "waiting")
+            return RestoreWaiting(options);
+        if (InTexturePack(path) is var (database, texture))
+            return RestoreTextures(database, texture, options);
+        var (_, mods, archive, file) = InMods(path, options);
+        if (!Rpf9Overlay.Exists(Path.Combine(mods, archive)))
+            throw new InvalidOperationException($"Nothing of {archive} is replaced.");
+        using (var found = OpenFile(file, keys))
         {
-            var edit = Gta6ModsEdits.Find(modsRoot, found.DiskPath, found.Location)
-                ?? throw new InvalidOperationException($"{found.Inner} has no redirected replacement (one written in place is undone by restoring the archive's copy).");
-            Gta6ModsEdits.Remove(modsRoot, edit);
-            Console.WriteLine($"{found.Inner}: the game reads the archive's own contents again.");
+            var edits = Gta6ModsEdits.Users(mods, found.DiskPath, found.Location);
+            if (edits.Count == 0)
+                throw new InvalidOperationException($"{found.Inner} has no replacement of yours.");
+            Gta6ModsEdits.Remove(mods, [.. edits]);
         }
+        using (var found = OpenFile(file, keys))
+            Console.WriteLine($"{found.Inner}: the game reads {(found.Entry.ChangedBy is { } owner ? $"it as changed by {Gta6ModsOwners.Describe(mods, owner)}" : "the archive's own contents")} again.");
         return 0;
     }
 
@@ -138,10 +206,10 @@ static partial class Gta6Cli
 
     static bool IsTexturePackFile(string path)
     {
-        if (!File.Exists(path))
+        if (!Gta6LooseFile.Exists(path))
             return false;
         Span<byte> header = stackalloc byte[16];
-        using var file = File.OpenRead(path);
+        using var file = Gta6LooseFile.OpenRead(path);
         return file.Read(header) == header.Length && Gta6TexturePack.IsTexturePack(header);
     }
 
@@ -171,7 +239,7 @@ static partial class Gta6Cli
             Console.WriteLine($"{pack.Textures.Count} textures.");
             return 0;
         }
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         var textures = ResourceTextures(found.Extract(), found.Entry);
         foreach (var texture in textures)
             Console.WriteLine($"{texture.Name,-40} {texture.Width}x{texture.Height}  {texture.Format}  {texture.Levels} mips");
@@ -204,7 +272,7 @@ static partial class Gta6Cli
             }
             return 0;
         }
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         var textures = ResourceTextures(found.Extract(), found.Entry);
         foreach (var texture in all ? textures : [textures.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
                      ?? throw new InvalidOperationException($"{found.Entry.Path} has no texture {name}.")])
@@ -230,14 +298,15 @@ static partial class Gta6Cli
         bool resize = options.GetValueOrDefault("resize") is "yes" or "true";
         if (IsTexturePackFile(path))
         {
-            string target = Gta6ModsWriter.ModsCopy(path, GameOf(path, options), new ConsolePercent($"Copying {Path.GetFileName(path)} to the mods folder"));
+            string game = GameOf(path, options), modsFolder = Path.Combine(game, ModsFolder.FolderName), database = Gta6ModsArchive.NameOf(game, path);
             ulong hash = TextureHash(name);
-            var entry = Gta6TexturePack.Open(target).Find(hash) ?? throw new InvalidOperationException($"{name} is not in {Path.GetFileName(target)}.");
+            var entry = Gta6TexturePack.Open(Gta6ModsArchive.TexturesPath(game, modsFolder, database)).Find(hash) ?? throw new InvalidOperationException($"{name} is not in {database}.");
             byte[] bgra = ImageFile.ReadAs(image, entry.Width, entry.Height, resize);
+            PrintLog(Gta6ModsLayout.Prepare(modsFolder));
             try
             {
-                int[] steps = Gta6TexturePack.ReplaceTexture(target, hash, bgra, entry.Width, entry.Height);
-                Console.WriteLine($"0x{hash:X16} replaced in {target}{(steps.Any(s => s > 0) ? $" (fitted with extra encoder tolerance: steps {string.Join(',', steps)})" : "")}.");
+                int[] steps = Gta6TextureEdits.Replace(game, modsFolder, database, hash, bgra, entry.Width, entry.Height);
+                Console.WriteLine($"0x{hash:X16} in {database}: replaced{(steps.Any(s => s > 0) ? $" (fitted with extra encoder tolerance: steps {string.Join(',', steps)})" : "")}. The game reads it from its next start, through OpenSix's mod loader.");
             }
             catch (Gta6TextureDoesNotFitException error)
             {
@@ -246,12 +315,12 @@ static partial class Gta6Cli
             }
             return 0;
         }
-        var (found, modsRoot) = OpenInMods(path, options, keys);
+        var (found, mods) = OpenToChange(path, options, keys);
         using (found)
         {
             if (found.Entry.ResourceFlags is not ulong flags)
                 throw new InvalidDataException($"{found.Entry.Path} is not a resource with textures.");
-            byte[] data = CurrentContents(found, modsRoot);
+            byte[] data = found.Extract();
             var texture = ResourceTextures(data, found.Entry).FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"{found.Entry.Path} has no texture {name}.");
             byte[] bgra = ImageFile.ReadAs(image, texture.Width, texture.Height, resize);
@@ -259,8 +328,7 @@ static partial class Gta6Cli
                 Gta6TextureDictionary.ReplaceTexture(data, flags, 0, texture.Name, bgra, texture.Width, texture.Height);
             else
                 Gta6TextureDictionary.ReplaceEmbeddedTexture(data, flags, found.Entry.Flags, texture.Name, bgra, texture.Width, texture.Height);
-            Written($"{texture.Name} in {found.Inner}", Gta6ModsWriter.Write(modsRoot, found.DiskPath, found.Location,
-                Rpf9Replacement.FromResource(data, flags, found.Entry.Flags), keys));
+            Change(found, mods, data, flags, part: true, $"{texture.Name} in {found.Inner}", keys);
         }
         return 0;
     }
@@ -272,7 +340,7 @@ static partial class Gta6Cli
 
     static int Sounds(string path, Rpf9Keys keys)
     {
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         var bank = LoadBank(found.Extract(), found.Inner);
         foreach (var track in bank.Tracks)
             Console.WriteLine($"0x{track.Id:X8}  {track.SampleRate,6} Hz  {track.SampleCount / (double)Math.Max(1, track.SampleRate),7:0.00} s  {track.Codec}{(track.CanDecode ? "" : " (can't be decoded here)")}");
@@ -284,7 +352,7 @@ static partial class Gta6Cli
 
     static int SoundExport(string path, string id, string output, Rpf9Keys keys)
     {
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         var bank = LoadBank(found.Extract(), found.Inner);
         bool all = id.Equals("all", StringComparison.OrdinalIgnoreCase);
         uint wanted = all ? 0 : SoundId(id);
@@ -313,11 +381,11 @@ static partial class Gta6Cli
 
     static int SoundReplace(string path, string id, string wave, Dictionary<string, string> options, Rpf9Keys keys)
     {
-        var (found, modsRoot) = OpenInMods(path, options, keys);
+        var (found, mods) = OpenToChange(path, options, keys);
         using (found)
         {
             uint soundId = SoundId(id);
-            byte[] data = CurrentContents(found, modsRoot);
+            byte[] data = found.Extract();
             var (rate, channels) = Gta6AwcWriter.FormatOf(data, soundId);
             var sound = Gta6Sound.ReadWave(File.ReadAllBytes(wave)).Convert(rate, channels);
             byte[] bank;
@@ -331,7 +399,7 @@ static partial class Gta6Cli
                     "(the game loads a bank into memory of its own size, so it can't grow). Add --trim yes to use the start of it.");
                 return 1;
             }
-            Written($"sound 0x{soundId:X8} in {found.Inner}", Gta6ModsWriter.Write(modsRoot, found.DiskPath, found.Location, Rpf9Replacement.FromBytes(bank), keys));
+            Change(found, mods, bank, flags: null, part: true, $"sound 0x{soundId:X8} in {found.Inner}", keys);
         }
         return 0;
     }
@@ -351,7 +419,7 @@ static partial class Gta6Cli
 
     static int MetaExport(string path, string output, Rpf9Keys keys)
     {
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         byte[] data = found.Extract();
         var document = found.Entry.ResourceFlags is ulong flags ? Gta6PsoXml.Write(Gta6Pso.LoadResource(data, flags), PsoNames())
             : Gta6Pso.IsGta6Pso(data) ? Gta6PsoXml.Read(data, PsoNames())
@@ -362,7 +430,7 @@ static partial class Gta6Cli
 
     static int ScriptExport(string path, string output, Rpf9Keys keys)
     {
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         string listing = Gta6ScriptListing.Write(Gta6Script.Load(found.Extract()), new Gta6ScriptNames(PathNames?.Paths));
         SaveText(System.Text.Encoding.UTF8.GetBytes(listing), output, found);
         return 0;
@@ -370,28 +438,12 @@ static partial class Gta6Cli
 
     static int AnimExport(string path, string output, Rpf9Keys keys)
     {
-        using var found = Gta6ArchivePath.Open(path, keys, PathNames);
+        using var found = OpenFile(path, keys);
         if (found.Entry.ResourceFlags is not ulong flags)
             throw new InvalidDataException($"{found.Inner} is not an animation resource.");
         var names = new Gta6AnimationNames(Gta6BoneNames.TryLoad(Gta6BoneNames.DefaultFile), PsoNames(), PathNames);
         var document = Gta6AnimationData.Write(found.Entry.Flags, found.Extract(), flags, names);
         SaveText(document.Xml, output, found, document.Issues);
         return 0;
-    }
-
-    // Copy progress for big archives, on one line.
-    sealed class ConsolePercent(string what) : IProgress<double>
-    {
-        int last = -1;
-        public void Report(double value)
-        {
-            int percent = (int)(value * 100);
-            if (percent == last)
-                return;
-            last = percent;
-            Console.Error.Write($"\r{what}: {percent}%");
-            if (percent >= 100)
-                Console.Error.WriteLine();
-        }
     }
 }

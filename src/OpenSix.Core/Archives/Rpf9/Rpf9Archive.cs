@@ -34,7 +34,9 @@ public sealed class Rpf9Entry
     public string Path { get; internal set; } = "";
     /// <summary>The extension recognized from the content, such as <c>rpf</c>, <c>psin</c> or <c>bin</c>.</summary>
     public string DetectedExtension { get; internal set; } = "bin";
-    public long Offset { get; }
+    public long Offset { get; internal set; }
+    /// <summary>The offset the archive's own table gives, which an entry without a known name is called by.</summary>
+    internal long NameOffset { get; init; }
     public long StoredSize { get; }
     /// <summary>The size the table gives, which for compressed entries is the inflated size.</summary>
     public long DeclaredSize { get; }
@@ -49,6 +51,8 @@ public sealed class Rpf9Entry
     /// </summary>
     public ulong? ResourceFlags { get; internal init; }
     public bool IsResource => ResourceFlags != null;
+    /// <summary>Where what is stored of it starts, which is <see cref="Offset"/> but for a resource.</summary>
+    internal long StoredAt => Offset - (IsResource ? Rpf9Archive.ResourcePrefixSize : 0);
     /// <summary>
     /// How parts of the payload are encrypted (compiled scripts, settings, many meta files), from the entry's row in the
     /// table's crypt column; null for a plain payload. Reading decrypts them when the keys hold the payload cipher.
@@ -66,6 +70,15 @@ public sealed class Rpf9Entry
     public bool IsNamed { get; internal set; }
     /// <summary>Where the entry's record is in the decrypted table; -1 for an entry found by scanning.</summary>
     internal int RecordAt { get; set; } = -1;
+    /// <summary>
+    /// Whose change the entry shows, in an archive opened with the changes of a mods folder: the owner of the list
+    /// (<see cref="Rpf9ManifestFile.Owner"/>) that the game takes it from. Null for the archive's own contents.
+    /// </summary>
+    public string? ChangedBy { get; internal init; }
+    /// <summary>For a changed file, the entry as the archive itself has it: the game's own contents.</summary>
+    public Rpf9Entry? Original { get; internal init; }
+    /// <summary>For a changed file, the chunks its data is stored in (<see cref="Rpf9Redirect.FileChunkItem"/>).</summary>
+    internal byte[]? Chunks { get; init; }
 
     /// <summary>The number of bytes reading the entry gives.</summary>
     public long Size => Compression is Rpf9Compression.Zlib or Rpf9Compression.Deflate ? DeclaredSize : Math.Min(DeclaredSize, StoredSize);
@@ -73,7 +86,7 @@ public sealed class Rpf9Entry
     internal Rpf9Entry(int index, long offset, long storedSize, long declaredSize, uint flags)
     {
         Index = index;
-        Offset = offset;
+        Offset = NameOffset = offset;
         StoredSize = storedSize;
         DeclaredSize = declaredSize;
         Flags = flags;
@@ -100,9 +113,12 @@ public sealed partial class Rpf9Archive : IDisposable
     // bytes of every entry, which for long tables go through a second handle that reads in parallel.
     readonly string? diskPath;
     readonly long start;
+    // Where reads end: with the archive, or with the file it is in, where the data of changed entries lies.
+    readonly long end;
     readonly bool ownsStream;
     readonly Rpf9Keys keys;
     readonly Rpf9Names? names;
+    readonly Rpf9Changes? changes;
 
     public string Name { get; }
     public long Length { get; }
@@ -120,26 +136,38 @@ public sealed partial class Rpf9Archive : IDisposable
 
     public static bool HasMagic(string path)
     {
-        using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var input = Rpf9Overlay.OpenRead(path);
         Span<byte> magic = stackalloc byte[4];
         return input.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false) == magic.Length && Rpf9Header.HasMagic(magic);
     }
 
-    /// <summary>Opens an archive file; entries whose path hash <paramref name="names"/> knows get their real paths.</summary>
-    public static Rpf9Archive Open(string path, Rpf9Keys keys, Rpf9Names? names = null)
+    internal Rpf9Keys Keys => keys;
+
+    /// <summary>
+    /// Opens an archive file; entries whose path hash <paramref name="names"/> knows get their real paths. With the
+    /// <paramref name="changes"/> of a mods folder, the entries it changes (also in the archives stored in this one) are as
+    /// the game then loads them (<see cref="Rpf9Entry.ChangedBy"/>); without, they are the archive's own, which in a mods
+    /// folder include those of <see cref="Rpf9ManifestLayer.Base"/>.
+    /// </summary>
+    /// <param name="salvage">Whether one whose table can't be read is opened with what is found in its data (<see cref="IsSalvaged"/>),
+    /// which is all searched for it: minutes for the largest. Otherwise it isn't opened.</param>
+    public static Rpf9Archive Open(string path, Rpf9Keys keys, Rpf9Names? names = null, Rpf9Changes? changes = null, bool salvage = true)
     {
-        var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return OpenOwned(input, System.IO.Path.GetFileName(path), keys, names, path);
+        var own = Rpf9Manifest.OwnChanges(path);
+        var input = Rpf9Overlay.OpenRead(path);
+        // (The plugin leaves out what was made for another version of the game's archive.)
+        return OpenOwned(input, System.IO.Path.GetFileName(path), keys, names, Rpf9Overlay.DiskPath(path),
+            input is Rpf9OverlayStream { IsOutdated: true } ? null : changes?.Over(own) ?? own, salvage);
     }
 
     /// <summary>Opens an archive held in a stream, which the archive then owns.</summary>
     public static Rpf9Archive Open(Stream input, string name, Rpf9Keys keys, Rpf9Names? names = null) => OpenOwned(input, name, keys, names);
 
-    static Rpf9Archive OpenOwned(Stream input, string name, Rpf9Keys keys, Rpf9Names? names, string? diskPath = null)
+    static Rpf9Archive OpenOwned(Stream input, string name, Rpf9Keys keys, Rpf9Names? names, string? diskPath = null, Rpf9Changes? changes = null, bool salvage = true)
     {
         try
         {
-            return new Rpf9Archive(input, 0, input.Length, name, true, new object(), diskPath, keys, names);
+            return new Rpf9Archive(input, 0, input.Length, name, true, new object(), diskPath, keys, names, changes, salvage);
         }
         catch
         {
@@ -149,20 +177,22 @@ public sealed partial class Rpf9Archive : IDisposable
     }
 
     Rpf9Archive(Stream stream, long start, long length, string name, bool ownsStream, object streamLock, string? diskPath,
-        Rpf9Keys keys, Rpf9Names? names)
+        Rpf9Keys keys, Rpf9Names? names, Rpf9Changes? changes, bool salvage = true)
     {
         ArgumentNullException.ThrowIfNull(keys);
+        this.keys = keys;
         this.stream = stream;
         this.diskPath = diskPath;
         this.start = start;
+        this.changes = changes;
+        end = changes == null ? length : stream.Length - start;
         this.ownsStream = ownsStream;
         this.streamLock = streamLock;
-        this.keys = keys;
         this.names = names;
         Name = name;
         Length = length;
 
-        if (length < Rpf9Header.Size)
+        if (length < Rpf9Header.Size || !Rpf9Header.HasMagic(Read(0, sizeof(uint))))
             throw new InvalidDataException($"{name} is not an RPF9 archive.");
         Header = Rpf9Header.Parse(Read(0, Rpf9Header.Size));
         long tableEnd = Header.PayloadStart;
@@ -183,12 +213,14 @@ public sealed partial class Rpf9Archive : IDisposable
                 int candidate = (first + attempt) % Rpf9Keys.ScheduleCount;
                 encrypted.CopyTo(table, 0);
                 keys.Cipher(candidate).DecryptCbc(table);
-                if (FindRecords(table, Header.EntryCount, tableEnd, dataEnd) is { } found)
+                if (FindRecords(table, Header.EntryCount, tableEnd, dataEnd, Header.ColumnCount) is { } found)
                 {
                     schedule = candidate;
                     records = found;
                 }
             }
+            if (schedule < 0 && !salvage)
+                throw new InvalidDataException($"The list of files of {name} can't be read: it is damaged, or from a version of the game that OpenSix doesn't know.");
             if (schedule < 0)
             {
                 // The table of many nested archives is keyed by a schedule not shipped in the executable (the key is
@@ -205,6 +237,9 @@ public sealed partial class Rpf9Archive : IDisposable
         }
         Entries = records;
         NameEntries(records);
+        if (ownsStream && stream is Rpf9OverlayStream shown)
+            foreach (var entry in records.Where(entry => entry.IsArchive))
+                entry.Offset = shown.PlaceOf(entry.Offset);
     }
 
     /// <summary>
@@ -220,7 +255,7 @@ public sealed partial class Rpf9Archive : IDisposable
     /// took those tables for ones no key decrypts. forge9 matches the file records 8 bytes earlier, reading the end of
     /// the previous record as a size hint; this alignment gives each entry's stored and inflated sizes directly.
     /// </remarks>
-    internal static List<Rpf9Entry>? FindRecords(ReadOnlySpan<byte> table, uint declaredCount, long payloadStart, long dataEnd)
+    internal static List<Rpf9Entry>? FindRecords(ReadOnlySpan<byte> table, uint declaredCount, long payloadStart, long dataEnd, int columnCount = int.MaxValue)
     {
         var fileColumn = FindColumn(table, FileColumnHash, RecordSize);
         var resourceColumn = FindColumn(table, ResourceColumnHash, ResourceRecordSize);
@@ -237,7 +272,7 @@ public sealed partial class Rpf9Archive : IDisposable
         long resourceAt = -1;
         // The column data begins after the column descriptions and an index list whose size they give. Small tables of
         // few records would also match records found by scanning by chance, so the described place is tried first.
-        if (DescribedColumnData(table, (fileColumn ?? resourceColumn)?.At, declaredCount) is { } columnStart
+        if (DescribedColumnData(table, (fileColumn ?? resourceColumn)?.At, declaredCount, columnCount) is { } columnStart
             && (fileCount == 0 || (fileColumn is { } describedFiles
                 && IsRun(table, columnStart + describedFiles.Offset, fileCount, RecordSize, payloadStart, dataEnd, ReadRecord)))
             && (resourceCount == 0 || IsRun(table, columnStart + resourceColumn!.Value.Offset, resourceCount, ResourceRecordSize, payloadStart, dataEnd, readResource)))
@@ -289,8 +324,8 @@ public sealed partial class Rpf9Archive : IDisposable
             : fileAt >= 0 && fileColumn is { } fileDescription ? fileAt - fileDescription.Offset : -1;
         if (columnData >= 0)
         {
-            ReadNameHashes(table, declaredCount, columnData, entries, (int)fileCount);
-            ReadEncryption(table, declaredCount, columnData, entries, (int)fileCount);
+            ReadNameHashes(table, declaredCount, columnCount, columnData, entries, (int)fileCount);
+            ReadEncryption(table, declaredCount, columnCount, columnData, entries, (int)fileCount);
         }
         return entries;
     }
@@ -303,11 +338,11 @@ public sealed partial class Rpf9Archive : IDisposable
     /// only for some entries: the index list after the column descriptions gives each table entry its row in every
     /// column kept in the table (all ones for none), which also says which file or resource record the entry is.
     /// </summary>
-    static void ReadEncryption(ReadOnlySpan<byte> table, uint declaredCount, long columnData, List<Rpf9Entry> entries, int fileCount)
+    static void ReadEncryption(ReadOnlySpan<byte> table, uint declaredCount, int columnCount, long columnData, List<Rpf9Entry> entries, int fileCount)
     {
         if (FindColumn(table, CryptColumnHash, Rpf9PayloadEncryption.RowSize) is not { } crypt)
             return;
-        foreach (var (index, rowAt) in EntryRows(table, declaredCount, columnData, crypt, Rpf9PayloadEncryption.RowSize, entries.Count, fileCount) ?? [])
+        foreach (var (index, rowAt) in EntryRows(table, declaredCount, columnCount, columnData, crypt, Rpf9PayloadEncryption.RowSize, entries.Count, fileCount) ?? [])
             entries[index].Encryption = Rpf9PayloadEncryption.Parse(table.Slice((int)rowAt, Rpf9PayloadEncryption.RowSize));
     }
 
@@ -316,17 +351,14 @@ public sealed partial class Rpf9Archive : IDisposable
     /// its row is, from the index list after the column descriptions: for every entry of the header, its row in each
     /// column kept in the table. Null when the table has no index list to read.
     /// </summary>
-    static List<(int Index, long RowAt)>? EntryRows(ReadOnlySpan<byte> table, uint declaredCount, long columnData, Column column,
+    static List<(int Index, long RowAt)>? EntryRows(ReadOnlySpan<byte> table, uint declaredCount, int columnCount, long columnData, Column column,
         int rowSize, int entryCount, int fileCount)
     {
-        int first = column.At;
-        while (first >= 24 && IsDescription(table, first - 24, declaredCount))
-            first -= 24;
+        var (first, end) = Descriptions(table, column.At, declaredCount, columnCount);
         var columns = new List<int>();
-        int end = first;
-        for (; IsDescription(table, end, declaredCount); end += 24)
-            if ((BinaryPrimitives.ReadUInt16LittleEndian(table[(end + 18)..]) & 1) == 0)
-                columns.Add(end);
+        for (int at = first; at < end; at += 24)
+            if (IsKeptInTable(table, at))
+                columns.Add(at);
         int width = declaredCount < 0xFF ? 1 : declaredCount < 0xFFFF ? 2 : 4;
         int target = columns.IndexOf(column.At);
         if (target < 0 || end + (long)declaredCount * columns.Count * width > table.Length)
@@ -405,7 +437,7 @@ public sealed partial class Rpf9Archive : IDisposable
     static ReadOnlySpan<byte> ResourceColumnHash => [0x4B, 0x1B, 0x2D, 0x23, 0xFB, 0x0A, 0x18, 0xBA];
     internal const int ResourceRecordSize = 20;
     // A resource's stored data begins with 16 zero bytes before its zlib chain.
-    const int ResourcePrefixSize = 16;
+    internal const int ResourcePrefixSize = 16;
 
     readonly record struct Column(uint Count, long Offset, int At);
 
@@ -415,22 +447,37 @@ public sealed partial class Rpf9Archive : IDisposable
     /// table (flag bit 0 clear), as bytes when the entries number fewer than 255 and 16-bit values otherwise (all ones
     /// marking a column the entry has no row in); the column data follows at the next 8-byte boundary.
     /// </summary>
-    static long? DescribedColumnData(ReadOnlySpan<byte> table, int? described, uint declaredCount)
+    static long? DescribedColumnData(ReadOnlySpan<byte> table, int? described, uint declaredCount, int columnCount)
     {
-        if (described is not { } at)
+        if (described is not { } one)
             return null;
-        int first = at;
-        while (first >= 24 && IsDescription(table, first - 24, declaredCount))
-            first -= 24;
-        int end = first;
+        var (first, end) = Descriptions(table, one, declaredCount, columnCount);
         int columns = 0;
-        for (; IsDescription(table, end, declaredCount); end += 24)
-            if ((BinaryPrimitives.ReadUInt16LittleEndian(table[(end + 18)..]) & 1) == 0)
+        for (int at = first; at < end; at += 24)
+            if (IsKeptInTable(table, at))
                 columns++;
         int width = declaredCount < 0xFF ? 1 : declaredCount < 0xFFFF ? 2 : 4;
         long start = (end + (long)declaredCount * columns * width + 7) & ~7L;
         return start < table.Length ? start : null;
     }
+
+    /// <summary>
+    /// The run of column descriptions around <paramref name="described"/>, no more than the header counts: the index list
+    /// after them can look like one more (in five of the game's archives, all of six entries).
+    /// </summary>
+    static (int First, int End) Descriptions(ReadOnlySpan<byte> table, int described, uint declaredCount, int columnCount)
+    {
+        int first = described;
+        while (first >= 24 && IsDescription(table, first - 24, declaredCount))
+            first -= 24;
+        int end = first;
+        for (int column = 0; column < columnCount && IsDescription(table, end, declaredCount); column++)
+            end += 24;
+        return (first, end);
+    }
+
+    static bool IsKeptInTable(ReadOnlySpan<byte> table, int description) =>
+        (BinaryPrimitives.ReadUInt16LittleEndian(table[(description + 18)..]) & 1) == 0;
 
     static bool IsDescription(ReadOnlySpan<byte> table, int at, uint declaredCount)
     {
@@ -448,7 +495,7 @@ public sealed partial class Rpf9Archive : IDisposable
         for (int at = table.IndexOf(hash); at >= 0 && at + 24 <= table.Length;)
         {
             if (BinaryPrimitives.ReadUInt16LittleEndian(table[(at + 16)..]) == recordSize
-                && (BinaryPrimitives.ReadUInt16LittleEndian(table[(at + 18)..]) & 1) == 0)
+                && IsKeptInTable(table, at))
                 return new Column(BinaryPrimitives.ReadUInt32LittleEndian(table[(at + 8)..]), BinaryPrimitives.ReadUInt32LittleEndian(table[(at + 12)..]), at);
             int next = table[(at + 1)..].IndexOf(hash);
             at = next < 0 ? -1 : at + 1 + next;
@@ -462,11 +509,11 @@ public sealed partial class Rpf9Archive : IDisposable
     /// every entry its row in each column, not the order of the record columns: in an archive of resources and one
     /// plain file, the file's name comes after the resources'. Tables without an index list are read in record order.
     /// </summary>
-    static void ReadNameHashes(ReadOnlySpan<byte> table, uint declaredCount, long columnData, List<Rpf9Entry> entries, int fileCount)
+    static void ReadNameHashes(ReadOnlySpan<byte> table, uint declaredCount, int columnCount, long columnData, List<Rpf9Entry> entries, int fileCount)
     {
         if (FindColumn(table, NameColumnHash, NameHashSize) is not { } names || columnData < 0)
             return;
-        if (EntryRows(table, declaredCount, columnData, names, NameHashSize, entries.Count, fileCount) is { Count: > 0 } rows)
+        if (EntryRows(table, declaredCount, columnCount, columnData, names, NameHashSize, entries.Count, fileCount) is { Count: > 0 } rows)
         {
             foreach (var (index, rowAt) in rows)
                 entries[index].NameHash = BinaryPrimitives.ReadUInt64LittleEndian(table[(int)rowAt..]);
@@ -536,7 +583,7 @@ public sealed partial class Rpf9Archive : IDisposable
             bool consumed = false;
             for (int i = 0; i + 2 <= want; i += 16)
             {
-                if (buffer[i] != 0x78 || ((buffer[i] << 8) | buffer[i + 1]) % 31 != 0)
+                if (!Rpf9Zlib.IsHeader(buffer.AsSpan(i, 2)))
                     continue;
                 if (Rpf9Zlib.TryChain(Read, at + i, dataEnd - (at + i)) is not { } chain)
                     continue;
@@ -586,7 +633,43 @@ public sealed partial class Rpf9Archive : IDisposable
                 ExceptionDispatchInfo.Throw(e.InnerExceptions[0]);
             }
         }
+        ApplyChanges(entries);
         AssignPaths(entries);
+    }
+
+    // An entry that a mods folder's list gives another record is read from there, as the game does. One whose new data
+    // can't be read keeps its own: the plugin leaves out a list whose data is missing.
+    void ApplyChanges(List<Rpf9Entry> entries)
+    {
+        if (changes?.In(Header.ArchiveId) is not { } changed)
+            return;
+        Span<byte> head = stackalloc byte[16];
+        var sample = new byte[HeadSampleSize];
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (!changed.TryGetValue(entries[i].RecordAt, out var change) || Changed(entries[i], change.Redirect, change.Owner) is not { } entry)
+                continue;
+            try
+            {
+                Recognize(entry, head, sample, Read);
+                entries[i] = entry;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+            }
+        }
+    }
+
+    Rpf9Entry? Changed(Rpf9Entry own, Rpf9Redirect redirect, string owner)
+    {
+        if (redirect.Record.Length != (own.IsResource ? ResourceRecordSize : RecordSize))
+            return null;
+        var read = own.IsResource ? ReadResourceRecord(redirect.Record, own.Index, Header.PayloadStart, end) : ReadRecord(redirect.Record, own.Index, Header.PayloadStart, end);
+        return read == null ? null : new Rpf9Entry(own.Index, read.Offset, read.StoredSize, read.DeclaredSize, read.Flags)
+        {
+            NameOffset = own.NameOffset, NameHash = own.NameHash, RecordAt = own.RecordAt, ResourceFlags = read.ResourceFlags, Encryption = own.Encryption,
+            Compression = own.Compression, Chunks = own.IsResource || redirect.Items.Length == 0 ? null : redirect.Items, ChangedBy = owner, Original = own,
+        };
     }
 
     void Recognize(Rpf9Entry entry, Span<byte> head, byte[] sample, ArchivePayloadRead read)
@@ -611,11 +694,14 @@ public sealed partial class Rpf9Archive : IDisposable
                 continue;
             }
             entry.IsNamed = false;
-            string name = $"{entry.Offset:x8}.{extension}";
+            string name = $"{entry.NameOffset:x8}.{extension}";
             if (!used.Add(name))
-                used.Add(name = $"{entry.Offset:x8}_{entry.Index}.{extension}");
+                used.Add(name = $"{entry.NameOffset:x8}_{entry.Index}.{extension}");
             entry.Path = name;
         }
+        foreach (var entry in entries)
+            if (entry.Original is { } original)
+                (original.Path, original.IsNamed) = (entry.Path, entry.IsNamed);
     }
 
     /// <summary>
@@ -674,7 +760,15 @@ public sealed partial class Rpf9Archive : IDisposable
             return 0;
         int sample = (int)Math.Min(entry.StoredSize, HeadSampleSize);
         PayloadRead(entry, read)(entry.Offset, buffer.AsSpan(0, sample));
-        if (entry.DeclaredSize > entry.StoredSize)
+        if (entry.Chunks is { } items)
+        {
+            var chunks = Rpf9Redirect.FileChunks(items).ToList();
+            entry.Compression = chunks.Any(chunk => chunk.IsCompressed) ? Rpf9Compression.Zlib : Rpf9Compression.None;
+            if (chunks[0].IsCompressed)
+                return Rpf9Zlib.InflateHead(buffer, sample, head[..Math.Min(head.Length, chunks[0].Inflated)]);
+        }
+        // (A changed entry is stored the way its own data is, however little that saves.)
+        else if (entry.DeclaredSize > entry.StoredSize || entry.Compression != Rpf9Compression.None || IsSmallStream(entry, buffer, sample))
         {
             int expected = (int)Math.Min(head.Length, entry.DeclaredSize);
             int inflated = Rpf9Zlib.IsHeader(buffer.AsSpan(0, sample)) ? Rpf9Zlib.InflateHead(buffer, sample, head) : 0;
@@ -694,6 +788,12 @@ public sealed partial class Rpf9Archive : IDisposable
         buffer.AsSpan(0, count).CopyTo(head);
         return count;
     }
+
+    // Padded to 16 bytes, a small file's zlib stream can take as much room as the file itself, so its sizes don't tell
+    // that it is one. (989 files of the game's levels.rpf and core packs are stored so, the largest of 1,548 bytes.)
+    static bool IsSmallStream(Rpf9Entry entry, byte[] stored, int count) =>
+        !entry.IsResource && entry.DeclaredSize > 0 && count == entry.StoredSize && Rpf9Zlib.IsHeader(stored.AsSpan(0, count))
+        && Rpf9Zlib.InflateHead(stored, count, new byte[entry.DeclaredSize + 1]) == entry.DeclaredSize;
 
     // The record flag of a file stored as one raw DEFLATE stream (older tables).
     const uint RawDeflateFlag = 0x100;
@@ -764,7 +864,7 @@ public sealed partial class Rpf9Archive : IDisposable
             throw new ArgumentException("The entry is not a nested RPF9 archive.", nameof(entry));
         // An archive stored as it is is read in place, unless its payload is encrypted.
         if (entry.Compression == Rpf9Compression.None && !entry.IsEncrypted)
-            return new Rpf9Archive(stream, start + entry.Offset, entry.Size, System.IO.Path.GetFileName(entry.Path), false, streamLock, diskPath, keys, names);
+            return new Rpf9Archive(stream, start + entry.Offset, entry.Size, System.IO.Path.GetFileName(entry.Path), false, streamLock, diskPath, keys, names, changes);
         return OpenOwned(OpenFile(entry), System.IO.Path.GetFileName(entry.Path), keys, names);
     }
 
@@ -842,10 +942,12 @@ public sealed partial class Rpf9Archive : IDisposable
     /// </summary>
     bool Decode(Rpf9Entry entry, Stream destination)
     {
-        if (entry.Compression == Rpf9Compression.Zlib)
-            return Rpf9Zlib.Decode(PayloadRead(entry), entry.Offset, entry.StoredSize, entry.Size, destination);
         try
         {
+            if (entry.Chunks is { } chunks)
+                return DecodeChunks(entry, chunks, destination);
+            if (entry.Compression == Rpf9Compression.Zlib)
+                return Rpf9Zlib.Decode(PayloadRead(entry), entry.Offset, entry.StoredSize, entry.Size, destination);
             using var deflate = new DeflateStream(new ArchiveEntryStream(PayloadRead(entry), entry.Offset, entry.StoredSize, [], null),
                 CompressionMode.Decompress);
             var buffer = new byte[64 * 1024];
@@ -862,6 +964,29 @@ public sealed partial class Rpf9Archive : IDisposable
         {
             return false;
         }
+    }
+
+    bool DecodeChunks(Rpf9Entry entry, byte[] items, Stream destination)
+    {
+        var read = PayloadRead(entry);
+        long produced = 0;
+        foreach (var (at, stored, inflated, isCompressed) in Rpf9Redirect.FileChunks(items))
+        {
+            if (at + stored > entry.StoredSize)
+                return false;
+            var data = new byte[stored];
+            read(entry.Offset + at, data);
+            if (isCompressed)
+            {
+                var output = new byte[inflated];
+                if (Rpf9Zlib.InflateHead(data, stored, output) != inflated)
+                    return false;
+                data = output;
+            }
+            destination.Write(data);
+            produced += data.Length;
+        }
+        return produced == entry.DeclaredSize;
     }
 
     /// <summary>
@@ -891,7 +1016,7 @@ public sealed partial class Rpf9Archive : IDisposable
 
     void Read(long offset, Span<byte> data)
     {
-        if (offset < 0 || offset > Length - data.Length)
+        if (offset < 0 || offset > end - data.Length)
             throw new InvalidDataException($"Data in {Name} lies outside the RPF9 archive.");
         lock (streamLock)
         {
@@ -900,14 +1025,19 @@ public sealed partial class Rpf9Archive : IDisposable
         }
     }
 
-    /// <summary>Reads as <see cref="Read(long, Span{byte})"/> does, from another handle to the archive's file.</summary>
+    /// <summary>Reads as <see cref="Read(long, Span{byte})"/> does, from another handle to the archive's file if the data is in it.</summary>
     void ReadFrom(SafeFileHandle handle, long offset, Span<byte> data)
     {
         if (offset < 0 || offset > Length - data.Length)
             throw new InvalidDataException($"Data in {Name} lies outside the RPF9 archive.");
+        if ((stream is Rpf9OverlayStream overlay ? overlay.InArchive(start + offset, data.Length) : start + offset) is not long place)
+        {
+            Read(offset, data);
+            return;
+        }
         for (int done = 0; done < data.Length;)
         {
-            int count = RandomAccess.Read(handle, data[done..], start + offset + done);
+            int count = RandomAccess.Read(handle, data[done..], place + done);
             if (count == 0)
                 throw new EndOfStreamException();
             done += count;

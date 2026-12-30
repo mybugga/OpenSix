@@ -16,6 +16,7 @@
 #include "larp_console.h"
 #include "larp_console_text.h"
 #include "larp_entities.h"
+#include "larp_input.h"
 #include "larp_marks.h"
 #include "larp_names.h"
 #include "larp_overlay.h"
@@ -210,11 +211,6 @@ void GrabNoclip(const Guid& entity, bool vehicle)
     }
 }
 
-bool KeyDown(int vk)
-{
-    return (GetAsyncKeyState(vk) & 0x8000) != 0;
-}
-
 void NoclipFrame()
 {
     if (!g_noclip.load() && !g_noclipEntity.Valid())
@@ -344,7 +340,7 @@ void ModelCommand(const Args& args)
         std::wstring source = known && !known->source.empty() ? L", " + known->source : L"";
         if (!InGame(model))
             ConsolePrint(Tone::Error, L"%s (0x%016llX) isn't in the game%s.", name.c_str(), model,
-                known && !known->source.empty() ? L" though OpenSix lists it: is mods support installed and the game restarted?" : L"");
+                known && !known->source.empty() ? L" though OpenSix lists it: is the mod loader up to date and the game restarted?" : L"");
         else
             ConsolePrint(Tone::Good, L"%s (0x%016llX) is a %s model%s.", name.c_str(), model, KindName(KindOfModel(model)), source.c_str());
     });

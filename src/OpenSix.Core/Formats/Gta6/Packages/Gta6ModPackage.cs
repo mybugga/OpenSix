@@ -18,8 +18,8 @@ public sealed class Gta6ModPackage : IDisposable
     public const string Extension = ".o6mod";
     public const string ManifestEntry = "package.json", IconEntry = "icon.png", LicenceEntry = "licence.txt", ContentFolder = "content/";
 
-    readonly ZipArchive zip;
-    readonly Dictionary<string, ZipArchiveEntry> entries;
+    ZipArchive? zip;
+    Dictionary<string, ZipArchiveEntry> entries;
     string? temporary;
 
     public string Path { get; }
@@ -43,35 +43,50 @@ public sealed class Gta6ModPackage : IDisposable
     public static Gta6ModPackage Open(string path)
     {
         string name = System.IO.Path.GetFileName(path);
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        ZipArchive? zip = null;
+        var (zip, entries) = OpenZip(path);
         try
         {
-            try
-            {
-                ZipSafety.ValidateStructure(stream);
-                stream.Position = 0;
-                zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false, Encoding.UTF8);
-                ZipSafety.ValidateEntries(zip);
-            }
-            catch (Exception error) when (error is InvalidDataException or UnsafeZipException)
-            {
-                throw new InvalidDataException($"{name} is not a package OpenSix can open safely: {error.Message}.", error);
-            }
-            var entries = zip.Entries.Where(e => !e.FullName.EndsWith('/') && !e.FullName.EndsWith('\\'))
-                .ToDictionary(e => e.FullName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
             var manifestEntry = entries.GetValueOrDefault(ManifestEntry) ?? throw new InvalidDataException($"{name} is not a mod package (no {ManifestEntry}).");
             var manifest = ReadManifest(ZipSafety.Read(manifestEntry), name);
             return new Gta6ModPackage(path, zip, entries, manifest);
         }
         catch
         {
+            zip.Dispose();
+            throw;
+        }
+    }
+
+    static (ZipArchive Zip, Dictionary<string, ZipArchiveEntry> Entries) OpenZip(string path)
+    {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        ZipArchive? zip = null;
+        try
+        {
+            ZipSafety.ValidateStructure(stream);
+            stream.Position = 0;
+            zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false, Encoding.UTF8);
+            ZipSafety.ValidateEntries(zip);
+            return (zip, zip.Entries.Where(e => !e.FullName.EndsWith('/') && !e.FullName.EndsWith('\\'))
+                .ToDictionary(e => e.FullName.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase));
+        }
+        catch (Exception error)
+        {
             if (zip != null)
                 zip.Dispose();
             else
                 stream.Dispose();
+            if (error is InvalidDataException or UnsafeZipException)
+                throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is not a package OpenSix can open safely: {error.Message}.", error);
             throw;
         }
+    }
+
+    /// <summary>Lets go of the file, so that it can be written; it is opened again when something of it is read.</summary>
+    internal void LetGo()
+    {
+        zip?.Dispose();
+        zip = null;
     }
 
     /// <summary>
@@ -132,12 +147,19 @@ public sealed class Gta6ModPackage : IDisposable
         return target;
     }
 
-    ZipArchiveEntry Entry(string file) =>
-        entries.GetValueOrDefault(file.Replace('\\', '/')) ?? throw new InvalidDataException($"{System.IO.Path.GetFileName(Path)} has no {file}.");
+    /// <summary>The same, or null when the package doesn't have it.</summary>
+    public string? ExtractIfThere(string file) => Has(file) ? Extract(file) : null;
+
+    ZipArchiveEntry Entry(string file)
+    {
+        if (zip == null)
+            (zip, entries) = OpenZip(Path);
+        return entries.GetValueOrDefault(file.Replace('\\', '/')) ?? throw new InvalidDataException($"{System.IO.Path.GetFileName(Path)} has no {file}.");
+    }
 
     public void Dispose()
     {
-        zip.Dispose();
+        LetGo();
         if (temporary != null && Directory.Exists(temporary))
             Directory.Delete(temporary, recursive: true);
         temporary = null;

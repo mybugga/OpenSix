@@ -14,6 +14,13 @@ cmake_minimum_required(VERSION 3.20)
 # CI passes the app's version (-DOPENSIX_VERSION=1.2.0), so OpenSix can tell an older plugin from its own.
 set(OPENSIX_VERSION "1.0.0" CACHE STRING "Version stamped into the plugins")
 project(OpenSixPlugins VERSION ${OPENSIX_VERSION} LANGUAGES C CXX ASM_MASM RC)
+# The GTA VI mod loader's own version, which OpenSix reads out of the DLL (ModsFolder.LoaderVersionOf): every build that isn't a
+# release is stamped 1.0.0, whatever it can do. Mod packages name the lowest one they need (Gta6LoaderNeeds). Raise it with
+# each new ability, to the number of the release that will bring it, and ModsFolder.LoaderVersion with it.
+set(OPENSIX_LOADER_VERSION "0.10.0")
+if(OPENSIX_VERSION VERSION_GREATER_EQUAL "0.1.0" AND OPENSIX_LOADER_VERSION VERSION_GREATER OPENSIX_VERSION)
+    message(FATAL_ERROR "Release ${OPENSIX_VERSION} can't bring mod loader ${OPENSIX_LOADER_VERSION}: change the number here and in ModsFolder.LoaderVersion")
+endif()
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "GTA V is 64-bit: configure with -A x64")
@@ -59,11 +66,12 @@ opensix_plugin(opensix_asi OpenSix .asi)
 
 # GTA VI through larp: xinput1_4.dll beside larp.exe, standing in for the system's and using the game's "mods" folder.
 add_library(larp_xinput SHARED loader/proxy.cpp loader/xinput_stubs.asm loader/xinput1_4.def larp/larp.rc
-    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_image.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_stores.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp
+    larp/larp_addons.cpp larp/larp_asi.cpp larp/larp_image.cpp larp/larp_manifest.cpp larp/larp_mods.cpp larp/larp_overlay_files.cpp larp/larp_redirects.cpp larp/larp_status.cpp larp/larp_stores.cpp larp/larp_vehicles.cpp larp/larp_watch.cpp opensix_asi/mods_redirect.cpp
     larp/larp_animations.cpp larp/larp_camera.cpp larp/larp_clothes.cpp larp/larp_commands.cpp larp/larp_console.cpp larp/larp_console_text.cpp larp/larp_crash.cpp larp/larp_entities.cpp larp/larp_game_commands.cpp larp/larp_give.cpp larp/larp_guns.cpp larp/larp_input.cpp larp/larp_marks.cpp larp/larp_names.cpp larp/larp_natives.cpp larp/larp_objects.cpp larp/larp_overlay.cpp larp/larp_particles.cpp larp/larp_pools.cpp larp/larp_scene.cpp larp/larp_scene_file.cpp larp/larp_script.cpp larp/larp_seat.cpp larp/larp_walk.cpp larp/larp_weapon.cpp
     larp/larp_shv.cpp larp/larp_shv_ui.cpp larp/larp_shv_world.cpp)
 # It also runs ScriptHookVI scripts, exporting ScriptHookVI's functions (larp/larp_shv.cpp).
-target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll" SHVI_BUILD_DLL)
+target_compile_definitions(larp_xinput PRIVATE PROXY_XINPUT PROXY_FILE_NAME="xinput1_4.dll" SHVI_BUILD_DLL
+    OPENSIX_LOADER_VERSION=L"${OPENSIX_LOADER_VERSION}")
 target_include_directories(larp_xinput PRIVATE third_party/scripthookvi)
 # The console's graphics DLLs load on first use (delay-load): larp.exe loads this DLL at start-up, and the game must be
 # the one that brings Direct3D 12 into the process.
@@ -142,6 +150,11 @@ add_executable(tables_test tests/tables_test.cpp larp/larp_addons.cpp larp/larp_
 target_link_libraries(tables_test PRIVATE minhook psapi)
 set_target_properties(tables_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
+# Test host for the mods' data read straight from their files, on a made-up game folder.
+add_executable(overlay_files_test tests/overlay_files_test.cpp larp/larp_overlay_files.cpp larp/larp_manifest.cpp opensix_asi/mods_redirect.cpp)
+target_link_libraries(overlay_files_test PRIVATE minhook)
+set_target_properties(overlay_files_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
+
 # Test host for the console's wear command, on a made-up game.
 add_executable(wear_test tests/wear_test.cpp larp/larp_console_text.cpp)
 set_target_properties(wear_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
@@ -159,6 +172,10 @@ add_executable(script_test tests/script_test.cpp larp/larp_script.cpp)
 target_link_libraries(script_test PRIVATE minhook)
 add_library(other_mod SHARED tests/other_mod.cpp)
 set_target_properties(script_test other_mod PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
+
+# Test host for how key presses are kept for everybody who follows them, on a made-up keyboard.
+add_executable(keys_test tests/keys_test.cpp)
+set_target_properties(keys_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test")
 
 # Test host for the lists of the game's entities, on made-up pools.
 add_executable(pools_test tests/pools_test.cpp larp/larp_pools.cpp)

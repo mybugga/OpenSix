@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Formats.Gta6.Port;
 
 namespace OpenSix.Core.Tests;
 
@@ -188,13 +190,9 @@ public class Gta6ImportManifestTests : IDisposable
         game = Path.Combine(root, "game");
         mods = Path.Combine(game, "mods");
         Directory.CreateDirectory(Path.Combine(game, "data", "ttdb", "peds"));
-        var random = new Random(3);
         var packs = new byte[300_000];
-        random.NextBytes(packs);
+        new Random(3).NextBytes(packs);
         File.WriteAllBytes(Path.Combine(game, "packs.rpf"), packs);
-        var texture = new byte[50_000];
-        random.NextBytes(texture);
-        File.WriteAllBytes(Path.Combine(game, "data", "ttdb", "peds", "ttdb_peds_1_3.ttpf"), texture);
     }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
@@ -206,74 +204,125 @@ public class Gta6ImportManifestTests : IDisposable
         file.Write(Enumerable.Repeat(value, length).ToArray());
     }
 
-    [Fact]
-    public void CopiesOnceAndChecksTheCopy()
+    // The ranges in which two files of one length differ.
+    static List<(int Start, int End)> Differences(string first, string second)
     {
-        string copy = Gta6ImportManifest.EnsureCopy(game, mods, "packs.rpf");
-        Assert.True(Gta6ImportManifest.SameFile(Path.Combine(game, "packs.rpf"), copy));
-        Scribble(copy, 10, 4, 0xAA);
-        // The copy exists: it is used as it is, not copied again.
-        Assert.Equal(copy, Gta6ImportManifest.EnsureCopy(game, mods, "packs.rpf"));
-        Assert.False(Gta6ImportManifest.SameFile(Path.Combine(game, "packs.rpf"), copy));
-        Assert.False(File.Exists(copy + ".opensix-copy"));
+        byte[] a = File.ReadAllBytes(first), b = File.ReadAllBytes(second);
+        Assert.Equal(a.Length, b.Length);
+        var ranges = new List<(int Start, int End)>();
+        for (int i = 0; i < a.Length; i++)
+            if (a[i] != b[i])
+            {
+                if (ranges.Count > 0 && ranges[^1].End == i)
+                    ranges[^1] = (ranges[^1].Start, i + 1);
+                else
+                    ranges.Add((i, i + 1));
+            }
+        return ranges;
+    }
+
+    string Copy(string name)
+    {
+        string copy = Path.Combine(mods, name);
+        Directory.CreateDirectory(mods);
+        File.Copy(Path.Combine(game, name), copy);
+        return copy;
     }
 
     [Fact]
     public void UninstallRestoresTheSlotsAndRemovesCopiesThatMatchTheOriginal()
     {
-        string packs = Gta6ImportManifest.EnsureCopy(game, mods, "packs.rpf");
-        string texture = Gta6ImportManifest.EnsureCopy(game, mods, Path.Combine("data", "ttdb", "peds", "ttdb_peds_1_3.ttpf"));
-        var manifest = new Gta6ImportManifest();
+        string packs = Copy("packs.rpf");
         Scribble(packs, 1000, 500, 1);
         Scribble(packs, 200_000, 64, 2);
-        Scribble(texture, 4096, 100, 3);
-        manifest.Add("packs.rpf", 1000, 500, "metapeds_t/a.zdd");
-        manifest.Add("packs.rpf", 200_000, 64, "metapeds_t/b.zdd");
-        manifest.Add(@"data\ttdb\peds\ttdb_peds_1_3.ttpf", 4096, 100, "face texture");
-        manifest.Add("packs.rpf", 1000, 500, "again");
-        Assert.Equal(3, manifest.Slots.Count);
-        manifest.Save(mods);
-
-        Assert.Equal(0, Gta6ImportManifest.DifferencesOutside(Path.Combine(game, "packs.rpf"), packs, 0, 300_000, [(1000, 500), (200_000, 64)]));
-        Assert.Equal(64, Gta6ImportManifest.DifferencesOutside(Path.Combine(game, "packs.rpf"), packs, 0, 300_000, [(1000, 500)]));
+        new Gta6ImportManifest { Slots = [new("packs.rpf", 1000, 500, "metapeds_t/a.zdd"), new("packs.rpf", 200_000, 64, "metapeds_t/b.zdd")] }.Save(mods);
 
         var log = Gta6ImportManifest.Uninstall(game, mods);
         Assert.False(File.Exists(packs));
-        Assert.False(File.Exists(texture));
-        Assert.False(Directory.Exists(Path.Combine(mods, "data")));
         Assert.False(File.Exists(Path.Combine(mods, Gta6ImportManifest.FileName)));
-        Assert.Contains(log, line => line.Contains("removed"));
+        Assert.Single(log, line => line.EndsWith("the game's own again.", StringComparison.Ordinal));
     }
 
     [Fact]
     public void UninstallKeepsACopyOtherModsChanged()
     {
-        string packs = Gta6ImportManifest.EnsureCopy(game, mods, "packs.rpf");
-        var manifest = new Gta6ImportManifest();
+        string packs = Copy("packs.rpf");
         Scribble(packs, 1000, 500, 1);
-        manifest.Add("packs.rpf", 1000, 500, "metapeds_t/a.zdd");
-        manifest.Save(mods);
+        new Gta6ImportManifest { Slots = [new("packs.rpf", 1000, 500, "metapeds_t/a.zdd")] }.Save(mods);
         // Another mod's change, outside the import's slots.
         Scribble(packs, 50_000, 8, 9);
 
         Gta6ImportManifest.Uninstall(game, mods);
         Assert.True(File.Exists(packs));
-        Assert.Equal(8, Gta6ImportManifest.DifferencesOutside(Path.Combine(game, "packs.rpf"), packs, 0, 300_000, []));
-        Assert.Equal(0, Gta6ImportManifest.DifferencesOutside(Path.Combine(game, "packs.rpf"), packs, 0, 300_000, [(50_000, 8)]));
+        Assert.Equal([(50_000, 50_008)], Differences(Path.Combine(game, "packs.rpf"), packs));
     }
 
+    // Imported files lie below what mods change, so that these stay when the ped goes.
     [Fact]
-    public void RestoresOneTexturesRangesBeforeItIsWrittenAgain()
+    public void AnImportedPedGoesAndModsStay()
     {
-        string texture = Gta6ImportManifest.EnsureCopy(game, mods, Path.Combine("data", "ttdb", "peds", "ttdb_peds_1_3.ttpf"));
-        var manifest = new Gta6ImportManifest();
-        Scribble(texture, 4096, 100, 3);
-        Scribble(texture, 9000, 10, 4);
-        manifest.Add("data/ttdb/peds/ttdb_peds_1_3.ttpf", 4096, 100, "face texture 0x1");
-        manifest.Add("data/ttdb/peds/ttdb_peds_1_3.ttpf", 9000, 10, "iris texture 0x2");
-        manifest.Restore(game, mods, @"data\ttdb\peds\ttdb_peds_1_3.ttpf", "face texture 0x1");
-        string original = Path.Combine(game, "data", "ttdb", "peds", "ttdb_peds_1_3.ttpf");
-        Assert.Equal(10, Gta6ImportManifest.DifferencesOutside(original, texture, 0, 50_000, []));
-        Assert.Equal(0, Gta6ImportManifest.DifferencesOutside(original, texture, 0, 50_000, [(9000, 10)]));
+        var keys = Rpf9SyntheticArchive.Keys;
+        byte[] stock = Rpf9SyntheticArchive.Build(1, [Rpf9SyntheticArchive.Plain("a", [1, 2, 3]), Rpf9SyntheticArchive.Plain("b", [4, 5, 6])]);
+        File.WriteAllBytes(Path.Combine(game, "packs.rpf"), stock);
+        string packs = Gta6ModsArchive.Ready(game, mods, "packs.rpf", keys);
+        Assert.False(Gta6PedImporter.IsInstalled(mods));
+        Assert.Contains("Nothing to uninstall", Assert.Single(Gta6PedImporter.Uninstall(game, mods, keys).Log));
+        // Installing clothes writes the record anew, also when there is nothing in it.
+        new Gta6ImportManifest().Save(mods);
+        Assert.False(Gta6PedImporter.IsInstalled(mods));
+
+        Gta6ModsEdits.Replace(mods, packs, [new([0], [7]), new([1], [8])], keys, Gta6PedImporter.Owner, Rpf9ManifestLayer.Base);
+        Gta6ModsEdits.Replace(mods, packs, [1], [9], keys, owner: "package:other", layer: Rpf9ManifestLayer.Packages);
+        string texture = @"data\ttdb\peds\ttdb_peds_1_3.ttpf", loose = Path.Combine(mods, texture);
+        File.WriteAllBytes(Path.Combine(game, texture), Gta6TextureBackupTests.MadeUp(1, picture: 1));
+        Gta6TextureEdits.Replace(game, mods, texture, 0x1234, new byte[64 * 64 * 4], 64, 64, Gta6PedImporter.Owner, Rpf9ManifestLayer.Base);
+        Assert.True(Gta6LooseFile.IsDirect(loose));
+        Assert.True(Gta6PedImporter.IsInstalled(mods));
+        Assert.Empty(Gta6ModsEdits.Users(mods));
+        Assert.Equal([7, 9], Loaded());
+
+        var log = Gta6PedImporter.Uninstall(game, mods, keys).Log;
+
+        Assert.Contains(log, line => line.StartsWith("packs.rpf: 2 files", StringComparison.Ordinal));
+        Assert.Contains("data/ttdb/peds/ttdb_peds_1_3.ttpf: 1 textures restored.", log);
+        Assert.Equal([1, 9], Loaded());
+        Assert.False(Gta6PedImporter.IsInstalled(mods));
+        Assert.False(Gta6LooseFile.Exists(loose));
+        Gta6ModsEdits.RemoveOwner(mods, "package:other", keys);
+        Assert.Equal([1, 4], Loaded());
+        Assert.Equal(stock, File.ReadAllBytes(Path.Combine(game, "packs.rpf")));
+
+        // The first bytes of both files.
+        byte[] Loaded()
+        {
+            using var archive = Rpf9Archive.Open(packs, keys, null, Gta6ModsArchive.ChangesFor(packs));
+            return [.. archive.Entries.Select(entry => archive.Extract(entry)[0])];
+        }
+    }
+
+    // Two names, one after the other; the packs installed after them read them as the game's own.
+    [Gta6GameFact]
+    public void ANewPedNameIsInTheFilesThatPacksAreBuiltOn()
+    {
+        // (Not in the made-up game folder, which has a packs.rpf of its own.)
+        string folder = Gta6GameFactAttribute.Folder, mods = Path.Combine(root, "mods");
+        var keys = Rpf9Keys.Load(Rpf9Keys.DefaultFile);
+        foreach (string name in new[] { "opensix_test_a", "opensix_test_b" })
+            Gta6AddonPeds.AddPed(folder, mods, keys, name, "player_story000_01");
+
+        string packs = Path.Combine(mods, "packs.rpf");
+        Assert.False(File.Exists(packs));
+        byte[] Metapeds(string path)
+        {
+            using var archive = Rpf9Archive.Open(path, keys);
+            return archive.Extract(archive.Entries.First(entry => entry.NameHash == Rpf9Names.Hash(Gta6AddonPeds.MetapedsPath) && !entry.IsArchive && !entry.IsResource));
+        }
+        Assert.NotEqual(1, Gta6AddonPeds.SizeOf(Metapeds(packs), "opensix_test_a"));
+        Assert.NotEqual(1, Gta6AddonPeds.SizeOf(Metapeds(packs), "opensix_test_b"));
+        Assert.Equal(2, Gta6ModsEdits.Users(mods).Count);
+        Assert.Throws<InvalidOperationException>(() => Gta6AddonPeds.AddPed(folder, mods, keys, "opensix_test_a", "player_story000_01"));
+
+        Gta6ModsEdits.Remove(mods, [.. Gta6ModsEdits.Users(mods)]);
+        Assert.Equal(Metapeds(Path.Combine(folder, "packs.rpf")), Metapeds(packs));
     }
 }

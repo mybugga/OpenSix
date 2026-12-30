@@ -19,7 +19,8 @@ public static class Gta6ModPackageWriter
     /// <summary>
     /// Writes a package: the manifest and the files it names (path in the package -> file on disk), plus <c>icon.png</c> and
     /// <c>licence.txt</c> when given. Refuses a manifest with problems (<see cref="Gta6ModPackageManifest.Validate"/>) and
-    /// files past the sizes a package may hold. Written beside the target first and moved over it.
+    /// files past the sizes a package may hold, and notes in it the mod loader its items need (<see cref="Gta6LoaderNeeds"/>).
+    /// Written beside the target first and moved over it.
     /// </summary>
     public static void Write(string path, Gta6ModPackageManifest manifest, IReadOnlyDictionary<string, string> files)
     {
@@ -37,6 +38,7 @@ public static class Gta6ModPackageWriter
         if (named.Values.Sum(source => new FileInfo(source).Length) > ZipSafety.MaxTotalSize)
             throw new InvalidDataException($"The files are over {ZipSafety.MaxTotalSize >> 30} GB together, more than a package may hold.");
 
+        manifest.MinModLoader = Gta6LoaderNeeds.Of(manifest, named.GetValueOrDefault)?.ToString();
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
         string temporary = path + ".tmp";
         using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))

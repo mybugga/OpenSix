@@ -2,14 +2,17 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6.Packages;
 
 namespace OpenSix.Core.Formats.Gta6.Port;
 
 /// <summary>
 /// Brings a GTA VI mods folder written by an older OpenSix to the current layout (<see cref="Gta6ModsPaths"/>): OpenSix's
 /// files move from the mods folder itself into <c>mods\opensix</c>, and the single <c>opensix-redirects.txt</c> is split into
-/// one manifest file per owner (<see cref="Rpf9Manifest"/>). Nothing in the archives changes. Run before anything reads or
-/// writes the folder (<see cref="Prepare"/>); it does nothing once the folder is current.
+/// one manifest file per owner (<see cref="Rpf9Manifest"/>). The textures that an imported ped and packages replaced, which
+/// each noted in its own way, come into one list (<see cref="Gta6TextureEdits"/>). Nothing in the archives and texture
+/// databases changes. Run before anything reads the folder (<see cref="PrepareToRead"/>) or writes to it
+/// (<see cref="Prepare"/>); it does nothing once the folder is current.
 /// </summary>
 public static class Gta6ModsLayout
 {
@@ -29,8 +32,13 @@ public static class Gta6ModsLayout
         ("opensix-asset-addons.json", Gta6ModsPaths.AssetCatalog),
     ];
 
+    // How far adding textures had moved the rest of a database.
+    const string ShiftSuffix = ".opensix-addons";
+    // What packages had written over in texture databases.
+    const string PackageBackups = Gta6ModsPaths.Backups + @"\packages";
+
     // The ped installer's records beside its texture database copies (moved under backups\ttdb).
-    static readonly string[] TextureBackupSuffixes = [Gta6AddonParts.BeforeAddonsSuffix, Gta6AddonParts.AddonShiftSuffix];
+    static readonly string[] TextureBackupSuffixes = [Gta6AddonParts.BeforeAddonsSuffix, ShiftSuffix];
 
     static readonly (string From, string To)[] MovedFolders =
     [
@@ -38,12 +46,77 @@ public static class Gta6ModsLayout
         ("opensix-edits", Gta6ModsPaths.EditData),
     ];
 
-    /// <summary>Migrates the folder if it needs it and finishes an interrupted rebuild (<see cref="Gta6ModsRewind.Recover"/>).</summary>
+    /// <summary>
+    /// Has the folder ready to be changed: <see cref="PrepareToRead"/>, and nothing in it is for another version of the game
+    /// (<see cref="Gta6GameUpdate.LetGo"/>). Gives what there is to tell of it. Throws when copies were put over changes
+    /// (<see cref="Gta6LegacyCopies.PutOver"/>).
+    /// </summary>
     public static IReadOnlyList<string> Prepare(string modsFolder)
     {
+        var log = PrepareToRead(modsFolder);
+        return Gta6LegacyCopies.PutOver(modsFolder) is { } problem ? throw new InvalidOperationException(problem) : [.. log, .. Gta6GameUpdate.LetGo(modsFolder)];
+    }
+
+    /// <summary>
+    /// Migrates the folder if it needs it and finishes an interrupted conversion (<see cref="Gta6LegacySwitch.Recover"/>) or
+    /// rebuild (<see cref="Gta6ModsRewind.Recover"/>). Throws while another OpenSix converts the folder.
+    /// </summary>
+    public static IReadOnlyList<string> PrepareToRead(string modsFolder)
+    {
+        Gta6LegacySwitch.Recover(modsFolder);
         var log = NeedsMigration(modsFolder) ? Migrate(modsFolder) : [];
+        try
+        {
+            ListImportedTextures(modsFolder);
+            ListPackageTextures(modsFolder);
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException)
+        {
+            // A damaged list is for whoever needs it to tell: nothing else has to wait for it.
+        }
+        string backups = Path.Combine(modsFolder, Gta6ModsPaths.TextureBackups);
+        foreach (string shift in Directory.Exists(backups) ? Directory.EnumerateFiles(backups, "*" + ShiftSuffix, SearchOption.AllDirectories) : [])
+            File.Delete(shift);
         Gta6ModsRewind.Recover(modsFolder);
         return log;
+    }
+
+    // Before 0.10 an import noted the places that it wrote to: "face texture 0x106EACD552F25126" at 0x1234 of a database.
+    static void ListImportedTextures(string modsFolder)
+    {
+        var import = Gta6ImportManifest.Load(modsFolder);
+        var slots = import.Slots.Where(slot => Gta6LooseFile.IsKind(slot.File)).ToList();
+        if (slots.Count == 0)
+            return;
+        foreach (var (file, what) in slots.Select(slot => (slot.File, slot.What)).Distinct())
+            if (what.LastIndexOf("0x", StringComparison.Ordinal) is >= 0 and var at && ulong.TryParse(what.AsSpan(at + 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong texture))
+            {
+                bool painted = what.StartsWith("addon albedo ", StringComparison.Ordinal);
+                Gta6TextureEdits.List(modsFolder, file, texture, painted ? Gta6AddonParts.PaintOwner : Gta6PedImporter.Owner,
+                    painted ? Rpf9ManifestLayer.Dev : Rpf9ManifestLayer.Base);
+            }
+        import.Slots = [.. import.Slots.Except(slots)];
+        import.Save(modsFolder);
+    }
+
+    // Before 0.10 a package's textures were noted with what they were then, and what was there before was kept.
+    static void ListPackageTextures(string modsFolder)
+    {
+        var state = Gta6PackageState.Load(modsFolder);
+        bool changed = false;
+        foreach (var package in state.Packages)
+            for (int i = 0; i < package.Records.Count; i++)
+                if (package.Records[i] is { Type: "texture", File: { } file, Sha256: { } hash } record)
+                {
+                    Gta6TextureEdits.List(modsFolder, file, Convert.ToUInt64(record.Name, 16), Gta6PackageInstaller.Owner(package.Id), Rpf9ManifestLayer.Packages, hash);
+                    package.Records[i] = record with { Sha256 = null };
+                    changed = true;
+                }
+        if (!changed)
+            return;
+        state.Save(modsFolder);
+        if (Directory.Exists(Path.Combine(modsFolder, PackageBackups)))
+            Directory.Delete(Path.Combine(modsFolder, PackageBackups), recursive: true);
     }
 
     static bool NeedsMigration(string modsFolder) =>

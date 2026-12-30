@@ -6,6 +6,7 @@ using OpenSix.App.Services;
 using OpenSix.App.Viewers;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 
 namespace OpenSix.App;
@@ -88,7 +89,7 @@ public sealed partial class MainViewModel
             viewer = new TextViewerWindow(settings, name, [], hex: false, contentKind: "GTA VI particle effects",
                 displayText: effects.Describe(), textExportName: name + ".txt");
         viewer.Owner = Application.Current.MainWindow;
-        viewer.Show();
+        viewer.ShowViewer();
     }
 
     /// <summary>
@@ -127,7 +128,7 @@ public sealed partial class MainViewModel
             ulong hash = Rpf9Names.Hash(Gta6ParticleEffects.ModelArchivePath);
             foreach (string path in files.Where(File.Exists))
             {
-                var archive = Rpf9Archive.Open(path, keys);
+                var archive = Gta6ModsArchive.Open(path, keys);
                 opened.Add(archive);
                 if (archive.Entries.FirstOrDefault(entry => entry.IsArchive && entry.NameHash == hash) is not { } entry)
                     continue;

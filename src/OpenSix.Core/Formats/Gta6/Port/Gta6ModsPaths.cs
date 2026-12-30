@@ -2,7 +2,8 @@ namespace OpenSix.Core.Formats.Gta6.Port;
 
 /// <summary>
 /// Where OpenSix keeps its own files in a GTA VI mods folder: all under <c>mods\opensix</c>, so the mods folder itself holds
-/// only the archive copies the game reads. The in-game menu reads the lists in <see cref="State"/>, and the larp plugin reads <see cref="VehicleNames"/>, the manifests (<see cref="Archives.Rpf9.Rpf9Manifest.Folder"/>) and the
+/// only the files the game reads in place of its own, and Legacy copies. The in-game menu reads the lists in <see cref="State"/>,
+/// and the larp plugin reads <see cref="VehicleNames"/>, the manifests (<see cref="Archives.Rpf9.Rpf9Manifest.Folder"/>) and the
 /// research switches in <see cref="Dev"/> from here too (plugins/larp/larp_mods.cpp).
 /// </summary>
 public static class Gta6ModsPaths
@@ -37,13 +38,16 @@ public static class Gta6ModsPaths
     public const string PackageFiles = @"opensix\packages";
     /// <summary>The installed mod packages and what each of their items made (Packages.Gta6PackageInstaller).</summary>
     public const string PackageState = @"opensix\state\packages.json";
-    /// <summary>What packages' items wrote over in place (texture database blocks), kept to put back: a folder per package.</summary>
-    public const string PackageBackups = Backups + @"\packages";
     /// <summary>The contents of Edit mode's replacements, kept so they can be written again.</summary>
     public const string EditData = @"opensix\edits";
+    /// <summary>The replaced textures of the texture databases (<see cref="Gta6TextureEdits"/>), and what each of them needs.</summary>
+    public const string TextureEdits = @"opensix\state\textures.json";
+    public const string TextureEditData = EditData + @"\textures";
     /// <summary>The addon vehicles' names the plugin registers on their donors.</summary>
     public const string VehicleNames = @"opensix\vehicles.txt";
     public const string Backups = @"opensix\backups";
+    /// <summary>What texture databases were before mods added to them (<see cref="TextureBackup(string, string)"/>).</summary>
+    public const string TextureBackups = Backups + @"\ttdb";
     /// <summary>Research switches the plugin reads (watch.txt, vehicles-ownlook.txt): off unless the file exists.</summary>
     public const string Dev = @"opensix\dev";
     /// <summary>
@@ -56,12 +60,20 @@ public static class Gta6ModsPaths
     public const string ConsoleNames = @"opensix\console\names.txt";
     /// <summary>An unfinished move of other tools' data (<see cref="Gta6ModsRewind"/>), finished the next time the folder is used.</summary>
     public const string Rewind = @"opensix\state\rewind";
+    /// <summary>What a conversion took out of the mods folder, each file at the path it had there (<see cref="Gta6LegacySwitch"/>).</summary>
+    public const string Legacy = @"opensix\legacy";
+    /// <summary>The conversion whose old copies wait there, or that is under way.</summary>
+    public const string LegacyState = @"opensix\state\legacy.json";
+    /// <summary>What a conversion puts into the mods folder, until all of it is there.</summary>
+    public const string LegacyNew = @"opensix\state\legacy-new";
+    /// <summary>Held by the OpenSix that converts the folder.</summary>
+    public const string LegacyLock = @"opensix\state\converting.lock";
 
     public static string In(string modsFolder, string relative) => Path.Combine(modsFolder, relative);
 
     /// <summary>
-    /// The ped installer's record for a texture database copy at <paramref name="relative"/> in the mods folder (its state
-    /// before the addon textures, or the shift they caused): under backups\ttdb at the same path, with the suffix.
+    /// What the texture database at <paramref name="relative"/> in the mods folder was before mods added textures to it
+    /// (<see cref="Gta6TextureBackups"/>): under backups\ttdb at the same path, with the suffix.
     /// </summary>
     public static string TextureBackup(string modsFolder, string relative, string suffix)
     {
@@ -71,5 +83,5 @@ public static class Gta6ModsPaths
     }
 
     /// <summary>The path of that record in the mods folder; makes no folder for it.</summary>
-    public static string TextureBackup(string relative, string suffix) => Path.Combine(Backups, "ttdb", relative + suffix);
+    public static string TextureBackup(string relative, string suffix) => Path.Combine(TextureBackups, relative + suffix);
 }

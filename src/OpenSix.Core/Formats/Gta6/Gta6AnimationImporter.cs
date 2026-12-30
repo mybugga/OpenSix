@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Hashing;
@@ -8,6 +9,11 @@ namespace OpenSix.Core.Formats.Gta6;
 /// <summary>One imported clip: where it came from and how much of its skeleton was matched.</summary>
 /// <param name="ForPed">Whether a ped can play it; an object's clip moves that object alone.</param>
 public sealed record Gta6ImportedClip(string Name, string Source, int Frames, float Seconds, int Mapped, IReadOnlyList<string> Unmapped, bool ForPed = true);
+
+/// <summary>One dictionary to install: its data and resource flags, the clips the menu lists and its scene file, if any.</summary>
+/// <param name="NestedArchive">The path of the clip archive inside anim.rpf to add it to; null to have it chosen.</param>
+public sealed record Gta6AnimationAddon(string Dictionary, byte[] Data, ulong Flags, IReadOnlyList<(string Clip, string Label)> Clips,
+    string? NestedArchive = null, string? Scene = null);
 
 /// <summary>
 /// Imports animations from outside files (see <see cref="Gta6AnimationReaders"/>) into a GTA VI clip dictionary: each
@@ -105,54 +111,67 @@ public static class Gta6AnimationImporter
     }
 
     /// <summary>
-    /// Installs the dictionary into a larp mods folder's copy of anim.rpf as an addon entry of a nested clip archive: its
-    /// data appended to the archive file (in place of an earlier version's, other dictionaries' data moved out of the way and
-    /// back by <see cref="Port.Gta6ModsRewind"/>), its "add" line in its own manifest file (owner <c>anim &lt;name&gt;</c>), and its
+    /// Installs the dictionary into a mods folder's anim.rpf as an addon entry of a nested clip archive: its data added to the
+    /// archive (in place of an earlier version's), its "add" line in its own manifest file (owner <c>anim &lt;name&gt;</c>), and its
     /// clips in the menu's animation catalog with their labels.
     /// </summary>
     public static IReadOnlyList<string> Install(string modsFolder, Rpf9Keys keys, string dictionary, byte[] data, ulong flags,
-        IReadOnlyList<(string Clip, string Label)> catalog, string? nestedArchive = null, string? scene = null)
+        IReadOnlyList<(string Clip, string Label)> catalog, string? nestedArchive = null, string? scene = null) =>
+        Install(modsFolder, keys, [new Gta6AnimationAddon(dictionary, data, flags, catalog, nestedArchive, scene)]);
+
+    /// <summary>
+    /// Installs these dictionaries at once: what is in the mods folder is read, and other dictionaries' data moved, one time and
+    /// not once for each.
+    /// </summary>
+    /// <param name="starting">Called when nothing stands in their way and earlier versions are out, before the first is written.</param>
+    public static IReadOnlyList<string> Install(string modsFolder, Rpf9Keys keys, IReadOnlyList<Gta6AnimationAddon> addons, Action? starting = null)
     {
         var log = new List<string>(Port.Gta6ModsLayout.Prepare(modsFolder));
         string anim = Path.Combine(modsFolder, "anim.rpf");
-        if (!File.Exists(anim))
-            throw new FileNotFoundException("The mods folder has no anim.rpf copy to add the dictionary to (copy the game's anim.rpf into it first).", anim);
-        string owner = GroupPrefix + dictionary;
-        ulong nameHash = Rpf9Names.Hash(dictionary);
-        uint joaat = GtaHash.Joaat(dictionary);
+        if (!Rpf9Overlay.Exists(anim))
+            throw new FileNotFoundException("The mods folder has no anim.rpf to add the dictionary to.", anim);
         var files = Rpf9Manifest.Read(modsFolder);
-        var lines = files.SelectMany(file => file.Lines).ToList();
-
-        var (archiveId, nestedOffset, entryCount) = ChooseArchive(anim, keys, nestedArchive, PreviousArchive(lines, nameHash) ?? CatalogArchive(modsFolder, lines),
-            nameHash, dictionary);
-        int additions = lines.Count(line => line.StartsWith($"add {archiveId:X16} ", StringComparison.Ordinal) && !IsLineFor(line, nameHash));
-        if (entryCount + additions + 1 >= (entryCount < 0xFF ? 0xFF : 0xFFFF))
-            throw new InvalidDataException($"The nested archive {archiveId:X16} has no room left in the larp additions table.");
-
-        bool replacing = files.Any(file => file.Owner == owner);
-        foreach (var other in files.Where(file => file.Owner != owner && file.Lines.Any(line => IsLineFor(line, nameHash))))
-            log.Add($"{other.Owner} adds an entry named {dictionary} too; the one loaded later wins in the game.");
-        using var rewind = Port.Gta6ModsRewind.Begin(modsFolder, keys, anim, o => o == owner);
-        var (chain, streams) = Gta6AddonParts.Chain(data, flags);
-        byte[] payload = [.. new byte[16], .. chain];
-        long at = Rpf9Redirect.Append(anim, payload);
-        var record = new byte[Rpf9Archive.ResourceRecordSize];
-        BinaryPrimitives.WriteUInt64LittleEndian(record, flags);
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), checked((uint)(payload.Length / 16)));
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), checked((uint)((at - nestedOffset) / 16)));
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(16), Gta6ClipDictionary.ResourceKind);
-        var addition = new Rpf9Addition(archiveId, 2, [.. streams.SelectMany(s => Rpf9Redirect.ChunkItem(s.Inflated, s.Stored))],
-            [(Rpf9Addition.NameColumn, BitConverter.GetBytes(nameHash)), (Rpf9Addition.JoaatColumn, BitConverter.GetBytes(joaat)),
-             (Rpf9Addition.ResourceColumn, record)]);
-
-        Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Animations, owner, [], [addition]);
-        rewind.Finish();
-        WriteCatalog(modsFolder, dictionary, catalog);
-        Gta6SceneFile.Install(modsFolder, dictionary, scene);
-        log.Add($"Added {dictionary} ({(catalog.Count == 0 ? "" : $"{catalog.Count} clips for peds, ")}{data.Length} bytes, {payload.Length} stored) to anim.rpf archive {archiveId:X16} at {at}.");
-        log.Add(replacing ? $"Replaced the earlier {dictionary} entry." : $"Registered {dictionary} as a new entry.");
-        log.Add($"Wrote its manifest file (owner '{owner}') and {CatalogName}.");
+        var places = ChooseArchives(modsFolder, anim, keys, addons, files);
+        var owners = addons.Select(addon => GroupPrefix + addon.Dictionary).ToHashSet();
+        var replaced = files.Select(file => file.Owner).Where(owners.Contains).ToHashSet();
+        var others = files.SelectMany(file => file.Lines.Select(line => (file.Owner, Added(line)?.Name))).Where(other => other.Name != null).Distinct()
+            .ToLookup(other => other.Name, other => other.Owner);
+        using (var rewind = Port.Gta6ModsRewind.Begin(modsFolder, keys, anim, owners.Contains))
+        {
+            starting?.Invoke();
+            foreach (var (addon, place) in addons.Zip(places))
+            {
+                string owner = GroupPrefix + addon.Dictionary;
+                foreach (string other in others[Rpf9Names.Hash(addon.Dictionary)].Where(other => other != owner))
+                    log.Add($"{other} adds an entry named {addon.Dictionary} too; the one loaded later wins in the game.");
+                var (addition, at, stored) = Append(anim, addon, place);
+                Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Animations, owner, [new Rpf9ManifestSection(owner, [addition.ToLine()])], files);
+                log.Add($"Added {addon.Dictionary} ({(addon.Clips.Count == 0 ? "" : $"{addon.Clips.Count} clips for peds, ")}{addon.Data.Length} bytes, {stored} stored) to anim.rpf archive {place.Id:X16} at {at}.");
+                log.Add(replaced.Contains(owner) ? $"Replaced the earlier {addon.Dictionary} entry." : $"Registered {addon.Dictionary} as a new entry.");
+                log.Add($"Wrote its manifest file (owner '{owner}') and {CatalogName}.");
+            }
+            rewind.Finish();
+        }
+        WriteCatalog(modsFolder, [.. addons.Select(addon => addon.Dictionary)], [.. addons.SelectMany(addon => addon.Clips.Select(clip =>
+            new JsonObject { ["dictionary"] = addon.Dictionary, ["clip"] = clip.Clip, ["label"] = clip.Label }))]);
+        foreach (var addon in addons)
+            Gta6SceneFile.Install(modsFolder, addon.Dictionary, addon.Scene);
         return log;
+    }
+
+    // The dictionary's data at the end of anim.rpf, and the entry that points at it.
+    static (Rpf9Addition Addition, long At, int Stored) Append(string anim, Gta6AnimationAddon addon, (ulong Id, long Offset) place)
+    {
+        var (chain, streams) = Gta6AddonParts.Chain(addon.Data, addon.Flags);
+        byte[] payload = [.. new byte[16], .. chain];
+        var record = new byte[Rpf9Archive.ResourceRecordSize];
+        BinaryPrimitives.WriteUInt64LittleEndian(record, addon.Flags);
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), checked((uint)(payload.Length / 16)));
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(16), Gta6ClipDictionary.ResourceKind);
+        long at = Rpf9Redirect.Append(anim, payload, record, place.Offset);
+        return (new Rpf9Addition(place.Id, 2, [.. streams.SelectMany(s => Rpf9Redirect.ChunkItem(s.Inflated, s.Stored))],
+            [(Rpf9Addition.NameColumn, BitConverter.GetBytes(Rpf9Names.Hash(addon.Dictionary))), (Rpf9Addition.JoaatColumn, BitConverter.GetBytes(GtaHash.Joaat(addon.Dictionary))),
+             (Rpf9Addition.ResourceColumn, record)]), at, payload.Length);
     }
 
     /// <summary>The clip dictionaries installed into a larp mods folder.</summary>
@@ -165,86 +184,121 @@ public static class Gta6AnimationImporter
     /// moved back in its place by <see cref="Port.Gta6ModsRewind"/>), its manifest file, and its clips out of the menu's
     /// animation catalog.
     /// </summary>
-    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, string dictionary)
+    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, string dictionary) => Uninstall(modsFolder, keys, [dictionary]);
+
+    /// <summary>
+    /// Takes these dictionaries out at once: the other dictionaries' data is moved one time, not once for each that goes.
+    /// </summary>
+    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, IReadOnlyCollection<string> dictionaries)
     {
         var log = new List<string>(Port.Gta6ModsLayout.Prepare(modsFolder));
-        string anim = Path.Combine(modsFolder, "anim.rpf"), owner = GroupPrefix + dictionary;
-        if (File.Exists(anim))
+        string anim = Path.Combine(modsFolder, "anim.rpf");
+        var owners = dictionaries.Select(dictionary => GroupPrefix + dictionary).ToHashSet();
+        if (Rpf9Overlay.Exists(anim))
         {
-            using var rewind = Port.Gta6ModsRewind.Begin(modsFolder, keys, anim, o => o == owner);
-            Rpf9Manifest.Remove(modsFolder, owner);
+            using var rewind = Port.Gta6ModsRewind.Begin(modsFolder, keys, anim, owners.Contains);
+            Rpf9Manifest.Remove(modsFolder, owners);
             rewind.Finish();
         }
         else
-            Rpf9Manifest.Remove(modsFolder, owner);
-        WriteCatalog(modsFolder, dictionary, []);
-        Gta6SceneFile.Install(modsFolder, dictionary, null);
-        log.Add($"Took {dictionary} out of anim.rpf and {CatalogName}.");
+            Rpf9Manifest.Remove(modsFolder, owners);
+        WriteCatalog(modsFolder, dictionaries, []);
+        foreach (string dictionary in dictionaries)
+        {
+            Gta6SceneFile.Install(modsFolder, dictionary, null);
+            log.Add($"Took {dictionary} out of anim.rpf and {CatalogName}.");
+        }
         return log;
     }
 
-    // The nested archive to add to: the one named, else the one an earlier version (or the catalog's other dictionaries) went
-    // to, else the first clip archive. The dictionary must not collide with a stock entry there.
-    static (ulong Id, long Offset, uint Entries) ChooseArchive(string anim, Rpf9Keys keys, string? nestedArchive, ulong? previous, ulong nameHash,
-        string dictionary)
+    // The nested archive to add each dictionary to: the one named, else the one an earlier version (or the catalog's other
+    // dictionaries) went to, else the first clip archive. None may collide with a stock entry there, and all must have room.
+    static List<(ulong Id, long Offset)> ChooseArchives(string modsFolder, string anim, Rpf9Keys keys, IReadOnlyList<Gta6AnimationAddon> addons,
+        IReadOnlyList<Rpf9ManifestFile> files)
     {
+        var added = files.SelectMany(file => file.Lines).Select(Added).OfType<(ulong Archive, ulong? Name)>().ToList();
+        var previous = new Dictionary<ulong, ulong>();
+        foreach (var (id, name) in added)
+            if (name is { } known)
+                previous.TryAdd(known, id);
+        ulong? beside = CatalogArchive(modsFolder, previous);
+
         using var archive = Rpf9Archive.Open(anim, keys, Rpf9Names.Shared());
-        var candidates = archive.Entries.Where(e => e.IsArchive).ToList();
-        if (nestedArchive != null)
-            candidates = [candidates.FirstOrDefault(e => string.Equals(e.Path, nestedArchive, StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidDataException($"anim.rpf has no nested archive '{nestedArchive}'.")];
-        else if (previous == null)
-            candidates = [.. candidates.Where(e => e.Path.Contains("clip", StringComparison.OrdinalIgnoreCase)).Take(1)];
-        foreach (var entry in candidates)
+        var nested = archive.Entries.Where(e => e.IsArchive).ToList();
+        var tables = new Dictionary<long, (ulong Id, uint Entries, HashSet<ulong?> Names)>();
+        (ulong Id, uint Entries, HashSet<ulong?> Names) Table(Rpf9Entry entry)
         {
+            if (tables.TryGetValue(entry.Offset, out var table))
+                return table;
             using var inner = archive.OpenNested(entry);
-            if (nestedArchive == null && previous is { } id && inner.Header.ArchiveId != id)
-                continue;
-            if (inner.Entries.Any(e => e.NameHash == nameHash))
-                throw new InvalidDataException($"'{dictionary}' collides with a stock entry of {entry.Path}.");
-            return (inner.Header.ArchiveId, entry.Offset, inner.Header.EntryCount);
+            return tables[entry.Offset] = (inner.Header.ArchiveId, inner.Header.EntryCount, [.. inner.Entries.Select(e => e.NameHash)]);
         }
-        throw new InvalidDataException("Choose the nested clip archive to add the dictionary to with --archive <path inside anim.rpf>.");
+        Rpf9Entry Choose(string? named, ulong? id)
+        {
+            if (named != null)
+                return nested.FirstOrDefault(e => string.Equals(e.Path, named, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidDataException($"anim.rpf has no nested archive '{named}'.");
+            return (id == null ? nested.FirstOrDefault(e => e.Path.Contains("clip", StringComparison.OrdinalIgnoreCase)) : nested.FirstOrDefault(e => Table(e).Id == id))
+                ?? throw new InvalidDataException("Choose the nested clip archive to add the dictionary to with --archive <path inside anim.rpf>.");
+        }
+
+        var places = new List<(ulong Id, long Offset)>();
+        foreach (var addon in addons)
+        {
+            ulong hash = Rpf9Names.Hash(addon.Dictionary);
+            var entry = Choose(addon.NestedArchive, previous.TryGetValue(hash, out ulong earlier) ? earlier : beside);
+            var table = Table(entry);
+            if (table.Names.Contains(hash))
+                throw new InvalidDataException($"'{addon.Dictionary}' collides with a stock entry of {entry.Path}.");
+            places.Add((table.Id, entry.Offset));
+            if (addon.Clips.Count > 0)
+                beside ??= table.Id;
+        }
+        var arriving = addons.Select(addon => (ulong?)Rpf9Names.Hash(addon.Dictionary)).ToHashSet();
+        foreach (var place in places.GroupBy(place => place))
+        {
+            uint entries = tables[place.Key.Offset].Entries;
+            int additions = added.Count(line => line.Archive == place.Key.Id && !arriving.Contains(line.Name));
+            if (entries + additions + place.Count() >= (entries < 0xFF ? 0xFF : 0xFFFF))
+                throw new InvalidDataException($"The nested archive {place.Key.Id:X16} has no room left in the larp additions table.");
+        }
+        return places;
     }
 
-    // An "add" line whose name column is the dictionary's.
-    static bool IsLineFor(string line, ulong nameHash) => line.StartsWith("add ", StringComparison.Ordinal) &&
-        line.Contains($"{Rpf9Addition.NameColumn:X16}={Convert.ToHexString(BitConverter.GetBytes(nameHash))}", StringComparison.Ordinal);
-
-    static ulong? PreviousArchive(List<string> lines, ulong nameHash)
+    // The archive an "add" line adds to and the name hash it gives the entry; null for another line.
+    static (ulong Archive, ulong? Name)? Added(string line)
     {
-        string? line = lines.FirstOrDefault(l => IsLineFor(l, nameHash));
-        return line == null ? null : Convert.ToUInt64(line.Split(' ')[1], 16);
+        if (!line.StartsWith("add ", StringComparison.Ordinal) || !ulong.TryParse(line.Split(' ')[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong archive))
+            return null;
+        string column = $"{Rpf9Addition.NameColumn:X16}=";
+        int at = line.IndexOf(column, StringComparison.Ordinal) + column.Length;
+        return (archive, at >= column.Length && at + 16 <= line.Length && ulong.TryParse(line.AsSpan(at, 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong name)
+            ? BinaryPrimitives.ReverseEndianness(name) : null);
     }
 
-    // Where the catalog's other addon dictionaries were added: the archive of the first "add" line naming one of them.
-    static ulong? CatalogArchive(string modsFolder, List<string> lines)
+    // Where the catalog's other addon dictionaries were added: the archive of the first of them that has a line.
+    static ulong? CatalogArchive(string modsFolder, Dictionary<ulong, ulong> added)
     {
         string path = Path.Combine(modsFolder, CatalogName);
         if (!File.Exists(path))
             return null;
-        var dictionaries = (JsonNode.Parse(File.ReadAllText(path))?["animations"]?.AsArray() ?? [])
-            .Select(a => a?["dictionary"]?.GetValue<string>()).OfType<string>().Distinct();
-        foreach (string dictionary in dictionaries)
-            if (PreviousArchive(lines, Rpf9Names.Hash(dictionary)) is { } id)
+        foreach (string dictionary in (JsonNode.Parse(File.ReadAllText(path))?["animations"]?.AsArray() ?? []).Select(a => a?["dictionary"]?.GetValue<string>()).OfType<string>().Distinct())
+            if (added.TryGetValue(Rpf9Names.Hash(dictionary), out ulong id))
                 return id;
         return null;
     }
 
-    static void WriteCatalog(string modsFolder, string dictionary, IReadOnlyList<(string Clip, string Label)> clips)
+    // The clips in place of those the dictionaries had; other dictionaries' stay as they are.
+    static void WriteCatalog(string modsFolder, IReadOnlyCollection<string> dictionaries, IReadOnlyCollection<JsonObject> clips)
     {
         string path = Path.Combine(modsFolder, CatalogName);
         if (!File.Exists(path) && clips.Count == 0)
             return;
+        var replaced = dictionaries.ToHashSet<string?>();
         var root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new JsonObject() : new JsonObject();
         var animations = root["animations"]?.AsArray() ?? new JsonArray();
-        var kept = animations.Where(a => a?["dictionary"]?.GetValue<string>() != dictionary).Select(a => a!.DeepClone()).ToList();
-        var list = new JsonArray();
-        foreach (var node in kept)
-            list.Add(node);
-        foreach (var (clip, label) in clips)
-            list.Add(new JsonObject { ["dictionary"] = dictionary, ["clip"] = clip, ["label"] = label });
-        root["animations"] = list;
+        var kept = animations.Where(a => !replaced.Contains(a?["dictionary"]?.GetValue<string>())).Select(a => a!.DeepClone());
+        root["animations"] = new JsonArray([.. kept, .. clips]);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, root.ToJsonString(Port.Gta6ObjectPort.CatalogJson));
     }

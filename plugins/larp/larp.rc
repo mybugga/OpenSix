@@ -15,7 +15,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "OpenSix contributors"
-            VALUE "FileDescription", "OpenSix mods support for GTA VI (larp)"
+            VALUE "FileDescription", "OpenSix mod loader for GTA VI (larp)"
             VALUE "FileVersion", OPENSIX_VERSION_TEXT
             VALUE "InternalName", "opensix-larp"
             VALUE "OriginalFilename", "xinput1_4.dll"

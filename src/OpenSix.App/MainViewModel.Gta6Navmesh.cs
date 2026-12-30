@@ -16,7 +16,7 @@ public sealed partial class MainViewModel
         try
         {
             var navmesh = Gta6Navmesh.Load(file.Extract(), flags);
-            new SpatialViewerWindow(node.Name, navmesh.Mesh, settings) { Owner = Application.Current.MainWindow }.Show();
+            new SpatialViewerWindow(node.Name, navmesh.Mesh, settings) { Owner = Application.Current.MainWindow }.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
             InvalidOperationException or OverflowException)
@@ -40,7 +40,7 @@ public sealed partial class MainViewModel
             var xml = Gta6NavmeshSpatial.Load(data, flags).ToXml();
             var viewer = TextViewerWindow.CreateGta6NavmeshSpatialViewer(settings, node.Name, data, xml);
             viewer.Owner = Application.Current.MainWindow;
-            viewer.Show();
+            viewer.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
             InvalidOperationException or OverflowException)

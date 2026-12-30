@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -8,6 +7,7 @@ using System.Windows.Media;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
 using OpenSix.Core.Formats.Gta6.Packages;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Mods;
 
 namespace OpenSix.App.Tools;
@@ -38,14 +38,11 @@ public partial class InstalledPackagesWindow : Window
         this.main = main;
         this.game = game;
         this.mods = mods;
-        Intro.Text = Localized("Ui.InstalledPackages.Intro", mods.Root);
+        Intro.Text = InterfaceLocalization.Text("Ui.InstalledPackages.Intro", mods.Root);
         Activated += async (_, _) => await Reload();
     }
 
     internal bool IsFor(ModsFolder folder) => string.Equals(folder.Root, mods.Root, StringComparison.OrdinalIgnoreCase);
-
-    static string Localized(string key, params object[] values) =>
-        string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text(key), values);
 
     /// <summary>Reads the list again (the installer and other windows change it), keeping the selection.</summary>
     async Task Reload()
@@ -57,15 +54,15 @@ public partial class InstalledPackagesWindow : Window
         try
         {
             string root = mods.Root;
-            var (packages, stored) = await Task.Run(() =>
+            var (packages, stored, left) = await Task.Run(() =>
             {
                 var list = Gta6PackageState.Load(root).Packages;
-                return (list, list.Select(package => ReadStored(Path.Combine(root, package.File))).ToList());
+                return (list, list.Select(package => ReadStored(Path.Combine(root, package.File))).ToList(), Gta6GameUpdate.ModsOut(mods.GameRoot, root, KeyStore.Rpf9).Packages);
             });
-            var rows = packages.Select((package, i) => MakeRow(package, stored[i])).ToList();
+            var rows = packages.Select((package, i) => MakeRow(package, stored[i], left.Contains(package.Id))).ToList();
             Packages.ItemsSource = rows;
             Packages.SelectedItem = rows.FirstOrDefault(row => row.Id == selected);
-            Status.Text = rows.Count == 0 ? "" : Localized("Ui.InstalledPackages.Count", rows.Count);
+            Status.Text = rows.Count == 0 ? "" : InterfaceLocalization.Text("Ui.InstalledPackages.Count", rows.Count);
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -92,15 +89,17 @@ public partial class InstalledPackagesWindow : Window
         }
     }
 
-    Row MakeRow(Gta6InstalledPackage package, Stored stored)
+    // (left: out of the game since its files changed.)
+    Row MakeRow(Gta6InstalledPackage package, Stored stored, bool left)
     {
         string storedCopy = Path.Combine(mods.Root, package.File);
         var items = stored.Items?.Select(item => Gta6PackageItemLabels.Label(item, null)) ?? package.Items;
         string? warning = !package.Complete ? InterfaceLocalization.Text("Ui.InstalledPackages.Incomplete")
             : stored.Items == null ? InterfaceLocalization.Text("Ui.InstalledPackages.NoCopy")
+            : left ? InterfaceLocalization.Text("Ui.InstalledPackages.Left")
             : null;
         return new Row(package.Id, package.Name, package.Version,
-            Localized("Ui.InstalledPackages.Details", package.Author, package.Installed),
+            InterfaceLocalization.Text("Ui.InstalledPackages.Details", package.Author, package.Installed),
             string.Join(Environment.NewLine, items.Select(item => "•  " + item)), warning,
             PackageInstallerWindow.Gta6PackageIcon(stored.Icon), storedCopy);
     }
@@ -125,7 +124,7 @@ public partial class InstalledPackagesWindow : Window
     {
         if (Packages.SelectedItem is not Row row || busy)
             return;
-        if (AppMessageBox.Show(this, Localized("Ui.InstalledPackages.Confirm", row.Name, row.Version), Title,
+        if (AppMessageBox.Show(this, InterfaceLocalization.Text("Ui.InstalledPackages.Confirm", row.Name, row.Version), Title,
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
         using var lockObject = PackageInstallerWindow.LockInstaller(PackageInstallerWindow.Gta6LockId);
@@ -145,7 +144,7 @@ public partial class InstalledPackagesWindow : Window
         {
             main.ReleaseAllArchives();
             await Task.Run(() => Gta6PackageInstaller.Uninstall(row.Id, game.Folder, root, keys, progress));
-            result = Localized("Ui.InstalledPackages.Uninstalled", row.Name, row.Version);
+            result = InterfaceLocalization.Text("Ui.InstalledPackages.Uninstalled", row.Name, row.Version);
         }
         catch (Exception ex) when (ex is Gta6PackageException or IOException or InvalidDataException or InvalidOperationException
             or NotSupportedException or UnauthorizedAccessException)

@@ -64,10 +64,10 @@ public class Gta6ModsCommandLineTests
     public void GrownResourceKeepsItsGraphicsSection()
     {
         // w_me_baton_01.zft: 8,736 + 6,464 bytes; a patched copy 960 bytes longer, as the lightsaber mod makes it.
-        Assert.Equal(0x00001942000025E6UL, Gta6ModsWriter.GrownFlags(0x0000194200002226UL, 15_200 + 960));
-        Assert.Equal(0x0000194200002226UL, Gta6ModsWriter.GrownFlags(0x0000194200002226UL, 15_200));
-        Assert.Throws<InvalidDataException>(() => Gta6ModsWriter.GrownFlags(0x0000194200002226UL, 15_200 + 8));
-        Assert.Throws<InvalidDataException>(() => Gta6ModsWriter.GrownFlags(0x0000194200002226UL, 0x1940));
+        Assert.Equal(0x00001942000025E6UL, Gta6ModsEdits.GrownFlags(0x0000194200002226UL, 15_200 + 960));
+        Assert.Equal(0x0000194200002226UL, Gta6ModsEdits.GrownFlags(0x0000194200002226UL, 15_200));
+        Assert.Throws<InvalidDataException>(() => Gta6ModsEdits.GrownFlags(0x0000194200002226UL, 15_200 + 8));
+        Assert.Throws<InvalidDataException>(() => Gta6ModsEdits.GrownFlags(0x0000194200002226UL, 0x1940));
     }
 
     [Fact]
@@ -86,24 +86,6 @@ public class Gta6ModsCommandLineTests
         finally
         {
             Directory.Delete(folder, true);
-        }
-    }
-
-    [Fact]
-    public void GameRootIsFoundFromTheGameAndItsModsFolder()
-    {
-        string game = Directory.CreateTempSubdirectory("opensix-game-").FullName;
-        try
-        {
-            File.WriteAllBytes(Path.Combine(game, "packs.rpf"), []);
-            Directory.CreateDirectory(Path.Combine(game, "mods", "data", "ttdb"));
-            Assert.Equal(game, Gta6ModsWriter.FindGameRoot(Path.Combine(game, "data.rpf")));
-            Assert.Equal(game, Gta6ModsWriter.FindGameRoot(Path.Combine(game, "mods", "data", "ttdb", "x.ttpf")));
-            Assert.Equal(Path.Combine(game, "mods", "a.bin"), Gta6ModsWriter.ModsCopy(Path.Combine(game, "mods", "a.bin"), game));
-        }
-        finally
-        {
-            Directory.Delete(game, true);
         }
     }
 

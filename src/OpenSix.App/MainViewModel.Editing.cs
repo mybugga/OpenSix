@@ -41,6 +41,8 @@ public sealed partial class MainViewModel
             if (Selected(p) is [Rpf9FileNode gta6])
                 await ReplaceGta6PartWithGtavModel(gta6);
         }, p => Selected(p) is [Rpf9FileNode gta6] && CanReplaceGta6PartWithGtavModel(gta6));
+        RestoreOriginalCommand = new RelayCommand(async p => await RestoreOriginals(Selected(p)), p => CanRestoreOriginal(Selected(p)));
+        ChangedFilesCommand = new RelayCommand(ShowChangedGta6Files, () => Mods is { LoadedByRunner: true });
         DeleteCommand = new RelayCommand(p => DeleteItems(Selected(p)), p => CanEditHere && Selected(p).Count > 0);
         RenameCommand = new RelayCommand(p => RenameItem(Selected(p)), p => Selected(p) is [var node] && CanRenameItem(node));
         NewFolderCommand = new RelayCommand(CreateFolder, () => CanEditHere && LegacyArchiveAt(Current)?.LoadedFormat != LegacyArchiveFormat.Img3);

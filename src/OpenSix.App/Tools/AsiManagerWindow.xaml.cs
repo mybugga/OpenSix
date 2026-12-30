@@ -26,14 +26,14 @@ public partial class AsiManagerWindow : Window
         Refresh();
     }
 
-    /// <summary>GTA VI: OpenSix's plugin beside larp.exe, which loads the mods folder and the asi folder.</summary>
+    /// <summary>GTA VI: OpenSix's mod loader beside larp.exe, for the mods folder and the asi folder.</summary>
     public AsiManagerWindow(ModsFolder mods, string gameShortName, Func<Task<bool>> installRunnerPlugin, Func<bool> chooseRunnerFolder,
         Func<bool> chooseConsoleKey)
     {
         InitializeComponent();
         Heading.Text = $"{gameShortName} - ASI Manager";
-        PluginNote.Text = $"OpenSix's plugin (xinput1_4.dll beside larp.exe) makes {gameShortName} read the copies in the \"mods\" folder instead of " +
-                          $"its own files, and loads the *.asi plugins in the \"asi\" folder.";
+        PluginNote.Text = $"OpenSix's mod loader (xinput1_4.dll beside larp.exe) gives {gameShortName} what is changed and added in the \"mods\" folder, " +
+                          "and loads the *.asi plugins in the \"asi\" folder. The game's own files stay as they are.";
         OnlineNote.Visibility = Visibility.Collapsed;
         this.mods = mods;
         this.installRunnerPlugin = installRunnerPlugin;
@@ -98,7 +98,7 @@ public partial class AsiManagerWindow : Window
 
     IEnumerable<Panel> RunnerPanels()
     {
-        string payload = Path.Combine(AppContext.BaseDirectory, "plugins", "gta6-larp", ModsFolder.RunnerPluginFile);
+        string payload = ModsFolder.ShippedLoader;
         var state = !mods.IsRunnerPluginInstalled ? AsiState.NotInstalled : mods.IsRunnerPluginOutdated(payload) ? AsiState.UpdateRequired : AsiState.Installed;
         var details = new List<string>();
         if (mods.RunnerPluginVersion is { } version)
@@ -108,7 +108,7 @@ public partial class AsiManagerWindow : Window
             details.Add("The last time the game ran: " + problem);
         if (mods.RunnerLogsFolder is { } logs && state != AsiState.NotInstalled)
             details.Add($"Log: {Path.Combine(logs, "opensix-mods.log")}");
-        yield return new Panel("Mods support", "Loads the \"mods\" folder and the *.asi plugins of the \"asi\" folder into the game larp runs.",
+        yield return new Panel("Mod loader", "Changed files, mods and *.asi plugins only work in the game with it.",
             StateText(state), ActionText(state), string.Join("\n", details), state != AsiState.NotInstalled || File.Exists(payload), async () =>
             {
                 if (state == AsiState.Installed)

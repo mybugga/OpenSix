@@ -91,7 +91,7 @@ public sealed partial class MainViewModel
             window.ConfigureModelPreview(settings, (choice, clip, token) => LoadGta6PreviewModel(node, dictionary, choice, clip, window, token),
                 (model, clip) => ShowGta6Player(node, dictionary, model, clip, window), actorModel);
         window.Loaded += (_, _) => AddGta6BoneNames(window);
-        window.Show();
+        window.ShowViewer();
         return window;
     }
 
@@ -105,7 +105,7 @@ public sealed partial class MainViewModel
         viewer.ConfigureAnimationModelChooser(chooser => PickGta6AnimationModel(chooser, dictionaryNode));
         viewer.ConfigureClipList(() => owner.Activate());
         viewer.ConfigureAnimationLoading(chooser => PickGta6Animation(chooser, dictionaryNode));
-        viewer.Show();
+        viewer.ShowViewer();
         StatusMessage = fit is { } match ? viewer.PlayingSummary(match) : Text("Ui.Animation.NoMatch", clip?.Name ?? dictionaryNode.Name, model.Name);
     }
 
@@ -658,9 +658,9 @@ public sealed partial class MainViewModel
             try
             {
                 bool female = body.Contains("female", StringComparison.Ordinal);
-                // A body opened from the "mods" folder's packs.rpf wears the parts as modded there.
+                // A body wears the parts of the packs.rpf it was opened from, as modded there.
                 var ped = Gta6PedAssembly.Load(game.Folder, keys, body, female ? Gta6PedAssembly.DefaultFemaleParts : Gta6PedAssembly.DefaultMaleParts,
-                    gta6BoneNames, Gta6ModsPacks(node));
+                    gta6BoneNames, Gta6PacksOf(node));
                 var colours = Gta6PedColoursAsync().GetAwaiter().GetResult();
                 var textures = Gta6PedTextures(node.Name, ped, Gta6Textures(), colours, Gta6DefaultOutfit(game.Folder, keys, female));
                 var pedViewer = new ModelViewerWindow(node.Name, ped.Drawables, textures, settings) { Owner = Application.Current.MainWindow };
@@ -682,7 +682,7 @@ public sealed partial class MainViewModel
         }
         var viewer = new ModelViewerWindow(node.Name, file, settings, databaseTextures) { Owner = Application.Current.MainWindow };
         if (node is Rpf9FileNode model)
-            viewer.ReplaceEmbeddedInGame = Gta6EmbeddedReplace(model);
+            viewer.ReplaceEmbeddedInGame = Gta6TextureReplace(model, root: -1);
         if (file.Kind == Gta6DrawableFile.FragmentKind)
             ConfigureGta6VehicleAnimation(node, viewer);
         viewer.ConfigureAnimationLoading(owner => PickGta6Animation(owner, node));

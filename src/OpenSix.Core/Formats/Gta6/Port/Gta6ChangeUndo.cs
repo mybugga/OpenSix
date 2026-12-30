@@ -13,12 +13,21 @@ internal sealed class Gta6ChangeUndo(string modsFolder) : IDisposable
     readonly List<Action> steps = [];
 
     /// <summary>The change is whole: nothing is taken back.</summary>
-    public void Keep() => steps.Clear();
+    public void Keep()
+    {
+        steps.Clear();
+        Gta6TextureEdits.Collect(modsFolder);
+    }
 
     /// <summary>An archive that is only appended to.</summary>
     public void Archive(string relative)
     {
         string path = Path.Combine(modsFolder, relative);
+        if (Rpf9Overlay.Snapshot(path) is { } back)
+        {
+            steps.Add(back);
+            return;
+        }
         long end = Rpf9Redirect.DataEnd(path);
         steps.Add(() => Rpf9Redirect.Truncate(path, end));
     }
@@ -46,13 +55,17 @@ internal sealed class Gta6ChangeUndo(string modsFolder) : IDisposable
     /// <summary>A texture database that textures are added to (<see cref="Gta6TexturePack.AddTextures"/>), and its records.</summary>
     public void TextureDatabase(string relative)
     {
-        SmallFile(Gta6ModsPaths.PedImport);
-        SmallFile(Gta6ModsPaths.TextureBackup(relative, Gta6AddonParts.AddonShiftSuffix));
-        NewFile(Gta6ModsPaths.TextureBackup(relative, Gta6AddonParts.BeforeAddonsSuffix));
-        if (NewFile(relative))
+        SmallFile(Gta6ModsPaths.TextureEdits);
+        NewCopy(Gta6ModsPaths.TextureBackup(relative, Gta6AddonParts.BeforeAddonsSuffix));
+        if (NewCopy(relative))
             return;
         // Adding rewrites the block table and the index, which come first, and moves the rest down; new blocks go after it.
         string path = Path.Combine(modsFolder, relative);
+        if (Gta6LooseFile.Snapshot(path) is { } back)
+        {
+            steps.Add(back);
+            return;
+        }
         long dataStart = Gta6AddonParts.DataStart(path), length = new FileInfo(path).Length;
         byte[] head;
         using (var file = File.OpenRead(path))
@@ -64,24 +77,26 @@ internal sealed class Gta6ChangeUndo(string modsFolder) : IDisposable
             file.Position = 0;
             file.ReadExactly(head);
         }
-        steps.Add(() =>
-        {
-            string whole = path + ".tmp";
-            using (var changed = File.OpenRead(path))
-            using (var file = new FileStream(whole, FileMode.Create, FileAccess.Write))
-            {
-                file.Write(head);
-                changed.Position = head.Length + Gta6AddonParts.DataStart(path) - dataStart;
-                changed.CopyTo(file, 1 << 20);
-                file.SetLength(length);
-            }
-            File.Move(whole, path, overwrite: true);
-        });
+        steps.Add(() => Gta6LooseFile.Compose(path, Gta6LooseFile.Segment.Of(head),
+            Gta6LooseFile.Segment.Range(path, head.Length + Gta6AddonParts.DataStart(path) - dataStart, length - head.Length)));
+    }
+
+    // As NewFile, for one that may need no copy.
+    bool NewCopy(string relative)
+    {
+        string path = Path.Combine(modsFolder, relative);
+        if (Gta6LooseFile.Exists(path))
+            return false;
+        steps.Add(() => Gta6LooseFile.Delete(path));
+        return true;
     }
 
     /// <summary>Takes the change back, the last file first. One that can't be written keeps data nothing uses.</summary>
     public void Dispose()
     {
+        if (steps.Count == 0)
+            return;
+        steps.Insert(0, () => Gta6TextureEdits.Collect(modsFolder));
         foreach (var step in Enumerable.Reverse(steps))
             try
             {

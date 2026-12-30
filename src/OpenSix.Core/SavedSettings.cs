@@ -31,6 +31,13 @@ public static class SavedSettings
         return candidates.FirstOrDefault(folder => !string.IsNullOrEmpty(folder) && System.IO.File.Exists(System.IO.Path.Combine(folder, "packs.rpf")));
     }
 
+    /// <summary>The folder of the program that runs GTA VI, chosen in the app, when it still holds one.</summary>
+    public static string? Gta6RunnerFolder()
+    {
+        using var settings = Load();
+        return settings != null && Text(settings.RootElement, "Gta6RunnerFolder") is { Length: > 0 } folder && Mods.ModsFolder.IsRunnerFolder(folder) ? folder : null;
+    }
+
     /// <summary>The blender.exe chosen in the app's options, when it still exists.</summary>
     public static string? BlenderPath()
     {

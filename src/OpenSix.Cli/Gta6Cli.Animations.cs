@@ -945,8 +945,10 @@ static partial class Gta6Cli
             var (game, mods) = Folders(options);
             if (own.Length > 0)
                 Gta6ParticleInstaller.RequireRoom(game, mods, keys.Value, [.. own.Select(effect => effect.Built.Dictionary)]);
-            foreach (string archive in own.Length > 0 ? new[] { "anim.rpf", "data.rpf" } : ["anim.rpf"])
-                Gta6VehicleInstaller.ModsCopy(game, mods, archive, log);
+            string[] archives = own.Length > 0 ? ["anim.rpf", "data.rpf"] : ["anim.rpf"];
+            Gta6ModsArchive.Need(mods, archives);
+            foreach (string archive in archives)
+                Gta6ModsArchive.Ready(game, mods, archive, keys.Value);
             log.AddRange(Gta6AnimationImporter.Install(mods, keys.Value, dictionary, data, flags, Gta6AnimationImporter.Catalog(clips, "", ""), scene: scene));
             foreach (var (effect, label) in own)
                 log.AddRange(Gta6ParticleInstaller.Install(mods, keys.Value, effect, label));

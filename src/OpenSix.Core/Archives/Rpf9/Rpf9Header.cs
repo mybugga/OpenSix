@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 namespace OpenSix.Core.Archives.Rpf9;
 
 /// <summary>The plain 64-byte header at the start of every RPF9 archive, top-level or nested.</summary>
+/// <param name="ColumnCount">How many columns the table describes, <paramref name="TrailerColumnCount"/> of them kept in the trailer.</param>
 public sealed record Rpf9Header(
     uint PayloadStart,
     uint Split,
@@ -10,8 +11,8 @@ public sealed record Rpf9Header(
     ulong ArchiveId,
     uint GenerationWord,
     uint GenerationConstant,
-    ushort VersionLow,
-    ushort VersionHigh,
+    ushort ColumnCount,
+    ushort TrailerColumnCount,
     uint EntryCount,
     uint KeyId,
     uint Flags,

@@ -75,14 +75,14 @@ public static class Gta6AddonInstaller
     public static IReadOnlyList<string> Install(IReadOnlyList<string> packFiles, string gameFolder, string modsFolder, Rpf9Keys keys,
         IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var recovered = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         var state = Load(modsFolder);
         if (Refusal(state, packFiles) is { } refusal)
             throw new InvalidOperationException(refusal);
         bool beside = CanChangeClothes(modsFolder, state) && packFiles.All(IsClothing);
         var names = new List<string>();
-        Gta6ModsWriter.NeedRoom(modsFolder, Need(gameFolder, modsFolder, packFiles));
-        var recovered = new List<string>();
+        Gta6ModsArchive.Need(modsFolder, Files(modsFolder, packFiles));
+        Gta6ModsRoom.Need(modsFolder, Need(modsFolder, packFiles));
         Gta6TextureBackups.Recover(gameFolder, modsFolder, recovered, beside ? packFiles.SelectMany(ShardsOf) : Gta6TextureBackups.All);
         if (beside && WhyRebuild(modsFolder, state, packFiles, []) is { } why)
         {
@@ -146,29 +146,29 @@ public static class Gta6AddonInstaller
     /// would refuse these packs, or null when it takes them.</summary>
     public static string? Refusal(string modsFolder, IReadOnlyList<string> packFiles) => Refusal(Load(modsFolder), packFiles);
 
+    /// <summary>What else than <see cref="Refusal(string, IReadOnlyList{string})"/> stands in the way too: the mod loader, or no room on the drive.</summary>
+    public static string? Problem(string modsFolder, IReadOnlyList<string> packFiles) => Refusal(modsFolder, packFiles)
+        ?? Gta6ModsArchive.Problem(modsFolder, Files(modsFolder, packFiles)) ?? Gta6ModsRoom.Problem(modsFolder, Need(modsFolder, packFiles));
+
+    /// <summary>The game's files that installing packs changes: packs.rpf, and the texture databases that their textures go in.</summary>
+    internal static IReadOnlyList<string> Files(string modsFolder, IReadOnlyList<string> packFiles) => ["packs.rpf", .. DatabasesOf(modsFolder, packFiles)];
+
+    // The installed packs' too: a rebuild adds theirs again.
+    static IEnumerable<string> DatabasesOf(string modsFolder, IReadOnlyList<string> packFiles) =>
+        packFiles.Concat(Load(modsFolder).Packs.Select(pack => Path.Combine(modsFolder, pack.File)).Where(File.Exists)).SelectMany(ShardsOf)
+            .Distinct().Order().Select(Gta6TextureBackups.Database);
+
     /// <summary>
-    /// The room installing packs needs: a copy of packs.rpf and of each texture database their textures go in, a second one
-    /// of each database as it was before the addons, those only that aren't there yet; and to work in, one database (each is
-    /// written anew beside itself) and the packs' own data. Without packs, for some not made yet: every database.
+    /// The room installing packs needs: their own data, and for each texture database that has a Legacy copy a second one as
+    /// it was before the addons, unless there is one yet, and one to work in (it is written anew beside itself).
     /// </summary>
-    public static Gta6SpaceNeed Need(string gameFolder, string modsFolder, IReadOnlyList<string>? packFiles = null)
+    public static Gta6SpaceNeed Need(string modsFolder, IReadOnlyList<string> packFiles)
     {
-        // The installed ones too: a rebuild adds theirs again.
-        var shards = packFiles == null ? [.. Gta6TextureBackups.All]
-            : packFiles.Concat(Load(modsFolder).Packs.Select(pack => Path.Combine(modsFolder, pack.File)).Where(File.Exists)).SelectMany(ShardsOf).ToHashSet();
-        string[] databases = [.. shards.Order().Select(Gta6TextureBackups.Database)];
-        var copies = Gta6ModsWriter.Missing(gameFolder, modsFolder, ["packs.rpf", .. databases]).ToList();
-        long largest = 0;
-        foreach (string database in databases)
-        {
-            string copy = Path.Combine(modsFolder, database), backup = Gta6ModsPaths.TextureBackup(database, Gta6AddonParts.BeforeAddonsSuffix);
-            long length = Gta6ModsWriter.LengthOf(File.Exists(copy) ? copy : Path.Combine(gameFolder, database));
-            largest = Math.Max(largest, length);
-            if (!File.Exists(Path.Combine(modsFolder, backup)))
-                copies.Add((backup, length));
-        }
-        // Each pack is kept, and its data goes into the copies.
-        return new Gta6SpaceNeed(copies, largest + 2 * (packFiles ?? []).Sum(Gta6ModsWriter.LengthOf));
+        var copies = DatabasesOf(modsFolder, packFiles).Where(database => File.Exists(Path.Combine(modsFolder, database)))
+            .Select(database => (Backup: Gta6ModsPaths.TextureBackup(database, Gta6AddonParts.BeforeAddonsSuffix), Length: Gta6ModsRoom.LengthOf(Path.Combine(modsFolder, database)))).ToList();
+        // Each pack is kept, and its data goes into the files the game reads.
+        return new Gta6SpaceNeed([.. copies.Where(copy => !File.Exists(Path.Combine(modsFolder, copy.Backup)))],
+            copies.Select(copy => copy.Length).DefaultIfEmpty().Max() + 2 * packFiles.Sum(Gta6ModsRoom.LengthOf));
     }
 
     static IEnumerable<int> ShardsOf(string packFile)
@@ -201,17 +201,38 @@ public static class Gta6AddonInstaller
 
     /// <summary>Takes a pack out and rebuilds (with none left, the mods folder is as before the addons).</summary>
     public static IReadOnlyList<string> Uninstall(string name, string gameFolder, string modsFolder, Rpf9Keys keys,
+        IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default) =>
+        Uninstall([name], gameFolder, modsFolder, keys, progress, cancellation);
+
+    /// <summary>
+    /// The packs <see cref="Uninstall(IReadOnlyCollection{string}, string, string, Rpf9Keys, IProgress{Gta6ImportProgress}?, CancellationToken)"/>
+    /// takes out: the installed ones, and those whose uninstall was interrupted, so that what stays isn't rebuilt yet.
+    /// </summary>
+    internal static IReadOnlyList<string> Removable(string modsFolder) => WithStored(modsFolder, Load(modsFolder).Packs.Select(p => p.Name), Gta6ModelPack.Extension);
+
+    // The names of the packs kept in the mods folder as well: an uninstall deletes that file last.
+    internal static IReadOnlyList<string> WithStored(string modsFolder, IEnumerable<string> installed, string extension)
+    {
+        string folder = Path.Combine(modsFolder, PacksFolder);
+        return [.. installed.Union(Directory.Exists(folder) ? Directory.GetFiles(folder, "*" + extension).Select(file => Path.GetFileNameWithoutExtension(file)) : [])];
+    }
+
+    /// <summary>Takes packs out and rebuilds once.</summary>
+    public static IReadOnlyList<string> Uninstall(IReadOnlyCollection<string> names, string gameFolder, string modsFolder, Rpf9Keys keys,
         IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default)
     {
-        Gta6ModsLayout.Prepare(modsFolder);
+        var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         var state = Load(modsFolder);
-        string stored = Path.Combine(modsFolder, PacksFolder, name + Gta6ModelPack.Extension);
-        bool clothing = File.Exists(stored) && IsClothing(stored);
-        if (state.Packs.RemoveAll(p => p.Name == name) == 0)
-            throw new InvalidOperationException($"{name} is not installed.");
-        var log = new List<string>();
-        bool beside = clothing && CanChangeClothes(modsFolder, state);
-        if (beside && WhyRebuild(modsFolder, state, [], [stored]) is { } why)
+        if (names.Except(Removable(modsFolder)).FirstOrDefault() is { } unknown)
+            throw new InvalidOperationException($"{unknown} is not installed.");
+        bool interrupted = state.Packs.RemoveAll(p => names.Contains(p.Name)) < names.Count;
+        string FileOf(string name) => Path.Combine(modsFolder, PacksFolder, name + Gta6ModelPack.Extension);
+        var stored = names.Select(FileOf).Where(File.Exists).ToList();
+        var clothes = names.Where(name => File.Exists(FileOf(name)) && IsClothing(FileOf(name))).ToHashSet();
+        bool beside = !interrupted && clothes.Count == names.Count && CanChangeClothes(modsFolder, state);
+        if (beside)
+            Gta6TextureBackups.Recover(gameFolder, modsFolder, log);
+        if (beside && WhyRebuild(modsFolder, state, [], stored) is { } why)
         {
             log.Add(why);
             beside = false;
@@ -219,18 +240,17 @@ public static class Gta6AddonInstaller
         }
         if (beside)
         {
-            var changes = ChangeClothes(gameFolder, modsFolder, keys, state, [], [stored], progress, cancellation).ToList();
+            log.AddRange(ChangeClothes(gameFolder, modsFolder, keys, state, [], stored, progress, cancellation));
             Save(modsFolder, state);
-            File.Delete(stored);
-            changes.Add($"{name} uninstalled.");
-            return changes;
+            stored.ForEach(File.Delete);
+            log.AddRange(names.Select(name => $"{name} uninstalled."));
+            return log;
         }
         Gta6TextureBackups.Recover(gameFolder, modsFolder, log, Gta6TextureBackups.All);
         Save(modsFolder, state);
         log.AddRange(Rebuild(gameFolder, modsFolder, keys, progress, cancellation));
-        if (File.Exists(stored))
-            File.Delete(stored);
-        log.Add(clothing ? $"{name} uninstalled." : $"{name} uninstalled (its model name stays registered, with nothing to wear).");
+        stored.ForEach(File.Delete);
+        log.AddRange(names.Select(name => clothes.Contains(name) ? $"{name} uninstalled." : $"{name} uninstalled (its model name stays registered, with nothing to wear)."));
         return log;
     }
 
@@ -241,18 +261,13 @@ public static class Gta6AddonInstaller
         var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         var state = Load(modsFolder);
         Gta6TextureBackups.Recover(gameFolder, modsFolder, log, Gta6TextureBackups.All);
-        string packsPath = Path.Combine(modsFolder, "packs.rpf");
-        if (!File.Exists(packsPath))
-        {
-            progress?.Report(new("Copying packs.rpf into the mods folder", 0.01));
-            Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, "packs.rpf", log);
-        }
+        string packsPath = Gta6ModsArchive.Ready(gameFolder, modsFolder, "packs.rpf", keys);
 
         // 1. Back to before the addons (other tools' data in packs.rpf is moved out of the way and back).
         progress?.Report(new("Taking out the addons' data", 0.03));
         using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, packsPath, owner => owner == Owner);
         foreach (string relative in Gta6TextureBackups.All.Select(Gta6TextureBackups.Database))
-            Gta6AddonParts.RestoreBeforeAddons(Path.Combine(modsFolder, relative), modsFolder, relative);
+            Gta6TextureBackups.Restore(gameFolder, modsFolder, relative, log);
         if (state.LeftTextures.Count > 0)
         {
             state.LeftTextures = [];
@@ -356,7 +371,7 @@ public static class Gta6AddonInstaller
                 .GroupBy(x => x.Group).Select(group => new Rpf9ManifestSection(group.Key, [.. group.Select(x => x.Line)])));
         rewind.Finish();
         progress?.Report(new("Done", 1));
-        log.Add($"{state.Packs.Count} pack(s) installed: {additions.Count} new entries, {redirects.Count} redirects; packs.rpf ends at {new FileInfo(packsPath).Length:N0} bytes.");
+        log.Add($"{state.Packs.Count} pack(s) installed: {additions.Count} new entries, {redirects.Count} redirects; packs.rpf ends at {Rpf9Overlay.LengthOf(packsPath):N0} bytes.");
         return log;
     }
 
@@ -465,9 +480,9 @@ public static class Gta6AddonInstaller
     /// </summary>
     public static bool ChangesClothesBeside(string modsFolder) => CanChangeClothes(modsFolder, Load(modsFolder));
 
-    // Whether the clothes can go in or out beside what is installed: something is, and its files are where it left them.
+    // Whether the clothes can go in or out beside what is installed: something is, and it is in the game.
     static bool CanChangeClothes(string modsFolder, Gta6AddonState state) => state.Packs.Count > 0 &&
-        File.Exists(Path.Combine(modsFolder, "packs.rpf")) && Rpf9Manifest.Find(modsFolder, Owner) != null;
+        Rpf9Overlay.Exists(Path.Combine(modsFolder, "packs.rpf")) && Rpf9Manifest.Find(modsFolder, Owner) is { IsEmptied: false };
 
     // For a rebuild that nobody asked for: cancelled halfway, it would leave what is installed out of the game.
     static (IProgress<Gta6ImportProgress>?, CancellationToken) ToTheEnd(IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation)
@@ -536,8 +551,8 @@ public static class Gta6AddonInstaller
         [.. packs.SelectMany(pack => pack.Manifest.Textures.Select(texture => (Pack: pack,
             Texture: texture with { Name = TextureName(pack.Manifest.Name, texture.Name) }))).DistinctBy(t => t.Texture.Name)];
 
-    // The packs' textures into the texture databases, each in the shard its hash picks. A shard that has addon textures
-    // already (its shift file is there) takes them beside those.
+    // The packs' textures into the texture databases, each in the shard its hash picks, beside the addon textures that are in it
+    // already.
     internal static void AddTextures(string gameFolder, string modsFolder, IEnumerable<Gta6ModelPack> packs, List<string> log, CancellationToken cancellation,
         Gta6ChangeUndo? undo = null)
     {
@@ -548,13 +563,8 @@ public static class Gta6AddonInstaller
             cancellation.ThrowIfCancellationRequested();
             string relative = Gta6TextureBackups.Database(shard.Key);
             undo?.TextureDatabase(relative);
-            string shiftFile = Gta6ModsPaths.TextureBackup(modsFolder, relative, Gta6AddonParts.AddonShiftSuffix), copy = Path.Combine(modsFolder, relative);
-            var earlier = File.Exists(shiftFile) && File.Exists(copy)
-                ? File.ReadAllText(shiftFile).Split(' ').Select(value => long.Parse(value, CultureInfo.InvariantCulture)).ToArray() : null;
-            if (earlier == null)
-                copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative);
+            string copy = Gta6ModsArchive.ReadyTextures(gameFolder, modsFolder, relative);
             Gta6TextureBackups.KeepOnce(modsFolder, relative);
-            long before = Gta6AddonParts.DataStart(copy);
             // (A pack is a zip: one reader at a time.)
             byte[] Read(Gta6ModelPack pack, string file)
             {
@@ -563,15 +573,7 @@ public static class Gta6AddonInstaller
             }
             var list = shard.Select(t => (Rpf9Names.Hash(t.Texture.Name), new Func<byte[]>(() => Read(t.Pack, t.Texture.File)), t.Texture.Width, t.Texture.Height)).ToList();
             log.AddRange(Gta6TexturePack.AddTextures(copy, list, normals, hash => shard.First(t => Rpf9Names.Hash(t.Texture.Name) == hash).Texture.Name));
-            long shift = Gta6AddonParts.DataStart(copy) - before;
-            if (shift > 0)
-            {
-                var importManifest = Gta6ImportManifest.Load(modsFolder);
-                importManifest.Slots = [.. importManifest.Slots.Select(slot => slot.File == Gta6ImportManifest.Normalize(relative) && slot.Offset >= before
-                    ? slot with { Offset = slot.Offset + shift } : slot)];
-                importManifest.Save(modsFolder);
-            }
-            File.WriteAllText(shiftFile, string.Create(CultureInfo.InvariantCulture, $"{earlier?[0] ?? before} {(earlier?[1] ?? 0) + shift}"));
+            Gta6TextureEdits.PutIn(gameFolder, modsFolder, relative, log);
         }
     }
 
@@ -623,29 +625,6 @@ public static class Gta6AddonInstaller
     // A part entry's part: its name without the +hi/+lo level.
     static string BaseName(string entry) =>
         entry.EndsWith("+hi", StringComparison.Ordinal) || entry.EndsWith("+lo", StringComparison.Ordinal) ? entry[..^3] : entry;
-
-    // An addon model registered before it had its own kit names the template as its asset owner: it owns itself now.
-    static Rpf9Redirect? OwnItself(string packsPath, Rpf9Keys keys, string name)
-    {
-        byte[] metapeds;
-        Rpf9Entry entry;
-        using (var archive = Rpf9Archive.Open(packsPath, keys))
-        {
-            entry = archive.Entries.First(e => e.NameHash == Rpf9Names.Hash(Gta6AddonPeds.MetapedsPath) && !e.IsArchive && !e.IsResource);
-            metapeds = archive.Extract(entry);
-        }
-        if (Gta6AddonPeds.SetMetapedsOwner(metapeds, name, name) is not { } edited)
-            return null;
-        try
-        {
-            Rpf9Archive.EditInPlace(packsPath, keys, [new Rpf9EntryEdit([entry.Index], Rpf9Replacement.FromBytes(edited))]);
-            return null;
-        }
-        catch (InvalidOperationException)
-        {
-            return Gta6AddonParts.RedirectFile(packsPath, keys, Gta6AddonPeds.MetapedsPath, edited).Redirect;
-        }
-    }
 
     // The model's own kit: the template's, each pack part's states naming the pack's textures and the model's own part
     // entries. A state is {drawable, albedo, normal, material} (u64s); variation states name the textures without the

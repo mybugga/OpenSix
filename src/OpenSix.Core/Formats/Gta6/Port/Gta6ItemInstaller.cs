@@ -3,7 +3,7 @@ using OpenSix.Core.Archives.Rpf9;
 namespace OpenSix.Core.Formats.Gta6.Port;
 
 /// <summary>
-/// The one step that puts the installed addons' items into the game's item database, in a mods copy of the story pack: the
+/// The one step that puts the installed addons' items into the game's item database, in the mods folder's story pack: the
 /// weapons' and the vehicles' items share one file, so whichever installer runs, the file is made from the game's own with
 /// the items of both, and what one removes leaves the other's as they were. The items come from the installers' own lists of
 /// what is installed. An edited file is ready before anything in the mods folder is touched, and a rebuild that fails puts
@@ -19,32 +19,27 @@ public static class Gta6ItemInstaller
     /// Rebuilds the item database for all installed addons, or takes the edited one out when none has an item.
     /// </summary>
     /// <param name="weapons">The weapons' items; null for those of the weapons installed (for the weapon installer, which saves its list last).</param>
-    /// <param name="copyForVehicles">Whether to copy the story pack (19 GB) for vehicles alone. Weapons can't do without it;
-    /// vehicles can only not be registered, so they wait until it is there or asked for.</param>
-    public static IReadOnlyList<string> Rebuild(string gameFolder, string modsFolder, Rpf9Keys keys, IReadOnlyList<Gta6CatalogItem>? weapons = null,
-        bool copyForVehicles = false)
+    public static IReadOnlyList<string> Rebuild(string gameFolder, string modsFolder, Rpf9Keys keys, IReadOnlyList<Gta6CatalogItem>? weapons = null)
     {
         var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         log.AddRange(Rebuild(gameFolder, modsFolder, keys, weapons ?? Gta6WeaponPort.CatalogItems(gameFolder, modsFolder, keys),
-            Gta6VehicleInstaller.CatalogItems(gameFolder, modsFolder, keys, log), copyForVehicles));
+            Gta6VehicleInstaller.CatalogItems(gameFolder, modsFolder, keys, log)));
         return log;
     }
 
     internal static List<string> Rebuild(string gameFolder, string modsFolder, Rpf9Keys keys, IReadOnlyList<Gta6CatalogItem> weapons,
-        IReadOnlyList<Gta6CatalogItem> vehicles, bool copyForVehicles)
+        IReadOnlyList<Gta6CatalogItem> vehicles)
     {
         var log = new List<string>();
-        if (vehicles.Count == 0 && copyForVehicles)
-            log.Add("No addon vehicle with a name of its own is installed.");
-        bool copied = File.Exists(Path.Combine(modsFolder, Gta6ItemCatalog.Archive));
-        if (vehicles.Count > 0 && weapons.Count == 0 && !copied && !copyForVehicles)
+        bool ready = Rpf9Overlay.Exists(Path.Combine(modsFolder, Gta6ItemCatalog.Archive));
+        // Vehicles can only not be registered without it, so taking one out is not held up by the mod loader.
+        if (vehicles.Count > 0 && weapons.Count == 0 && !ready && Gta6ModsArchive.Problem(modsFolder, Gta6ItemCatalog.Archive) is { } problem)
         {
-            log.Add("The addon vehicles drive and look as usual, but can't be registered as your own at a Pay 'n' Spray. To make that possible, run "
-                + $"opensix gta6 vehicle-shops once: it copies a game archive of {Gta6ModsWriter.Size(Gta6ModsWriter.LengthOf(Path.Combine(gameFolder, Gta6ItemCatalog.Archive)))} into the mods folder.");
+            log.Add($"The addon vehicles drive and look as usual, but can't be registered as your own at a Pay 'n' Spray. {problem} Then run opensix gta6 vehicle-shops.");
             vehicles = [];
         }
         IReadOnlyList<Gta6CatalogItem> items = [.. weapons, .. vehicles];
-        if (items.Count == 0 && !copied)
+        if (items.Count == 0 && !ready)
         {
             Rpf9Manifest.Remove(modsFolder, Owner);
             Rpf9Manifest.Remove(modsFolder, WeaponsOwner);
@@ -53,7 +48,7 @@ public static class Gta6ItemInstaller
         if (items.Count == 0 && !IsInstalled(modsFolder))
             return log;
         var files = Files(Path.Combine(gameFolder, Gta6ItemCatalog.Archive), keys, items, vehicles, log);
-        string story = Gta6VehicleInstaller.ModsCopy(gameFolder, modsFolder, Gta6ItemCatalog.Archive, log);
+        string story = Gta6ModsArchive.Ready(gameFolder, modsFolder, Gta6ItemCatalog.Archive, keys);
         if (IsOutdated(modsFolder))
             log.Add("An older OpenSix tool has installed weapons here since: the item database is made anew for all addons. Don't use that tool any more.");
         TakeOver(modsFolder);
@@ -61,7 +56,7 @@ public static class Gta6ItemInstaller
         // (The tables hold the hashes of paths without their extensions.)
         Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.Items, Owner,
             [.. files.Select(file => file.Path == null ? Gta6AddonParts.RedirectFile(story, keys, Path.ChangeExtension(file.NestedPath, null), file.Data).Redirect
-                : Gta6AddonParts.RedirectDeflatedFile(story, keys, file.NestedPath, file.Path, file.Data).Redirect)]);
+                : Gta6AddonParts.RedirectNestedFile(story, keys, file.NestedPath, file.Path, file.Data).Redirect)]);
         rewind.Finish();
         log.Add($"Catalog: {items.Count} item(s){(vehicles.Count > 0 ? $", {vehicles.Count} of them vehicles' with prices" : "")}.");
         return log;

@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using OpenSix.App.Browsing;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Formats.Gta6;
 
 namespace OpenSix.App;
@@ -69,7 +70,7 @@ public sealed partial class MainViewModel
                 .Where(cluster => cluster.StreamHash == entry.NameHash));
             var viewer = Viewers.TextViewerWindow.CreateGta6MetadataViewer(settings, node.Name, file.Extract(), xml, "Grand Theft Auto VI vertex streams");
             viewer.Owner = Application.Current.MainWindow;
-            viewer.Show();
+            viewer.ShowViewer();
             StatusMessage = $"{node.Name}: no drawable beside it draws these vertex buffers, so they are described rather than shown.";
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or

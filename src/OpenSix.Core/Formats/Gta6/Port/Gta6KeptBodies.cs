@@ -46,7 +46,7 @@ internal sealed class Gta6KeptBodies
         var recorded = record.Bodies.DistinctBy(body => Rpf9Names.Hash(body.Key)).ToDictionary(body => Convert.ToHexString(BitConverter.GetBytes(Rpf9Names.Hash(body.Key))));
         var starts = Gta6ModsRewind.NestedStarts(levels, keys);
         long dataEnd = Rpf9Redirect.DataEnd(levels);
-        using var input = File.OpenRead(levels);
+        using var input = Rpf9Overlay.OpenRead(levels);
         foreach (string line in Rpf9Manifest.Read(modsFolder).Where(file => file.Owner.StartsWith(Gta6VehicleInstaller.OwnerPrefix, StringComparison.Ordinal)).SelectMany(file => file.Lines))
         {
             if (Parse(line) is not var (nameHash, range, streams) || !recorded.TryGetValue(nameHash, out var body) || !starts.TryGetValue(range.ArchiveId, out long nested))
@@ -84,13 +84,8 @@ internal sealed class Gta6KeptBodies
     }
 
     /// <summary>Notes the bodies <see cref="Chain"/> gave, for the next rebuild.</summary>
-    public void Write(string modsFolder)
-    {
-        string path = Gta6ModsPaths.In(modsFolder, Gta6ModsPaths.VehicleBodies), temporary = path + ".tmp";
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(temporary, JsonSerializer.Serialize(new Record(Rule, written.OrderBy(b => b.Key, StringComparer.Ordinal).ToDictionary(b => b.Key, string? (b) => b.Value)), Gta6PortOptions.Json));
-        File.Move(temporary, path, overwrite: true);
-    }
+    public void Write(string modsFolder) => WholeFile.Write(Gta6ModsPaths.In(modsFolder, Gta6ModsPaths.VehicleBodies),
+        JsonSerializer.Serialize(new Record(Rule, written.OrderBy(b => b.Key, StringComparer.Ordinal).ToDictionary(b => b.Key, string? (b) => b.Value)), Gta6PortOptions.Json));
 
     static Record? Load(string modsFolder)
     {

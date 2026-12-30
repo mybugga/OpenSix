@@ -1,5 +1,7 @@
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
+using OpenSix.Core.Mods;
 
 namespace OpenSix.Core.Formats.Gta6;
 
@@ -14,13 +16,15 @@ public sealed class Gta6TextureDatabase
     const int CachedTextures = 64;
 
     readonly string gameFolder;
+    readonly bool withMods;
     readonly object gate = new();
     List<Gta6TexturePack>? packs;
     Dictionary<ulong, (int Pack, int Texture)>? index;
     readonly Dictionary<(ulong, int), Texture?> cache = [];
     readonly Queue<(ulong, int)> cacheOrder = new();
 
-    public Gta6TextureDatabase(string gameFolder) => this.gameFolder = gameFolder;
+    /// <param name="withMods">Have the textures as the game loads them, with what mods and the user added and replaced; else the game's own.</param>
+    public Gta6TextureDatabase(string gameFolder, bool withMods = false) => (this.gameFolder, this.withMods) = (gameFolder, withMods);
 
     /// <summary>The install's folder (the one holding data/ttdb).</summary>
     public string GameFolder => gameFolder;
@@ -113,7 +117,7 @@ public sealed class Gta6TextureDatabase
             Gta6TexturePack pack;
             try
             {
-                pack = Gta6TexturePack.Open(file);
+                pack = Gta6TexturePack.Open(withMods ? Gta6ModsArchive.TexturesPath(gameFolder, Path.Combine(gameFolder, ModsFolder.FolderName), Path.GetRelativePath(gameFolder, file)) : file);
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
             {

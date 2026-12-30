@@ -14,6 +14,7 @@ using OpenSix.Core.Archives.Rpf7;
 using OpenSix.Core.Archives.Rpf8;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Crypto;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.GtaIv;
 using OpenSix.Core.Formats.Gtav;
 using OpenSix.Core.Formats.Rdr2;
@@ -116,7 +117,7 @@ public partial class SearchWindow : Window
         // GTA VI archives are read with the keys the game folder gave, whether the game or one of its archives is searched.
         if ((standaloneArchive is Rpf9ArchiveNode || (standaloneArchive == null && !consoleSearch && main.Game?.Kind == GameKind.GtaVi)) &&
             KeyStore.Rpf9 is { } rpf9Keys)
-            openRpf9 = path => Rpf9Archive.Open(path, rpf9Keys, KeyStore.Rpf9Names);
+            openRpf9 = path => Gta6ModsArchive.Open(path, rpf9Keys, KeyStore.Rpf9Names);
         if (openRpf9 != null || (openLegacy != null && !UsesIvAudioSearch && !UsesMaxPayneAudioSearch))
             SearchFor.Items.Remove(AudioTracksItem);
         foreach (var category in SearchCategory.All)

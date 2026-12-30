@@ -351,7 +351,7 @@ void Submit()
 
 void Edit(UINT vk, const std::wstring& text)
 {
-    bool control = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool control = KeyDown(VK_CONTROL);
     Lock lock;
     auto wordLeft = [&]
     {

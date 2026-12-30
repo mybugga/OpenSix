@@ -5,6 +5,7 @@ using OpenSix.App.Browsing;
 using OpenSix.App.Services;
 using OpenSix.App.Viewers;
 using OpenSix.Core.Formats.Gta6;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 using OpenSix.Core.Media;
 
@@ -42,7 +43,7 @@ public partial class MainViewModel
                 source.CopyTo(target);
             }
             var video = Bink2Video.Open(library, file);
-            new VideoPlayerWindow(node.Name, video, temporary) { Owner = Application.Current.MainWindow }.Show();
+            new VideoPlayerWindow(node.Name, video, temporary) { Owner = Application.Current.MainWindow }.ShowViewer();
             temporary = null;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
@@ -67,8 +68,9 @@ public partial class MainViewModel
         try
         {
             var textures = Gta6TextureDictionary.Load(file.Extract(), flags);
-            new TextureViewerWindow(node.Name, textures.Dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: textures.Issues, replaceInGame: Gta6DictionaryReplace(file))
-                { Owner = Application.Current.MainWindow }.Show();
+            new TextureViewerWindow(node.Name, textures.Dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: textures.Issues, replaceInGame: Gta6TextureReplace(file, root: 0),
+                original: file.Original is { Entry.ResourceFlags: ulong own } original ? Gta6TextureDictionary.Load(original.Extract(), own).Dictionary : null)
+                { Owner = Application.Current.MainWindow }.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         {
@@ -78,14 +80,18 @@ public partial class MainViewModel
     }
 
     Gta6TextureDatabase? gta6TextureDatabase;
+    DateTime gta6TexturesSeen;
 
-    /// <summary>The selected GTA VI install's texture database (data/ttdb), indexed on first use; null for other games.</summary>
+    /// <summary>
+    /// The selected GTA VI install's texture database (data/ttdb) as the game loads it, indexed on first use and again after a
+    /// change; null for other games.
+    /// </summary>
     Gta6TextureDatabase? Gta6Textures()
     {
         if (Game is not { Kind: GameKind.GtaVi } game)
             return null;
-        if (gta6TextureDatabase?.GameFolder != game.Folder)
-            gta6TextureDatabase = new Gta6TextureDatabase(game.Folder);
+        if (gta6TextureDatabase?.GameFolder != game.Folder || gta6TexturesSeen != Gta6TexturesTime())
+            (gta6TextureDatabase, gta6TexturesSeen) = (new Gta6TextureDatabase(game.Folder, withMods: true), Gta6TexturesTime());
         return gta6TextureDatabase;
     }
 
@@ -185,17 +191,17 @@ public partial class MainViewModel
         }
         else if (status.Length > 0)
             StatusMessage = status;
-        CreateGta6ModelViewer(node, drawables, textures).Show();
+        CreateGta6ModelViewer(node, drawables, textures).ShowViewer();
     }
 
     /// <summary>
-    /// Shows a GTA VI texture database file (<c>data/ttdb/**/*.ttpf</c>) in the texture viewer, read-only. The files hold
+    /// Shows a GTA VI texture database file (<c>data/ttdb/**/*.ttpf</c>) in the texture viewer, as the game loads it. The files hold
     /// thousands of textures, so only the first <see cref="Gta6TexturePackShown"/> are shown, each up to
     /// <see cref="Gta6TexturePackSize"/> pixels; textures are named when the name list knows their hash.
     /// </summary>
     bool TryOpenGta6TexturePack(BrowserNode node)
     {
-        if (node is not DiskFileNode disk || !disk.Name.EndsWith(".ttpf", StringComparison.OrdinalIgnoreCase))
+        if (node is not DiskFileNode disk || !DiskFileNode.IsGta6TextureDatabase(disk.Name))
             return false;
         ShowGta6TexturePack(disk.Name, disk.Info.FullName);
         return true;
@@ -211,10 +217,13 @@ public partial class MainViewModel
         StatusMessage = $"Reading {name}...";
         try
         {
-            var (dictionary, issues, count) = await Task.Run(() => ReadGta6TexturePack(path, names));
+            string loaded = Gta6ModsArchive.LoadedPath(path);
+            var original = loaded == path ? null : Task.Run(() => ReadGta6TexturePack(path, names).Dictionary);
+            var (dictionary, issues, count) = await Task.Run(() => ReadGta6TexturePack(loaded, names));
             StatusMessage = count > Gta6TexturePackShown ? $"{name} holds {count:N0} textures; the texture viewer shows the first {Gta6TexturePackShown:N0}." : "";
-            new TextureViewerWindow(name, dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: issues, replaceInGame: Gta6TexturePackReplace(path))
-                { Owner = Application.Current.MainWindow }.Show();
+            new TextureViewerWindow(name, dictionary, null, settings, readOnlyGame: "Grand Theft Auto VI", issues: issues, replaceInGame: Gta6TexturePackReplace(path),
+                original: original == null ? null : await original)
+                { Owner = Application.Current.MainWindow }.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {

@@ -21,6 +21,7 @@ public partial class MainWindow : Window
         InitializeLayout();
         HideMissingProjectLinks();
         Loaded += (_, _) => SetViewMode(viewModel.ViewMode);
+        Activated += (_, _) => viewModel.RefreshGta6Changes();
         viewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(MainViewModel.Items))
@@ -236,6 +237,7 @@ public partial class MainWindow : Window
         SaveRawContentItem.Visibility = CopyItemPathItem.Visibility = extended ? Visibility.Visible : Visibility.Collapsed;
         DecompileScriptItem.Visibility = ViewModel.DecompileScriptCommand.CanExecute(FileList.SelectedItems) ? Visibility.Visible : Visibility.Collapsed;
         ReplaceWithGtavModelItem.Visibility = ViewModel.ReplaceWithGtavModelCommand.CanExecute(FileList.SelectedItems) ? Visibility.Visible : Visibility.Collapsed;
+        RestoreOriginalItem.Visibility = ViewModel.RestoreOriginalCommand.CanExecute(FileList.SelectedItems) ? Visibility.Visible : Visibility.Collapsed;
         var (copy, show) = ViewModel.ModsMenuState(selected);
         CopyToModsItem.Visibility = copy ? Visibility.Visible : Visibility.Collapsed;
         ShowInModsItem.Visibility = show ? Visibility.Visible : Visibility.Collapsed;

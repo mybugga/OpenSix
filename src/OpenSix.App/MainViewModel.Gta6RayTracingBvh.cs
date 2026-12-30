@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using OpenSix.App.Browsing;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Formats.Gta6;
 
 namespace OpenSix.App;
@@ -23,7 +24,7 @@ public sealed partial class MainViewModel
             var data = file.Extract();
             var viewer = Viewers.TextViewerWindow.CreateGta6MetadataViewer(settings, node.Name, data, ReadGta6RayTracingBvh(file, data, flags));
             viewer.Owner = Application.Current.MainWindow;
-            viewer.Show();
+            viewer.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or OverflowException)
         {

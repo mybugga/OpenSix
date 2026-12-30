@@ -29,12 +29,12 @@ public sealed class Favorite : ObservableObject
     public bool IsFolder => Children != null;
 }
 
-/// <summary>Where a change to one of GTA VI's own archives goes (asked each time, or the answer kept with "Don't ask again").</summary>
+/// <summary>Where a change of a file in one of GTA VI's own archives is written.</summary>
 public enum Gta6EditTarget
 {
-    Ask,
-    ModsCopy,
-    GameFile,
+    Mods,
+    /// <summary>The archive itself, as long as the file fits in the old one's place there. (1 was a copy in the "mods" folder.)</summary>
+    GameFile = 2,
 }
 
 public enum AppAppearance
@@ -162,8 +162,10 @@ public sealed partial class AppSettings
     /// <summary>The folder of larp.exe, which runs GTA VI on PC and loads OpenSix's mods plugin from there.</summary>
     public string? Gta6RunnerFolder { get; set; }
 
-    /// <summary>Where a change to one of GTA VI's own archives goes: asked each time unless "Don't ask again" kept an answer.</summary>
     public Gta6EditTarget Gta6EditTarget { get; set; }
+
+    /// <summary>The GTA VI "mods" folders whose Legacy copies, or the old ones after a conversion, the banner isn't to speak of.</summary>
+    public List<string> Gta6LegacyNotNow { get; set; } = [];
 
     /// <summary>Save content writes GTA V .ysc scripts as the code GTA V Script Decompiler produces.</summary>
     public bool SaveScriptsAsDecompiledCode { get; set; }

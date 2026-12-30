@@ -220,7 +220,7 @@ public partial class AnimationImportWindow : Window
 
     async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (built is not { Dictionary: var result } || !ClipDictionaryOutput.ConfirmCopy(this, gameFolder))
+        if (built is not { Dictionary: var result })
             return;
         var catalog = Gta6AnimationImporter.Catalog(result.Clips, LabelPrefixBox.Text, ClipPrefixBox.Text.Trim());
         await job.Run($"Installing {result.Name}", (progress, cancellation) =>

@@ -7,8 +7,8 @@ using OpenSix.Core.Mods;
 namespace OpenSix.Core.Formats.Gta6;
 
 /// <summary>Why the game has no room for more particle dictionaries (<see cref="Gta6ParticleInstaller.Refusal"/>).</summary>
-/// <param name="OldPlugin">There is room once the larp plugin is updated.</param>
-public sealed record Gta6ParticleRefusal(string Message, bool OldPlugin);
+/// <param name="Loader">The oldest mod loader with which there is room; null when none has it.</param>
+public sealed record Gta6ParticleRefusal(string Message, Version? Loader);
 
 /// <summary>
 /// Finds the game's particle dictionaries, and adds addon ones to a mods folder: the dictionary goes into the folder's
@@ -23,8 +23,9 @@ public static class Gta6ParticleInstaller
     const string Archive = "data.rpf";
 
     // The game's store of particle dictionaries has 240 places, the game has 226 of its own, and it stops while it starts
-    // when one finds no place. The larp plugin makes a place for each added one, but not one from before that.
-    const int MostWithOldPlugin = 14;
+    // when one finds no place. The mod loader makes a place for each added one, but not one from before that.
+    internal const int MostWithOldLoader = 14;
+    internal static Version LoaderForMore { get; } = new(0, 9, 0);
     const int MostNamed = 12;
 
     /// <summary>An installed effect, as the in-game menu lists it.</summary>
@@ -86,7 +87,7 @@ public static class Gta6ParticleInstaller
         Gta6ParticleAddon.ValidateName(built.Dictionary, "dictionary");
         var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
         string path = Path.Combine(modsFolder, Archive), owner = GroupPrefix + built.Dictionary;
-        if (!File.Exists(path))
+        if (!Rpf9Overlay.Exists(path))
             throw new FileNotFoundException($"The mods folder has no {Archive} copy to add the effect to (copy the game's {Archive} into it first).", path);
         ulong nameHash = Rpf9Names.Hash(built.Dictionary);
         var files = Rpf9Manifest.Read(modsFolder);
@@ -111,30 +112,54 @@ public static class Gta6ParticleInstaller
             Rpf9Manifest.Write(modsFolder, Rpf9ManifestLayer.AssetAddons, owner, [new Rpf9ManifestSection(Gta6AssetAddons.Group, [addition.ToLine()])]);
             rewind.Finish();
         }
-        WriteCatalog(modsFolder, built.Dictionary, [.. built.Effects.Select(effect => new Installed(built.Dictionary, effect,
+        WriteCatalog(modsFolder, [built.Dictionary], [.. built.Effects.Select(effect => new Installed(built.Dictionary, effect,
             built.Effects.Count == 1 ? label : $"{label} ({effect})"))]);
         log.Add($"{(replacing ? "Replaced" : "Added")} the particle dictionary {built.Dictionary}: {string.Join(", ", built.Effects)}.");
         return log;
     }
 
     /// <summary>Takes a dictionary <see cref="Install"/> added out of the mods folder.</summary>
-    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, string dictionary)
+    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, string dictionary) => Uninstall(modsFolder, keys, [dictionary]);
+
+    /// <summary>Takes these dictionaries out at once: what lies behind them in the archive is moved one time, not once for each.</summary>
+    public static IReadOnlyList<string> Uninstall(string modsFolder, Rpf9Keys keys, IReadOnlyCollection<string> dictionaries)
     {
         var log = new List<string>(Gta6ModsLayout.Prepare(modsFolder));
-        string path = Path.Combine(modsFolder, Archive), owner = GroupPrefix + dictionary;
-        if (Rpf9Manifest.Read(modsFolder).All(file => file.Owner != owner))
-            throw new ArgumentException($"No particle dictionary {dictionary} was installed with OpenSix's particle tools.");
-        if (File.Exists(path))
+        string path = Path.Combine(modsFolder, Archive);
+        var installed = OfTools(modsFolder);
+        if (dictionaries.FirstOrDefault(dictionary => !installed.Contains(dictionary)) is { } unknown)
+            throw new ArgumentException($"No particle dictionary {unknown} was installed with OpenSix's particle tools.");
+        var owners = dictionaries.Select(dictionary => GroupPrefix + dictionary).ToHashSet();
+        if (Rpf9Overlay.Exists(path))
         {
-            using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, path, o => o == owner);
-            Rpf9Manifest.Remove(modsFolder, owner);
+            using var rewind = Gta6ModsRewind.Begin(modsFolder, keys, path, owners.Contains);
+            Rpf9Manifest.Remove(modsFolder, owners);
             rewind.Finish();
         }
         else
-            Rpf9Manifest.Remove(modsFolder, owner);
-        WriteCatalog(modsFolder, dictionary, []);
-        log.Add($"Took the particle dictionary {dictionary} out.");
+            Rpf9Manifest.Remove(modsFolder, owners);
+        WriteCatalog(modsFolder, dictionaries, []);
+        log.AddRange(dictionaries.Select(dictionary => $"Took the particle dictionary {dictionary} out."));
         return log;
+    }
+
+    /// <summary>The dictionaries <see cref="Install"/> added, which <see cref="Uninstall(string, Rpf9Keys, string)"/> takes out.</summary>
+    internal static IReadOnlySet<string> OfTools(string modsFolder) =>
+        Rpf9Manifest.Owners(modsFolder, GroupPrefix).Select(owner => owner[GroupPrefix.Length..]).ToHashSet();
+
+    /// <summary>
+    /// Takes those of these dictionaries off the menu's list that nothing adds to the game any more: an uninstall that was
+    /// interrupted leaves them there.
+    /// </summary>
+    internal static void Unlist(string modsFolder, IReadOnlyCollection<string> dictionaries)
+    {
+        var listed = List(modsFolder).Select(effect => effect.Dictionary).Where(dictionaries.Contains).ToHashSet();
+        if (listed.Count == 0)
+            return;
+        var lines = Rpf9Manifest.AllLines(modsFolder).ToList();
+        listed.RemoveWhere(dictionary => lines.Any(line => Adds(line, Rpf9Names.Hash(dictionary))));
+        if (listed.Count > 0)
+            WriteCatalog(modsFolder, listed, []);
     }
 
     /// <summary>The addon effects in the mods folder, whichever tool added them.</summary>
@@ -155,7 +180,7 @@ public static class Gta6ParticleInstaller
         IReadOnlyCollection<string>? leaving = null)
     {
         string copy = Path.Combine(modsFolder, Archive);
-        using var archive = Rpf9Archive.Open(File.Exists(copy) ? copy : Path.Combine(gameFolder, Archive), keys);
+        using var archive = Rpf9Archive.Open(Rpf9Overlay.Exists(copy) ? copy : Path.Combine(gameFolder, Archive), keys);
         using var particles = archive.OpenNested(ParticleArchive(archive));
         return Refusal(particles.Header, modsFolder, adding, leaving ?? []);
     }
@@ -167,14 +192,14 @@ public static class Gta6ParticleInstaller
         string start = $"add {table.ArchiveId:X16} ";
         int count = adding.Count + Rpf9Manifest.AllLines(modsFolder)
             .Count(line => line.StartsWith(start, StringComparison.Ordinal) && !hashes.Any(hash => Adds(line, hash)));
-        // The plugin keeps the width of the table's indexes, whose largest value stands for none.
+        // The mod loader keeps the width of the table's indexes, whose largest value stands for none.
         long most = (table.EntryCount < 0xFF ? 0xFE : 0xFFFE) - table.EntryCount;
         if (count > most)
-            return new($"The game's archive has room for {most} added particle dictionaries, and there would be {count}: take some out first{Staying()}.", false);
-        if (count > MostWithOldPlugin && ModsFolder.RecordedRunner(modsFolder) is { } runner &&
+            return new($"The game's archive has room for {most} added particle dictionaries, and there would be {count}: take some out first{Staying()}.", null);
+        if (count > MostWithOldLoader && ModsFolder.RecordedRunner(modsFolder) is { } runner &&
             ModsFolder.KeepsStoreSizes(Path.Combine(runner, ModsFolder.RunnerPluginFile)))
-            return new($"With {count} added particle dictionaries the game would stop while it starts: OpenSix's plugin beside its runner is an older one, " +
-                $"which has room for {MostWithOldPlugin}. Update mods support for GTA VI in OpenSix, or take some out first{Staying()}.", true);
+            return new($"With {count} added particle dictionaries the game would stop while it starts: your mod loader has room for {MostWithOldLoader}. " +
+                $"Update it to {LoaderForMore} or newer in OpenSix, or take some out first{Staying()}.", LoaderForMore);
         return null;
 
         string Staying()
@@ -200,12 +225,12 @@ public static class Gta6ParticleInstaller
     static string Text(JsonNode entry, string field) => (string?)entry[field] ?? "";
 
     // The other kinds in the list, and other dictionaries' effects, stay as they are.
-    static void WriteCatalog(string modsFolder, string dictionary, IReadOnlyList<Installed> effects)
+    static void WriteCatalog(string modsFolder, IReadOnlyCollection<string> dictionaries, IReadOnlyList<Installed> effects)
     {
         string path = Gta6ModsPaths.In(modsFolder, Gta6ModsPaths.AssetCatalog);
         var catalog = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : [];
         var particles = new JsonArray();
-        foreach (var entry in Entries(catalog).Where(entry => Text(entry, "dictionary") != dictionary))
+        foreach (var entry in Entries(catalog).Where(entry => !dictionaries.Contains(Text(entry, "dictionary"))))
             particles.Add(entry.DeepClone());
         foreach (var effect in effects)
             particles.Add(new JsonObject { ["dictionary"] = effect.Dictionary, ["effect"] = effect.Effect, ["label"] = effect.Label });

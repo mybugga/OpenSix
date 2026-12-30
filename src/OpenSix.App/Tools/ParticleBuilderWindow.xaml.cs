@@ -10,7 +10,6 @@ using Microsoft.Win32;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
 using OpenSix.Core.Formats.Gta6.Packages;
-using OpenSix.Core.Mods;
 
 namespace OpenSix.App.Tools;
 
@@ -495,7 +494,7 @@ public partial class ParticleBuilderWindow : Window
 
     async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (await Build() is not { } built || !ParticleOutput.ConfirmCopy(this, gameFolder))
+        if (await Build() is not { } built)
             return;
         string label = project.Label ?? project.Name;
         if (await job.Run($"Installing {built.Dictionary}", (progress, cancellation) => ParticleOutput.Install(job, gameFolder, keys, built, label, progress, cancellation)))

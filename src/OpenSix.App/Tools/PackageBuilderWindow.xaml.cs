@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -31,6 +30,8 @@ public partial class PackageBuilderWindow : Window
     readonly ObservableCollection<PackageBuilderItem> items = [];
     string id = "";
     string? icon, gameBuild, minOpenSix, projectFolder;
+    // The mod loader that the author asks for, when it is newer than the one the items need.
+    Version? askedLoader;
     bool busy, changed, filling;
 
     public PackageBuilderWindow(MainViewModel main, GameInstallation game, ModsFolder? mods)
@@ -40,7 +41,11 @@ public partial class PackageBuilderWindow : Window
         this.game = game;
         this.mods = mods;
         Items.ItemsSource = items;
-        items.CollectionChanged += (_, _) => MarkChanged();
+        items.CollectionChanged += (_, _) =>
+        {
+            MarkChanged();
+            ShowLoader();
+        };
         foreach (string type in PackageItemDialog.Types)
         {
             var entry = new MenuItem { Header = InterfaceLocalization.Text($"Ui.PackageBuilder.Add.{type}"), Tag = type };
@@ -50,9 +55,6 @@ public partial class PackageBuilderWindow : Window
         Fill(new Gta6ModPackageManifest { Id = Guid.NewGuid().ToString("D"), Version = "1.0" }, null, null, null);
     }
 
-    static string Localized(string key, params object[] values) =>
-        string.Format(CultureInfo.CurrentUICulture, InterfaceLocalization.Text(key), values);
-
     // ------------------------------------------------------------------ the package
 
     void Fill(Gta6ModPackageManifest manifest, IEnumerable<PackageBuilderItem>? withItems, string? iconFile, string? licence)
@@ -61,6 +63,7 @@ public partial class PackageBuilderWindow : Window
         id = manifest.Id;
         gameBuild = manifest.GameBuild;
         minOpenSix = manifest.MinOpenSix;
+        askedLoader = Gta6LoaderNeeds.Read(manifest.MinModLoader);
         NameBox.Text = manifest.Name;
         VersionBox.Text = manifest.Version;
         AuthorBox.Text = manifest.Author;
@@ -74,7 +77,35 @@ public partial class PackageBuilderWindow : Window
             items.Add(item);
         CheckRows.Children.Clear();
         filling = false;
+        ShowLoader();
         changed = false;
+    }
+
+    /// <summary>Shows the oldest mod loader the package works with, and because of what.</summary>
+    void ShowLoader()
+    {
+        if (filling)
+            return;
+        var need = Gta6LoaderNeeds.Of(items.Select(item => item.Item), file => items.Select(item => item.Sources.GetValueOrDefault(file)).FirstOrDefault(source => source != null));
+        if (need != null && askedLoader <= need.Version)
+            askedLoader = null;
+        LoaderBox.Text = (askedLoader ?? need?.Version)?.ToString() ?? "";
+        string because = need == null ? "" : need.Together > 1 ? InterfaceLocalization.Text("Ui.PackageBuilder.Loader.Effects", need.Together)
+            : items.First(item => ReferenceEquals(item.Item, need.Item)).Label;
+        LoaderReason.Text = need == null ? InterfaceLocalization.Text("Ui.PackageBuilder.Loader.NoItems")
+            : askedLoader == null ? InterfaceLocalization.Text("Ui.PackageBuilder.Loader.Needed", because)
+            : InterfaceLocalization.Text("Ui.PackageBuilder.Loader.Asked", need.Version, because);
+    }
+
+    // Another version once it is written: the items' own when it is empty or older than that, and what it was when it is none.
+    void Loader_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        var before = askedLoader;
+        string written = LoaderBox.Text.Trim();
+        askedLoader = written.Length == 0 ? null : Gta6LoaderNeeds.Read(written) ?? before;
+        ShowLoader();
+        if (askedLoader != before)
+            MarkChanged();
     }
 
     void MarkChanged()
@@ -97,6 +128,7 @@ public partial class PackageBuilderWindow : Window
         Description = Optional(DescriptionBox.Text),
         GameBuild = gameBuild,
         MinOpenSix = minOpenSix,
+        MinModLoader = askedLoader?.ToString(),
         Items = [.. items.Select(item => item.Item)],
     };
 
@@ -147,7 +179,7 @@ public partial class PackageBuilderWindow : Window
             return;
         if (PackageInstallerWindow.Gta6PackageIcon(TryRead(dialog.FileName)) == null)
         {
-            AppMessageBox.Show(this, Localized("Ui.PackageBuilder.BadIcon", dialog.FileName), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppMessageBox.Show(this, InterfaceLocalization.Text("Ui.PackageBuilder.BadIcon", dialog.FileName), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         SetIcon(dialog.FileName);
@@ -168,14 +200,14 @@ public partial class PackageBuilderWindow : Window
         string path = PackagePath(file, new Dictionary<string, string>(), null);
         Gta6ModPackageItem item = Path.GetExtension(file).ToLowerInvariant() switch
         {
-            Gta6ModelPack.Extension => new Gta6PackagePedItem(path, Gta6PackageItemLabels.IsClothes(file) ? true : null),
+            Gta6ModelPack.Extension => new Gta6PackagePedItem(path, Gta6ModelPack.IsClothes(file) ? true : null),
             Gta6ObjectPack.Extension => new Gta6PackagePropItem(path),
             Gta6WeaponPack.Extension => new Gta6PackageWeaponItem(path),
             _ => new Gta6PackageVehicleItem(path),
         };
         items.Add(new PackageBuilderItem(item, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [path] = file }));
         Items.SelectedIndex = items.Count - 1;
-        Status.Text = Localized("Ui.PackageBuilder.Added", Path.GetFileName(file));
+        Status.Text = InterfaceLocalization.Text("Ui.PackageBuilder.Added", Path.GetFileName(file));
     }
 
     void Add_Click(object sender, RoutedEventArgs e)
@@ -288,7 +320,7 @@ public partial class PackageBuilderWindow : Window
         foreach (string problem in problems)
             CheckRows.Children.Add(CheckRow(problem, "AppErrorTextBrush"));
         if (problems.Count > 0)
-            Status.Text = Localized("Ui.PackageBuilder.HasProblems", problems.Count);
+            Status.Text = InterfaceLocalization.Text("Ui.PackageBuilder.HasProblems", problems.Count);
         return problems.Count == 0;
     }
 
@@ -319,11 +351,10 @@ public partial class PackageBuilderWindow : Window
             return;
         Gta6PackageCheck? check = null;
         var keys = KeyStore.Rpf9;
-        string? modsRoot = mods?.Root, runner = mods?.RunnerFolder;
-        bool ran = modsRoot == null || await Run(InterfaceLocalization.Text("Ui.PackageBuilder.Checking"), () => Task.Run(() =>
+        bool ran = mods == null || await Run(InterfaceLocalization.Text("Ui.PackageBuilder.Checking"), () => Task.Run(() =>
         {
             using var opened = Gta6ModPackage.Open(package);
-            check = Gta6PackageInstaller.Check(opened, game.Folder, modsRoot, keys, runner);
+            check = Gta6PackageInstaller.Check(opened, mods, keys);
         }));
         TryDelete(Path.GetDirectoryName(package)!);
         if (!ran)
@@ -343,7 +374,7 @@ public partial class PackageBuilderWindow : Window
             CheckRows.Children.Add(CheckRow(InterfaceLocalization.Text("Ui.PackageBuilder.NoProblems"), "AppMutedTextBrush"));
         Status.Text = check.CanInstall
             ? InterfaceLocalization.Text("Ui.PackageBuilder.CheckPassed")
-            : Localized("Ui.PackageBuilder.CheckFailed", check.Problems.Count);
+            : InterfaceLocalization.Text("Ui.PackageBuilder.CheckFailed", check.Problems.Count);
     }
 
     static void TryDelete(string folder)
@@ -376,7 +407,7 @@ public partial class PackageBuilderWindow : Window
             return;
         string output = dialog.FileName;
         if (await Run(InterfaceLocalization.Text("Ui.PackageBuilder.Writing"), () => Task.Run(() => Gta6ModPackageWriter.Write(output, manifest, files))))
-            Status.Text = Localized("Ui.PackageBuilder.Saved", output);
+            Status.Text = InterfaceLocalization.Text("Ui.PackageBuilder.Saved", output);
         TryDelete(work);
     }
 
@@ -426,7 +457,7 @@ public partial class PackageBuilderWindow : Window
                 manifest.Id = Guid.NewGuid().ToString("D");
             projectFolder = folder;
             Fill(manifest, loaded, File.Exists(iconFile) ? iconFile : null, licence);
-            Status.Text = Localized("Ui.PackageBuilder.Opened", folder);
+            Status.Text = InterfaceLocalization.Text("Ui.PackageBuilder.Opened", folder);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
         {
@@ -455,7 +486,7 @@ public partial class PackageBuilderWindow : Window
         if (iconFile != null)
             SetIcon(Path.Combine(folder, Gta6ModPackage.IconEntry));
         changed = false;
-        Status.Text = Localized("Ui.PackageBuilder.ProjectSaved", folder);
+        Status.Text = InterfaceLocalization.Text("Ui.PackageBuilder.ProjectSaved", folder);
     }
 
     /// <summary>

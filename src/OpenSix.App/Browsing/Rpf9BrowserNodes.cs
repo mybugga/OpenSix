@@ -1,9 +1,11 @@
 using System.IO;
+using OpenSix.App.Services;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6.Port;
 
 namespace OpenSix.App.Browsing;
 
-/// <summary>A read-only GTA VI (Xbox Series) archive opened on first use.</summary>
+/// <summary>A GTA VI (Xbox Series) archive opened on first use, as the game loads it: with what mods and the user changed.</summary>
 public sealed class Rpf9ArchiveNode(string name, long length, BrowserNode? parent, Func<Rpf9Archive> open)
     : BrowserArchiveNode(name, length, parent)
 {
@@ -122,6 +124,11 @@ public sealed class Rpf9FileNode(Rpf9ArchiveNode owner, Rpf9Entry entry, Browser
 {
     public override string Name { get; } = Path.GetFileName(entry.Path);
     internal Rpf9Entry Entry => entry;
+    public override bool IsChanged => entry.ChangedBy != null;
+    /// <summary>For a changed file, the game's own contents of it, to show beside the new ones; null for others.</summary>
+    internal Rpf9FileNode? Original => entry.Original is { } original ? new Rpf9FileNode(owner, original, Parent!) { IsOriginal = true } : null;
+    /// <summary>Whether this only shows what a changed file was: it can't be edited.</summary>
+    internal bool IsOriginal { get; private init; }
     /// <summary>The archive the entry is in.</summary>
     internal Rpf9ArchiveNode Owner => owner;
     public override NodeIcon Icon => Type.Icon;
@@ -131,16 +138,11 @@ public sealed class Rpf9FileNode(Rpf9ArchiveNode owner, Rpf9Entry entry, Browser
     (string Name, NodeIcon Icon) Type => type ??= entry.IsResource ? FileTypes.DescribeGtaViResource(Name) : FileTypes.Describe(Name);
     public override long? Size => entry.Size;
     public override long? StoredSize => entry.Compression != Rpf9Compression.None ? entry.StoredSize : null;
-    public override string Attributes => FileTypes.FormatAttributes(false, null, entry.Compression != Rpf9Compression.None, false);
+    public override string Attributes => FileTypes.FormatAttributes(false, null, entry.Compression != Rpf9Compression.None, false,
+        changed: entry.ChangedBy == null ? null : FileTypes.ChangedText(Gta6ModsEdits.IsUsers(entry.ChangedBy)));
 
-    /// <summary>
-    /// The contents an entry has outside its archive's table, when it has them: a GTA VI edit the game is pointed at when it
-    /// runs (the table still points at the old contents), so later edits and viewers start from the new ones.
-    /// </summary>
-    internal static Func<Rpf9FileNode, byte[]?>? EditedContents { get; set; }
-
-    public override byte[] Extract() => EditedContents?.Invoke(this) ?? owner.Archive.Extract(entry);
-    internal override Stream OpenFile() => EditedContents?.Invoke(this) is { } edited ? new MemoryStream(edited, writable: false) : owner.Archive.OpenFile(entry);
+    public override byte[] Extract() => owner.Archive.Extract(entry);
+    internal override Stream OpenFile() => owner.Archive.OpenFile(entry);
 
     /// <summary>A resource's system section (at most <paramref name="limit"/> bytes), without inflating its graphics section.</summary>
     internal byte[] ReadSystemData(int limit) => owner.Archive.ReadResourceSystemData(entry, limit);

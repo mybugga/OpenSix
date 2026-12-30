@@ -346,7 +346,7 @@ public partial class PortWindow : Window
         cancellable = false;
         if (!done || result == null)
             return;
-        job.WriteAll([.. result.Lines, result.Plan]);
+        job.WriteAll(result.Problem == null ? result.Lines : [.. result.Lines, result.Problem]);
         Result.Text = Report(result);
         ported = (setup, files, result);
         InstallButton.IsEnabled = AddToPackageButton.IsEnabled = true;
@@ -368,7 +368,8 @@ public partial class PortWindow : Window
     string Report(Gta6PortResult result)
     {
         var lines = result.Lines.ToLookup(kind.Matters);
-        return Paragraphs([Text("ToKnow"), .. lines[true].DefaultIfEmpty(Text("NothingToKnow")), result.Cost, Text("Details"), .. lines[false], .. result.CostDetails]);
+        var telling = result.Problem == null ? lines[true] : lines[true].Prepend(result.Problem);
+        return Paragraphs([Text("ToKnow"), .. telling.DefaultIfEmpty(Text("NothingToKnow")), Text("Details"), .. lines[false]]);
     }
 
     string Paragraphs(IEnumerable<string> lines) => string.Join(Environment.NewLine + Environment.NewLine, lines.Select(Plain));
@@ -380,7 +381,7 @@ public partial class PortWindow : Window
         {
             return work();
         }
-        catch (Exception error) when (error is InvalidDataException or InvalidOperationException or NotSupportedException && Dispatcher.Invoke(() => Plain(error.Message)) is { } plain && plain != error.Message)
+        catch (Exception error) when (error is (InvalidDataException or InvalidOperationException or NotSupportedException) and not Gta6LoaderException && Dispatcher.Invoke(() => Plain(error.Message)) is { } plain && plain != error.Message)
         {
             throw new InvalidOperationException(plain, error);
         }
@@ -462,7 +463,7 @@ public partial class PortWindow : Window
     async void Install_Click(object sender, RoutedEventArgs e)
     {
         CheckCurrent();
-        if (ported is not { } asked || !MayChange() || !Ask(Text("ConfirmInstall", Plain(asked.Result.Cost))))
+        if (ported == null || !MayChange() || !Ask(Text("ConfirmInstall")))
             return;
         // The question may have stood there for a while.
         CheckCurrent();
@@ -506,7 +507,6 @@ public partial class PortWindow : Window
     async Task<bool> Change(string message, Func<IProgress<Gta6ImportProgress>, CancellationToken, IReadOnlyList<string>> work, Func<string> report)
     {
         changing = this;
-        Gta6ModsWriter.Copying += job.Write;
         try
         {
             cancellable = Cancellable();
@@ -519,7 +519,6 @@ public partial class PortWindow : Window
         }
         finally
         {
-            Gta6ModsWriter.Copying -= job.Write;
             changing = null;
             cancellable = false;
             RefreshInstalled();

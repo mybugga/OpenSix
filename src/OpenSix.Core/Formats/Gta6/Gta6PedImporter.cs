@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
 using OpenSix.Core.Archives.Rpf9;
+using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Formats.Gtav;
 
 namespace OpenSix.Core.Formats.Gta6;
@@ -30,18 +31,19 @@ public sealed class Gta6ImportResult
 }
 
 /// <summary>
-/// Imports a GTA V ped onto a GTA VI ped, in place in copies of the game's files under <c>mods</c>: garments converted to
-/// fit the slots of the parts they replace (<see cref="Gta6PedPartConverter.ConvertToFit"/>), the head reshaped and its face
-/// texture repainted (<see cref="Gta6HeadFit"/>), the skin tone swapped in the ped's kits, the iris recoloured, and grooms
-/// given the shortest grooms' strands. Every entry keeps its slot, page flags and each of its zlib streams' place and
-/// length, so the archives' tables and trailers stay as they are; the texture database files keep their block tables.
-/// What was written is recorded (<see cref="Gta6ImportManifest"/>) so <see cref="Uninstall"/> can undo it, and checked
-/// after writing.
+/// Imports a GTA V ped onto a GTA VI ped, in a mods folder: garments converted to fit the slots of the parts they replace
+/// (<see cref="Gta6PedPartConverter.ConvertToFit"/>), the head reshaped and its face texture repainted
+/// (<see cref="Gta6HeadFit"/>), the skin tone swapped in the ped's kits, the iris recoloured, and grooms given the shortest
+/// grooms' strands. The files and textures are replaced below what mods install (<see cref="Rpf9ManifestLayer.Base"/>). All of
+/// it is recorded (<see cref="Gta6ModsEdits"/>, <see cref="Gta6TextureEdits"/>) so <see cref="Uninstall"/> can undo it, and
+/// the files are checked after writing.
 /// </summary>
 public static class Gta6PedImporter
 {
     const ulong PlaceholderAlbedo = 0xD2288F458AC8C7E2;
     const string PacksFile = "packs.rpf";
+    /// <summary>The owner of what imports replace.</summary>
+    internal const string Owner = "ped-import";
 
     /// <summary>
     /// GTA VI's male skin tones: the variants (kit property 0x0E56E910) of the shared hand and feet kits NPCs wear, lightest
@@ -254,18 +256,16 @@ public static class Gta6PedImporter
     sealed record PendingEdit(int Archive, int Entry, string ArchiveName, string EntryName, byte[] Data, ulong Flags, uint Kind);
 
     /// <summary>
-    /// Carries out a plan's enabled rows: everything is converted and fitted first, then <c>packs.rpf</c> (copied into
-    /// <paramref name="modsFolder"/> the first time, checked against the original) is written in place once, then read back
-    /// and checked. Texture database files are copied into the mods folder at the same relative path the first time and
-    /// written in place. Cancellation stops before <c>packs.rpf</c> is written.
+    /// Carries out a plan's enabled rows: everything is converted and fitted first, then the files of <c>packs.rpf</c> are
+    /// replaced through <paramref name="modsFolder"/> at once (<see cref="Gta6ModsEdits"/>), read back and checked. Textures
+    /// are written into the mods folder's texture databases in place. Cancellation stops before anything of
+    /// <c>packs.rpf</c> is replaced.
     /// </summary>
     public static Gta6ImportResult Import(Gta6PedSource source, Gta6PedTarget target, IReadOnlyList<Gta6ImportRow> rows, string gameFolder,
-        string modsFolder, Rpf9Keys keys, Rpf9Names? names, IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default,
-        bool fullCheck = false)
+        string modsFolder, Rpf9Keys keys, Rpf9Names? names, IProgress<Gta6ImportProgress>? progress = null, CancellationToken cancellation = default)
     {
         var clock = Stopwatch.StartNew();
         var result = new Gta6ImportResult();
-        var manifest = Gta6ImportManifest.Load(modsFolder);
         var enabled = rows.Where(row => row.Enabled).ToList();
         string originalPacks = Path.Combine(gameFolder, PacksFile);
         var pending = new List<PendingEdit>();
@@ -289,7 +289,7 @@ public static class Gta6PedImporter
                     ConvertGarments(garmentRows, source, gameFolder, keys, Nested, pending, result, progress, cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 if (enabled.FirstOrDefault(row => row.Kind == Gta6ImportKind.Head) is { Component: { } headSource } && target.Head is { } head)
-                    ImportHead(headSource, source, head, gameFolder, modsFolder, Nested, pending, manifest, result, progress, cancellation);
+                    ImportHead(headSource, source, head, gameFolder, modsFolder, Nested, pending, result, progress, cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 int? tone = null;
                 if (enabled.Any(row => row.Kind == Gta6ImportKind.Skin) && SkinColour(source) is { } colour)
@@ -298,7 +298,7 @@ public static class Gta6PedImporter
                     SwapSkin(target, MaleSkinTones[tone.Value], Nested, pending, result, colour);
                 }
                 if (enabled.Any(row => row.Kind == Gta6ImportKind.Eyes) && target.Head is { EyeTexture: not 0 } eyes)
-                    RecolourIris(eyes.EyeTexture, DarkBrownIris, gameFolder, modsFolder, manifest, result, progress, cancellation);
+                    RecolourIris(eyes.EyeTexture, DarkBrownIris, gameFolder, modsFolder, result, progress, cancellation);
                 var groomRows = enabled.Where(row => row.Groom != null).ToList();
                 if (groomRows.Count > 0)
                     ReplaceGrooms(groomRows, target, Nested, pending, result, progress, cancellation);
@@ -311,8 +311,7 @@ public static class Gta6PedImporter
         }
         cancellation.ThrowIfCancellationRequested();
         if (pending.Count > 0)
-            WritePacks(pending, gameFolder, modsFolder, keys, names, manifest, result, progress, cancellation, fullCheck);
-        manifest.Save(modsFolder);
+            WritePacks(pending, gameFolder, modsFolder, keys, result, progress);
         result.Elapsed = clock.Elapsed;
         result.Log.Add($"Done in {clock.Elapsed.TotalSeconds:F1} s: {result.EntriesWritten} entries and {result.TexturesWritten} textures written, " +
             $"{result.Failures.Count} failures.");
@@ -422,7 +421,7 @@ public static class Gta6PedImporter
     // ------------------------------------------------------------------ the head
 
     static void ImportHead(Gta6SourceComponent component, Gta6PedSource source, Gta6TargetHead head, string gameFolder, string modsFolder,
-        Func<string, (Rpf9Entry Entry, Rpf9Archive Archive)> nested, List<PendingEdit> pending, Gta6ImportManifest manifest, Gta6ImportResult result,
+        Func<string, (Rpf9Entry Entry, Rpf9Archive Archive)> nested, List<PendingEdit> pending, Gta6ImportResult result,
         IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation)
     {
         progress?.Report(new("Fitting the head", 0.67));
@@ -512,7 +511,7 @@ public static class Gta6PedImporter
 
             // The face texture, repainted from the source's.
             if (component.TexturePath != null && head.FaceTexture != 0)
-                RepaintFace(fit, component.TexturePath, head.FaceTexture, gameFolder, modsFolder, manifest, result, progress, cancellation);
+                RepaintFace(fit, component.TexturePath, head.FaceTexture, gameFolder, modsFolder, result, progress, cancellation);
         }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException or Gta6TextureDoesNotFitException)
         {
@@ -561,7 +560,7 @@ public static class Gta6PedImporter
         return count > 0 ? sum / count : Vector3.Zero;
     }
 
-    static void RepaintFace(Gta6HeadFit fit, string sourceTexturePath, ulong faceTexture, string gameFolder, string modsFolder, Gta6ImportManifest manifest,
+    static void RepaintFace(Gta6HeadFit fit, string sourceTexturePath, ulong faceTexture, string gameFolder, string modsFolder,
         Gta6ImportResult result, IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation)
     {
         progress?.Report(new("Repainting the face texture", 0.72));
@@ -584,13 +583,7 @@ public static class Gta6PedImporter
         result.Log.Add($"Head: {note}");
         cancellation.ThrowIfCancellationRequested();
         string relative = Path.GetRelativePath(gameFolder, pack.Path);
-        string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative, progress, cancellation);
-        manifest.Restore(gameFolder, modsFolder, relative, $"face texture 0x{faceTexture:X16}");
-        var written = new List<(long Offset, long Length)>();
-        var steps = Gta6TexturePack.ReplaceTexture(copy, faceTexture, painted, texture.Width, texture.Height, written: written);
-        foreach (var (offset, length) in written)
-            manifest.Add(relative, offset, length, $"face texture 0x{faceTexture:X16}");
-        manifest.Save(modsFolder);
+        var steps = Gta6TextureEdits.Replace(gameFolder, modsFolder, relative, faceTexture, painted, texture.Width, texture.Height, Owner, Rpf9ManifestLayer.Base);
         result.TexturesWritten++;
         AddFile(result, relative);
         result.Log.Add($"Face texture 0x{faceTexture:X16} written into mods/{Gta6ImportManifest.Normalize(relative)}" +
@@ -648,7 +641,7 @@ public static class Gta6PedImporter
             $"{changed} hand and feet albedos in {target.Model}'s kits swapped to it.");
     }
 
-    static void RecolourIris(ulong eyeTexture, Vector3 colour, string gameFolder, string modsFolder, Gta6ImportManifest manifest, Gta6ImportResult result,
+    static void RecolourIris(ulong eyeTexture, Vector3 colour, string gameFolder, string modsFolder, Gta6ImportResult result,
         IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation)
     {
         progress?.Report(new("Recolouring the iris", 0.78));
@@ -679,13 +672,8 @@ public static class Gta6PedImporter
             var mean = sum / count;
             cancellation.ThrowIfCancellationRequested();
             string relative = Path.GetRelativePath(gameFolder, pack.Path);
-            string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, relative, progress, cancellation);
-            manifest.Restore(gameFolder, modsFolder, relative, $"iris texture 0x{eyeTexture:X16}");
-            var written = new List<(long Offset, long Length)>();
-            var (top, smaller) = Gta6TexturePack.ScaleTextureColours(copy, eyeTexture, colour.X / mean.X, colour.Y / mean.Y, colour.Z / mean.Z, written: written);
-            foreach (var (offset, length) in written)
-                manifest.Add(relative, offset, length, $"iris texture 0x{eyeTexture:X16}");
-            manifest.Save(modsFolder);
+            var (top, smaller) = Gta6TextureEdits.Change(gameFolder, modsFolder, relative, eyeTexture,
+                path => Gta6TexturePack.ScaleTextureColours(path, eyeTexture, colour.X / mean.X, colour.Y / mean.Y, colour.Z / mean.Z), null, Owner, Rpf9ManifestLayer.Base);
             result.TexturesWritten++;
             AddFile(result, relative);
             result.Log.Add($"Eyes: iris 0x{eyeTexture:X16} recoloured from RGB {mean.X:F0}, {mean.Y:F0}, {mean.Z:F0} to {colour.X:F0}, {colour.Y:F0}, {colour.Z:F0}" +
@@ -845,95 +833,63 @@ public static class Gta6PedImporter
 
     // ------------------------------------------------------------------ writing and checking
 
-    static void WritePacks(List<PendingEdit> pending, string gameFolder, string modsFolder, Rpf9Keys keys, Rpf9Names? names, Gta6ImportManifest manifest,
-        Gta6ImportResult result, IProgress<Gta6ImportProgress>? progress, CancellationToken cancellation, bool fullCheck)
+    static void WritePacks(List<PendingEdit> pending, string gameFolder, string modsFolder, Rpf9Keys keys, Gta6ImportResult result, IProgress<Gta6ImportProgress>? progress)
     {
-        string original = Path.Combine(gameFolder, PacksFile);
-        string copy = Gta6ImportManifest.EnsureCopy(gameFolder, modsFolder, PacksFile, progress, cancellation);
-        cancellation.ThrowIfCancellationRequested();
-        // The slots (absolute) are recorded before anything is written, so an interrupted write can still be undone.
-        var streams = new Dictionary<PendingEdit, IReadOnlyList<Rpf9Stream>>();
-        var slots = new List<(long Offset, long Length)>();
-        using (var packs = Rpf9Archive.Open(original, keys, names))
-        {
-            foreach (var group in pending.GroupBy(edit => edit.Archive))
-            {
-                var nestedEntry = packs.Entries[group.Key];
-                using var nested = packs.OpenNested(nestedEntry);
-                foreach (var edit in group)
-                {
-                    var entry = nested.Entries[edit.Entry];
-                    manifest.Add(PacksFile, nestedEntry.Offset + entry.Offset, entry.StoredSize, $"{edit.ArchiveName}/{edit.EntryName}");
-                    slots.Add((nestedEntry.Offset + entry.Offset, entry.StoredSize));
-                    streams[edit] = nested.ResourceStreams(entry);
-                }
-            }
-        }
-        manifest.Save(modsFolder);
-        // Each slot first gets the original's bytes back (an earlier import may have written it): the data was fitted to the
-        // original's streams, whose blocks the in-place write reuses.
-        using (var input = new FileStream(original, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-        using (var output = new FileStream(copy, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
-            foreach (var (offset, length) in slots)
-            {
-                var bytes = new byte[length];
-                input.Position = offset;
-                input.ReadExactly(bytes);
-                output.Position = offset;
-                output.Write(bytes);
-            }
-        progress?.Report(new($"Writing {pending.Count} entries into mods/packs.rpf", 0.88));
+        progress?.Report(new($"Replacing {pending.Count} files of packs.rpf", 0.88));
         var watch = Stopwatch.StartNew();
-        Rpf9Archive.EditInPlace(copy, keys, [.. pending.Select(edit => new Rpf9EntryEdit([edit.Archive, edit.Entry],
-            Rpf9Replacement.FromResource(edit.Data, edit.Flags, edit.Kind)))]);
+        string packsPath = Gta6ModsArchive.Ready(gameFolder, modsFolder, PacksFile, keys);
+        Gta6ModsEdits.Replace(modsFolder, packsPath, [.. pending.Select(edit => new Gta6NewContents([edit.Archive, edit.Entry], edit.Data, edit.Flags, edit.Kind))],
+            keys, Owner, Rpf9ManifestLayer.Base);
         result.EntriesWritten = pending.Count;
         AddFile(result, PacksFile);
-        result.Log.Add($"packs.rpf: {pending.Count} entries written in place in {watch.Elapsed.TotalSeconds:F1} s.");
+        result.Log.Add($"packs.rpf: {pending.Count} files replaced in {watch.Elapsed.TotalSeconds:F1} s.");
 
-        // Read back: each entry's data, and each of its streams where and as long as the original's.
         progress?.Report(new("Checking what was written", 0.94));
         int good = 0;
-        var touched = new List<(long Offset, long Length)>();
-        using (var packs = Rpf9Archive.Open(copy, keys, names))
+        using (var packs = Rpf9Archive.Open(packsPath, keys))
             foreach (var group in pending.GroupBy(edit => edit.Archive))
             {
-                var nestedEntry = packs.Entries[group.Key];
-                touched.Add((nestedEntry.Offset, nestedEntry.StoredSize));
-                using var nested = packs.OpenNested(nestedEntry);
+                using var nested = packs.OpenNested(packs.Entries[group.Key]);
                 foreach (var edit in group)
-                {
-                    var entry = nested.Entries[edit.Entry];
-                    var now = nested.ResourceStreams(entry);
-                    bool sameStreams = now.Count == streams[edit].Count && now.Zip(streams[edit]).All(pair => pair.First.Start == pair.Second.Start &&
-                        pair.First.Length == pair.Second.Length && pair.First.Inflated == pair.Second.Inflated);
-                    bool sameData = nested.Extract(entry).AsSpan().SequenceEqual(edit.Data);
-                    if (sameStreams && sameData)
+                    if (nested.Extract(nested.Entries[edit.Entry]).AsSpan().SequenceEqual(edit.Data))
                         good++;
                     else
-                        result.Failures.Add($"Check: {edit.ArchiveName}/{edit.EntryName}: {(sameStreams ? "" : "streams moved; ")}{(sameData ? "" : "reads back differently")}");
-                }
+                        result.Failures.Add($"Check: {edit.ArchiveName}/{edit.EntryName} reads back differently.");
             }
-        // Nothing outside the recorded slots differs from the original in the archives written (all of packs.rpf when asked).
-        var allowed = manifest.Slots.Where(slot => slot.File == PacksFile).Select(slot => (slot.Offset, slot.Length)).ToList();
-        long outside = 0;
-        if (fullCheck)
-            outside = Gta6ImportManifest.DifferencesOutside(original, copy, 0, new FileInfo(original).Length, allowed, cancellation);
-        else
-            foreach (var (offset, length) in touched)
-                outside += Gta6ImportManifest.DifferencesOutside(original, copy, offset, length, allowed, cancellation);
-        result.Verified = good == pending.Count && outside == 0;
-        result.Log.Add($"Check: {good} of {pending.Count} entries read back as written with every stream where and as long as the game's; " +
-            $"{outside:N0} bytes differ from the original outside the import's slots ({(fullCheck ? "whole file" : $"in the {touched.Count} archives written")}).");
-        if (outside > 0)
-            result.Failures.Add($"Check: {outside:N0} bytes outside the import's slots differ from the original (other mods' changes, or a write outside a slot).");
+        result.Verified = good == pending.Count;
+        result.Log.Add($"Check: {good} of {pending.Count} files read back as written.");
     }
 
-    /// <summary>Undoes every import recorded in a mods folder (see <see cref="Gta6ImportManifest.Uninstall"/>).</summary>
-    public static Gta6ImportResult Uninstall(string gameFolder, string modsFolder, IProgress<Gta6ImportProgress>? progress = null,
+    /// <summary>Whether a mods folder has anything of an import.</summary>
+    public static bool IsInstalled(string modsFolder) => Gta6ImportManifest.Load(modsFolder).Slots.Count > 0 || Gta6ModsEdits.Owners(modsFolder).Contains(Owner)
+        || TexturesOf(modsFolder).Count > 0;
+
+    // Those of an import, and those that the parts of an addon ped were painted over.
+    static List<Gta6TextureEdit> TexturesOf(string modsFolder) =>
+        [.. Gta6TextureEdits.Load(modsFolder).Where(edit => Gta6TextureEdits.OwnerOf(edit) is Owner or Gta6AddonParts.PaintOwner)];
+
+    /// <summary>
+    /// Undoes every import into a mods folder: the files it replaced, the textures it wrote and what OpenSix before 0.10 wrote
+    /// into a copy of packs.rpf (<see cref="Gta6ImportManifest.Uninstall"/>).
+    /// </summary>
+    public static Gta6ImportResult Uninstall(string gameFolder, string modsFolder, Rpf9Keys keys, IProgress<Gta6ImportProgress>? progress = null,
         CancellationToken cancellation = default)
     {
         var clock = Stopwatch.StartNew();
         var result = new Gta6ImportResult();
+        result.Log.AddRange(Gta6ModsLayout.Prepare(modsFolder));
+        if (!IsInstalled(modsFolder))
+            result.Log.Add("Nothing to uninstall: the mods folder records no GTA V ped import.");
+        if (Gta6ModsEdits.Load(modsFolder).Count(edit => edit.Owner == Owner) is > 0 and var replaced)
+        {
+            Gta6ModsEdits.RemoveOwner(modsFolder, Owner, keys);
+            result.Log.Add($"packs.rpf: {replaced} files are the game's own again.");
+        }
+        if (TexturesOf(modsFolder) is { Count: > 0 } textures)
+        {
+            result.Log.AddRange(Gta6TextureEdits.Remove(gameFolder, modsFolder, textures));
+            result.Log.AddRange(textures.GroupBy(edit => edit.Database).Select(database => $"{Gta6ImportManifest.Normalize(database.Key)}: {database.Count()} textures restored."));
+        }
         result.Log.AddRange(Gta6ImportManifest.Uninstall(gameFolder, modsFolder, progress, cancellation));
         result.Elapsed = clock.Elapsed;
         return result;

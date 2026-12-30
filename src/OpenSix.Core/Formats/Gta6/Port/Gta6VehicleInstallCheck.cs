@@ -18,7 +18,7 @@ public static class Gta6VehicleInstallCheck
         var problems = new List<string>();
         var state = Gta6VehicleInstaller.Load(modsFolder);
         string packs = Path.Combine(modsFolder, "packs.rpf");
-        if (!state.NativeMetadata || state.Vehicles.Count == 0 || !File.Exists(packs))
+        if (!state.NativeMetadata || state.Vehicles.Count == 0 || !Rpf9Overlay.Exists(packs))
             return problems;
         var starts = Gta6ModsRewind.NestedStarts(packs, keys);
         var files = new List<(string Owner, Gta6Pso File)>();
@@ -59,7 +59,7 @@ public static class Gta6VehicleInstallCheck
             $"({string.Join(", ", s.Value.Take(4).Select(n => $"{n:X8}"))}{(s.Value.Count > 4 ? "..." : "")}): the game may use the wrong one, or crash when one of them unloads.")];
     }
 
-    // A vehicle's own metadata files as they stand in the archive copy, by the joaat of their entry names.
+    // A vehicle's own metadata files as they stand in the archive, by the joaat of their entry names.
     static Dictionary<uint, (byte[] Data, ulong Flags)> Installed(string modsFolder, string packs, IReadOnlyDictionary<ulong, long> starts, string name)
     {
         var files = new Dictionary<uint, (byte[] Data, ulong Flags)>();
@@ -78,7 +78,7 @@ public static class Gta6VehicleInstallCheck
     static byte[] Inflated(string packs, long start, long length, byte[] chunks)
     {
         var stored = new byte[length];
-        using (var file = File.OpenRead(packs))
+        using (var file = Rpf9Overlay.OpenRead(packs))
         {
             file.Position = start;
             file.ReadExactly(stored);

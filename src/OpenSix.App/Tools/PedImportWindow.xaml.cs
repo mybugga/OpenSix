@@ -12,8 +12,8 @@ namespace OpenSix.App.Tools;
 
 /// <summary>
 /// Import GTA V Ped (GTA VI): reads a GTA V ped and a GTA VI ped, shows the plan (each source part and the entries it
-/// replaces, each row with a check box), then imports in a worker thread with progress and cancel, writing in place into
-/// copies under the mods folder (<see cref="Gta6PedImporter"/>), and can undo every import.
+/// replaces, each row with a check box), then imports in a worker thread with progress and cancel, into the mods folder
+/// (<see cref="Gta6PedImporter"/>), and can undo every import.
 /// </summary>
 public partial class PedImportWindow : Window
 {
@@ -51,7 +51,7 @@ public partial class PedImportWindow : Window
         this.keys = keys;
         Plan.ItemsSource = rows;
         ModsBox.Text = Path.Combine(gameFolder, "mods");
-        UninstallButton.IsEnabled = File.Exists(Path.Combine(ModsBox.Text, Gta6ImportManifest.FileName));
+        UninstallButton.IsEnabled = Gta6PedImporter.IsInstalled(ModsBox.Text);
     }
 
     void BrowseSource_Click(object sender, RoutedEventArgs e)
@@ -74,7 +74,7 @@ public partial class PedImportWindow : Window
         if (dialog.ShowDialog(this) == true)
         {
             ModsBox.Text = dialog.FolderName;
-            UninstallButton.IsEnabled = File.Exists(Path.Combine(ModsBox.Text, Gta6ImportManifest.FileName));
+            UninstallButton.IsEnabled = Gta6PedImporter.IsInstalled(ModsBox.Text);
         }
     }
 
@@ -163,12 +163,12 @@ public partial class PedImportWindow : Window
             return;
         Gta6ImportResult? result = null;
         await Run(InterfaceLocalization.Text("Ui.PedImport.Uninstalling"), async (progress, cancellation) =>
-            result = await Task.Run(() => Gta6PedImporter.Uninstall(gameFolder, mods, progress, cancellation), cancellation));
+            result = await Task.Run(() => Gta6PedImporter.Uninstall(gameFolder, mods, keys, progress, cancellation), cancellation));
         if (result == null)
             return;
         Log.Text = string.Join(Environment.NewLine, result.Log);
         Status.Text = string.Format(CultureInfo.CurrentCulture, InterfaceLocalization.Text("Ui.PedImport.Uninstalled"), result.Elapsed.TotalSeconds);
-        UninstallButton.IsEnabled = File.Exists(Path.Combine(mods, Gta6ImportManifest.FileName));
+        UninstallButton.IsEnabled = Gta6PedImporter.IsInstalled(mods);
     }
 
     // Runs a step with the progress bar and Cancel button; false when it was cancelled or failed (the error shown).
@@ -186,7 +186,7 @@ public partial class PedImportWindow : Window
         });
         try
         {
-            await work(progress, cancellation.Token);
+            await ToolJob.WithLoader(this, () => work(progress, cancellation.Token));
             Progress.Value = 1;
             return true;
         }
@@ -213,7 +213,7 @@ public partial class PedImportWindow : Window
         CancelButton.IsEnabled = busy;
         AnalyseButton.IsEnabled = !busy;
         ImportButton.IsEnabled = !busy && rows.Any(row => row.Enabled);
-        UninstallButton.IsEnabled = !busy && File.Exists(Path.Combine(ModsBox.Text.Trim(), Gta6ImportManifest.FileName));
+        UninstallButton.IsEnabled = !busy && Gta6PedImporter.IsInstalled(ModsBox.Text.Trim());
         Plan.IsEnabled = !busy;
     }
 

@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "../larp/larp_console_text.h"
+#include "../larp/larp_input.h"
 #include "../larp/larp_marks.h"
 #include "../larp/larp_names.h"
 #include "../larp/larp_objects.h"
@@ -288,6 +289,11 @@ bool GameReady(std::wstring& why)
 {
     why = L"no game";
     return g_game.ready;
+}
+
+bool KeyDown(int)
+{
+    return false;
 }
 
 void ConsolePrint(Tone tone, const wchar_t* format, ...)

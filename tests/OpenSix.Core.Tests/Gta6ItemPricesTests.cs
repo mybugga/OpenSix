@@ -3,6 +3,7 @@ using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
 using OpenSix.Core.Formats.Gta6.Port;
 using OpenSix.Core.Hashing;
+using OpenSix.Core.Mods;
 
 namespace OpenSix.Core.Tests;
 
@@ -74,9 +75,9 @@ public class Gta6ItemPricesTests
     }
 
     [Gta6DataFact]
-    public void VehiclesAloneWaitForTheStoryPacksCopy()
+    public void VehiclesAloneDoWithoutTheirItemsWhenTheLoaderIsOld()
     {
-        string root = Directory.CreateTempSubdirectory("opensix-prices-").FullName, game = Path.Combine(root, "game"), mods = Path.Combine(root, "mods");
+        string root = Directory.CreateTempSubdirectory("opensix-prices-").FullName, game = Path.Combine(root, "game"), mods = Path.Combine(game, "mods");
         try
         {
             var keys = Rpf9ArchiveTests.Synthetic.Value;
@@ -93,17 +94,24 @@ public class Gta6ItemPricesTests
             File.WriteAllBytes(story, Rpf9ArchiveTests.BuildArchive(6, 0xB2B2B2B2B2B2B2B2, payloads));
             var (fullName, description) = Gta6ItemCatalog.Labels("WEAPONSPEC_TEST_DEFAULT");
             Gta6CatalogItem[] none = [], cars = [Car("testcar", Contender)], weapons = [new(0x63701876, GtaHash.Joaat("WEAPONSPEC_TEST_DEFAULT"), fullName, description)];
-            List<string> Rebuild(Gta6CatalogItem[] guns, Gta6CatalogItem[] vehicles, bool copyForVehicles = false) =>
-                Gta6ItemInstaller.Rebuild(game, mods, keys, guns, vehicles, copyForVehicles);
+            List<string> Rebuild(Gta6CatalogItem[] guns, Gta6CatalogItem[] vehicles) => Gta6ItemInstaller.Rebuild(game, mods, keys, guns, vehicles);
             int Lines() => Rpf9Manifest.Find(mods, Gta6ItemInstaller.Owner)?.Lines.Count() ?? 0;
 
-            // A vehicle alone: no copy, and the command that makes it is named.
-            Assert.Contains("gta6 vehicle-shops", Assert.Single(Rebuild(none, cars)));
-            Assert.False(File.Exists(copy));
+            // With an old mod loader a vehicle does without its items, and what to do for them is said. A weapon can't.
+            string runner = Path.Combine(root, "runner");
+            Gta6TestLoader.Put(mods, runner, "0.9.0");
+            string said = Assert.Single(Rebuild(none, cars));
+            Assert.Contains("yours is 0.9.0. Update it first.", said);
+            Assert.Contains("gta6 vehicle-shops", said);
+            Assert.False(Rpf9Overlay.Exists(copy));
             Assert.Equal(0, Lines());
+            Assert.Throws<Gta6LoaderException>(() => Rebuild(weapons, cars));
+            Assert.False(Rpf9Overlay.Exists(copy));
 
-            // A weapon brings the copy, and the vehicle's items with it: the catalog, the prices, the list of unlocks and the awards.
+            // With the one that is needed: the catalog, the prices, the list of unlocks and the awards.
+            Gta6TestLoader.Put(mods, runner, "0.10.0");
             Rebuild(weapons, cars);
+            Assert.False(File.Exists(copy));
             Assert.Equal(4, Lines());
             Assert.Empty(Gta6ModsRewind.Validate(mods, keys, [copy]));
             // They stay when the weapon goes, and a weapon alone has no prices or unlocks.
@@ -133,14 +141,15 @@ public class Gta6ItemPricesTests
             Assert.Equal(installed, File.ReadAllText(Rpf9Manifest.Find(mods, Gta6ItemInstaller.Owner)!.Path));
             File.WriteAllBytes(story, pack);
 
-            // Asked for: made for the vehicle alone. The copy deleted by hand: nothing is left that points into it.
-            File.Delete(copy);
-            Rebuild(none, cars, copyForVehicles: true);
+            // A Legacy copy deleted by hand, and an old mod loader: nothing is left that points into it.
+            new ModsFolder(game) { LoadedByRunner = true }.CopyToMods(Gta6ItemCatalog.Archive);
+            Gta6TestLoader.Put(mods, runner, "0.9.0");
+            Rebuild(none, cars);
             Assert.Equal(4, Lines());
             File.Delete(copy);
             Rebuild(none, cars);
             Assert.Equal(0, Lines());
-            Assert.False(File.Exists(copy));
+            Assert.False(Rpf9Overlay.Exists(copy));
         }
         finally
         {

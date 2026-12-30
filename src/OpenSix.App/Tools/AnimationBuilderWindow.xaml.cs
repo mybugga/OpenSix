@@ -715,7 +715,7 @@ public partial class AnimationBuilderWindow : Window
 
     async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (await Build() is not { } built || !ClipDictionaryOutput.ConfirmCopy(this, gameFolder) || built.Effects.Count > 0 && !ParticleOutput.ConfirmCopy(this, gameFolder))
+        if (await Build() is not { } built)
             return;
         bool installed = await job.Run($"Installing {built.Name}", async (progress, cancellation) =>
         {

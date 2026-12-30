@@ -7,7 +7,7 @@ using OpenSix.Core.Formats.Gta6.Port;
 
 namespace OpenSix.Core.Tests;
 
-/// <summary>The ped texture databases' records in the backups folder: made again when someone deleted them, never from a changed file.</summary>
+/// <summary>The ped texture databases as they were before mods, in the backups folder: made again when someone deleted them, never from a changed file.</summary>
 public sealed class Gta6TextureBackupTests : IDisposable
 {
     const int Page = 4096, Fillers = 57;
@@ -18,9 +18,8 @@ public sealed class Gta6TextureBackupTests : IDisposable
     string Mods => Path.Combine(Game, "mods");
     static IEnumerable<string> Databases => Gta6TextureBackups.All.Select(Gta6TextureBackups.Database);
     string Original(string database) => Path.Combine(Mods, Gta6ModsPaths.TextureBackup(database, Gta6AddonParts.BeforeAddonsSuffix));
-    string Shift(string database) => Path.Combine(Mods, Gta6ModsPaths.TextureBackup(database, Gta6AddonParts.AddonShiftSuffix));
 
-    // Every database, and its copy with a face painted over in place, as import-ped does: that has to stay.
+    // Every database, and its copy with something in it written over in place, which nothing notes: that has to stay.
     readonly Dictionary<string, byte[]> before = [];
 
     public Gta6TextureBackupTests()
@@ -28,19 +27,16 @@ public sealed class Gta6TextureBackupTests : IDisposable
         Directory.CreateDirectory(Mods);
         File.WriteAllBytes(Path.Combine(Game, "packs.rpf"), Gta6PackageUndoTests.TwoFiles());
         File.Copy(Path.Combine(Game, "packs.rpf"), Path.Combine(Mods, "packs.rpf"));
-        var manifest = new Gta6ImportManifest();
         foreach (string database in Databases)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Game, database))!);
             File.WriteAllBytes(Path.Combine(Game, database), MadeUp(before.Count));
-            string copy = Gta6ImportManifest.EnsureCopy(Game, Mods, database);
-            byte[] painted = File.ReadAllBytes(copy);
+            byte[] painted = MadeUp(before.Count);
             painted.AsSpan(Painted, 100).Fill(0xAB);
-            File.WriteAllBytes(copy, painted);
-            manifest.Add(database, Painted, 100, "face texture");
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Mods, database))!);
+            File.WriteAllBytes(Path.Combine(Mods, database), painted);
             before[database] = painted;
         }
-        manifest.Save(Mods);
         Gta6ModsLayout.Prepare(Mods);
     }
 
@@ -49,8 +45,9 @@ public sealed class Gta6TextureBackupTests : IDisposable
     const int Painted = 512 + 5 * Page + 40;
 
     // A database whose block table has no room left: the first texture added moves the data down. Its blocks: the index,
-    // fillers, and a BC7 texture new ones can be modelled on.
-    static byte[] MadeUp(int seed)
+    // fillers, and a BC7 texture new ones can be modelled on. That one takes little room as it is black, or as much as any
+    // picture needs.
+    internal static byte[] MadeUp(int seed, int? picture = null, int filled = Fillers)
     {
         const int size = 64, levels = 4;
         var layout = new Gta6SwizzleLayout(size, size, 1, levels, 16, compressed: true, volume: false);
@@ -61,33 +58,39 @@ public sealed class Gta6TextureBackupTests : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(index.AsSpan(8), 1);
         // 2D, BC7 sRGB, 4 KB tiles, every mip kept with the tail.
         BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(16), size - 1 | (ulong)(size - 1) << 14 | (ulong)levels << 28 | 99UL << 35 | 1UL << 53 | 1UL << 56);
-        BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(24), 1 + Fillers);
+        BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(24), (ulong)(1 + filled));
         BinaryPrimitives.WriteUInt64LittleEndian(index.AsSpan(32), 0x1234);
-        var fillers = new byte[Fillers * Page];
+        var fillers = new byte[filled * Page];
         new Random(seed).NextBytes(fillers);
+        var blocks = new byte[pages * Page];
+        if (picture is { } look)
+            new Random(look).NextBytes(blocks);
         using var packed = new MemoryStream();
         using (var zlib = new ZLibStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
-            zlib.Write(new byte[pages * Page]);
+            zlib.Write(blocks);
         int padding = (int)((256 - packed.Length % 256) % 256);
         packed.Write(new byte[padding]);
 
-        const int rows = Fillers + 3, dataStart = 512;
+        const int dataStart = 512;
+        int rows = filled + 3;
         var file = new byte[dataStart];
         "RDS5"u8.CopyTo(file);
         BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(4), rows);
-        BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(8), (ulong)(1 + Fillers + pages) * Page);
+        BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(8), (ulong)(1 + filled + pages) * Page);
         void Row(int row, long offset, int codec, int page, int pad) => BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(16 + row * 8),
             (ulong)(offset / 256) | (ulong)codec << 24 | (ulong)page << 30 | (ulong)pad << 52);
-        for (int i = 0; i <= Fillers; i++)
+        for (int i = 0; i <= filled; i++)
             Row(i, dataStart + i * Page, 0, i, 0);
-        long texture = dataStart + (1 + Fillers) * Page;
-        Row(Fillers + 1, texture, 0x20, 1 + Fillers, padding);
-        Row(Fillers + 2, texture + packed.Length, 0, 1 + Fillers + pages, 0);
+        long texture = dataStart + (1 + filled) * Page;
+        Row(filled + 1, texture, 0x20, 1 + filled, padding);
+        Row(filled + 2, texture + packed.Length, 0, 1 + filled + pages, 0);
         return [.. file, .. index, .. fillers, .. packed.ToArray()];
     }
 
     // A clothing pack with a texture in every database.
-    string Pack(string name)
+    string Pack(string name) => Pack(folder, name);
+
+    internal static string Pack(string folder, string name)
     {
         var names = Gta6TextureBackups.All.Select(shard => Enumerable.Range(0, 1000).Select(i => $"colour{i}").First(texture => Rpf9Names.Hash($"{name}__{texture}") % 4 == (ulong)shard)).ToList();
         string file = Path.Combine(folder, name + Gta6ModelPack.Extension);
@@ -122,8 +125,6 @@ public sealed class Gta6TextureBackupTests : IDisposable
 
     void DeleteBackups() => Directory.Delete(Path.Combine(Mods, Gta6ModsPaths.Backups), recursive: true);
 
-    List<long> Slots() => [.. Gta6ImportManifest.Load(Mods).Slots.Select(slot => slot.Offset)];
-
     Dictionary<string, string> Everything() => Directory.GetFiles(Mods, "*", SearchOption.AllDirectories)
         .ToDictionary(file => file, file => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file))));
 
@@ -139,7 +140,6 @@ public sealed class Gta6TextureBackupTests : IDisposable
             Assert.Equal(before[database], File.ReadAllBytes(Original(database)));
             Assert.Equal(packs, Gta6TexturePack.BlocksAdded(Path.Combine(Game, database), Path.Combine(Mods, database)));
         });
-        Assert.All(Slots(), offset => Assert.True(offset > Painted));
         DeleteBackups();
 
         var log = new List<string>();
@@ -156,10 +156,9 @@ public sealed class Gta6TextureBackupTests : IDisposable
         foreach (string database in Databases)
         {
             Assert.Equal(packs + 1, Gta6TexturePack.BlocksAdded(Path.Combine(Game, database), Path.Combine(Mods, database)));
-            Gta6AddonParts.RestoreBeforeAddons(Path.Combine(Mods, database), Mods, database);
+            Gta6TextureBackups.Restore(Game, Mods, database, log);
             Assert.Equal(before[database], File.ReadAllBytes(Path.Combine(Mods, database)));
         }
-        Assert.All(Slots(), offset => Assert.Equal(Painted, offset));
     }
 
     [Fact]
@@ -173,22 +172,19 @@ public sealed class Gta6TextureBackupTests : IDisposable
         File.Copy(Path.Combine(Mods, all[1]), Original(all[1]), overwrite: true);
         // Half of one.
         File.WriteAllBytes(Original(all[2]), before[all[2]][..^300]);
-        File.Delete(Shift(all[3]));
         var log = new List<string>();
         Gta6TextureBackups.Recover(Game, Mods, log, Gta6TextureBackups.All);
         Assert.Equal(records, Everything());
         Assert.Equal(3, log.Count);
-        // The painted face is still painted, and its place in the file is the one noted.
+        // What was written over is still that, further down.
+        byte[] written = [.. Enumerable.Repeat((byte)0xAB, 100)];
         foreach (string database in all)
         {
             Assert.Equal(before[database], File.ReadAllBytes(Original(database)));
-            long painted = Gta6ImportManifest.Load(Mods).Slots.Single(slot => slot.File == Gta6ImportManifest.Normalize(database)).Offset;
-            Assert.True(painted > Painted);
-            Assert.All(File.ReadAllBytes(Path.Combine(Mods, database)).AsSpan((int)painted, 100).ToArray(), value => Assert.Equal(0xAB, value));
-            Gta6AddonParts.RestoreBeforeAddons(Path.Combine(Mods, database), Mods, database);
+            Assert.True(File.ReadAllBytes(Path.Combine(Mods, database)).AsSpan().IndexOf(written) > Painted);
+            Gta6TextureBackups.Restore(Game, Mods, database, log);
             Assert.Equal(before[database], File.ReadAllBytes(Path.Combine(Mods, database)));
         }
-        Assert.All(Slots(), offset => Assert.Equal(Painted, offset));
     }
 
     [Fact]
@@ -209,8 +205,41 @@ public sealed class Gta6TextureBackupTests : IDisposable
         var log = Gta6AddonInstaller.Uninstall("a", Game, Mods, Rpf9ArchiveTests.Synthetic.Value);
         Assert.Equal(4, log.Count(line => line.Contains("was made again")));
         Assert.All(Databases, database => Assert.Equal(before[database], File.ReadAllBytes(Path.Combine(Mods, database))));
-        Assert.All(Slots(), offset => Assert.Equal(Painted, offset));
         Assert.Empty(Gta6AddonInstaller.Load(Mods).Packs);
+    }
+
+    [Fact]
+    public void SeveralPacksComeOutAtOnce()
+    {
+        Add(3);
+        var keys = Rpf9ArchiveTests.Synthetic.Value;
+        var files = Everything();
+        Assert.Equal("b is not installed.", Assert.Throws<InvalidOperationException>(() => Gta6AddonInstaller.Uninstall(["a", "b"], Game, Mods, keys)).Message);
+        Assert.Equal(files, Everything());
+
+        var log = Gta6AddonInstaller.Uninstall(["aaa", "a", "aa"], Game, Mods, keys);
+
+        Assert.Equal(["aaa uninstalled.", "a uninstalled.", "aa uninstalled."], log.TakeLast(3));
+        Assert.Single(log, line => line.StartsWith("No addon packs installed", StringComparison.Ordinal));
+        Assert.All(Databases, database => Assert.Equal(before[database], File.ReadAllBytes(Path.Combine(Mods, database))));
+        Assert.Empty(Gta6AddonInstaller.Load(Mods).Packs);
+        Assert.Empty(Directory.GetFiles(Path.Combine(Mods, Gta6AddonInstaller.PacksFolder)));
+    }
+
+    // Stopped when the packs were off the list and nothing was rebuilt yet: the next time does that.
+    [Fact]
+    public void AnInterruptedUninstallOfPacksIsFinishedTheNextTime()
+    {
+        Add(2);
+        var keys = Rpf9ArchiveTests.Synthetic.Value;
+        File.WriteAllText(Path.Combine(Mods, Gta6AddonInstaller.StateFile), JsonSerializer.Serialize(new Gta6AddonState(), Gta6PortOptions.Json));
+        Assert.Equal(["a", "aa"], Gta6AddonInstaller.Removable(Mods).Order());
+
+        Gta6AddonInstaller.Uninstall(["a", "aa"], Game, Mods, keys);
+
+        Assert.All(Databases, database => Assert.Equal(before[database], File.ReadAllBytes(Path.Combine(Mods, database))));
+        Assert.Empty(Gta6AddonInstaller.Removable(Mods));
+        Assert.Equal("a is not installed.", Assert.Throws<InvalidOperationException>(() => Gta6AddonInstaller.Uninstall("a", Game, Mods, keys)).Message);
     }
 
     [Fact]
@@ -241,6 +270,10 @@ public sealed class Gta6TextureBackupTests : IDisposable
         }
     }
 
+    // Without a line, what is installed is out of the game.
+    void ListEntry() => Rpf9Manifest.Write(Mods, Rpf9ManifestLayer.Peds, Gta6AddonInstaller.Owner,
+        [new Rpf9ManifestSection("a", [new Rpf9Redirect(1, 0, -1, new byte[24], 3, []).ToLine()])]);
+
     // The archives are only made up: listing the textures, after all of them went in, fails.
     [Theory]
     [InlineData("another", true)]
@@ -249,7 +282,7 @@ public sealed class Gta6TextureBackupTests : IDisposable
     public void ClothesThatDontGetInLeaveTheModsFolderAsItWas(string name, bool cancel)
     {
         Add(1);
-        Rpf9Manifest.Write(Mods, Rpf9ManifestLayer.Peds, Gta6AddonInstaller.Owner, [new Rpf9ManifestSection("a", ["entry a"])]);
+        ListEntry();
         Gta6ClothingInstall.SaveCatalog(Mods, [new Gta6PackGarment("part", "Shirt", "top", "male", "donor", null, [new("a__shirt_a", "Shirt A", "colour", null)])]);
         string archive = Path.Combine(Mods, "packs.rpf"), pack = Pack(name);
         // Another version of the one installed.
@@ -259,7 +292,7 @@ public sealed class Gta6TextureBackupTests : IDisposable
         using var cancellation = new CancellationTokenSource();
         void Work()
         {
-            Rpf9Redirect.Append(archive, new byte[5000]);
+            Rpf9Redirect.Append(archive, new byte[5000], new byte[Rpf9Archive.RecordSize], 0);
             most = new FileInfo(archive).Length;
             if (cancel)
                 cancellation.Cancel();
@@ -374,7 +407,7 @@ public sealed class Gta6TextureBackupTests : IDisposable
         state.Packs.RemoveAll(pack => pack.Name == "aa");
         state.LeftTextures = [.. Hashes("aa")];
         File.WriteAllText(saved, JsonSerializer.Serialize(state, Gta6PortOptions.Json));
-        Rpf9Manifest.Write(Mods, Rpf9ManifestLayer.Peds, Gta6AddonInstaller.Owner, [new Rpf9ManifestSection("a", ["entry a"])]);
+        ListEntry();
 
         var stages = new List<Gta6ImportProgress>();
         // The archives are only made up, so neither way gets to the end.
@@ -392,19 +425,19 @@ public sealed class Gta6TextureBackupTests : IDisposable
         public void Report(Gta6ImportProgress value) => reached.Add(value);
     }
 
-    // Everyone's first install: there is no mods folder yet. The made-up archive has no list of peds, so it fails after the copy.
+    // Everyone's first install: there is no mods folder yet. The made-up archive has no list of peds, so it fails after a while.
     [Fact]
     public void AFirstInstallThatFailsIsNotListedAndCanBeTriedAgain()
     {
         Directory.Delete(Mods, recursive: true);
         string pack = Pack("first");
-        Assert.Null(Gta6AddonInstaller.Refusal(Mods, [pack]));
-        Assert.StartsWith("Installing it first copies", Gta6ModsWriter.Plan(Mods, Gta6AddonInstaller.Need(Game, Mods, [pack])));
+        Assert.Null(Gta6AddonInstaller.Problem(Mods, [pack]));
         Assert.False(Directory.Exists(Mods));
         for (int attempt = 0; attempt < 2; attempt++)
         {
             Assert.ThrowsAny<Exception>(() => Gta6AddonInstaller.Install(pack, Game, Mods, Rpf9ArchiveTests.Synthetic.Value));
-            Assert.Equal(File.ReadAllBytes(Path.Combine(Game, "packs.rpf")), File.ReadAllBytes(Path.Combine(Mods, "packs.rpf")));
+            Assert.False(File.Exists(Path.Combine(Mods, "packs.rpf")));
+            Assert.Equal(new FileInfo(Path.Combine(Game, "packs.rpf")).Length, Rpf9Overlay.LengthOf(Path.Combine(Mods, "packs.rpf")));
             Assert.Empty(Gta6AddonInstaller.Load(Mods).Packs);
             Assert.Empty(Gta6PortKind.Clothing.Installed(Mods));
             Assert.Empty(Directory.GetFiles(Path.Combine(Mods, Gta6AddonInstaller.PacksFolder)));

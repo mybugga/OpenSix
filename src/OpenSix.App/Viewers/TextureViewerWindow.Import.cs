@@ -38,7 +38,7 @@ public partial class TextureViewerWindow
             await ReplaceTextureFileAsync(original, dialog.FileName);
     }
 
-    // A game's own texture, written at once by the caller (GTA VI: to the copy in the "mods" folder).
+    // A game's own texture, written at once by the caller (GTA VI: into the "mods" folder).
     async Task ReplaceInGame()
     {
         if (importingTextures || Current is not { Texture: var original } || replaceInGame == null)
@@ -55,6 +55,7 @@ public partial class TextureViewerWindow
         {
             if (await replaceInGame(original, dialog.FileName) is { } updated)
             {
+                originals.TryAdd(original.Name, original);
                 int index = dictionary.Textures.IndexOf(original);
                 if (index >= 0)
                     dictionary.Textures[index] = updated;

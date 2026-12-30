@@ -45,21 +45,30 @@
         <!-- Alternative file list layouts (Details uses the GridView defined on the list). -->
         <DataTemplate x:Key="LargeIconTemplate">
             <StackPanel Width="92" Margin="2,4">
-                <Image Style="{StaticResource LargeNodeIconStyle}" Margin="4" HorizontalAlignment="Center"/>
-                <TextBlock Text="{Binding Name}" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                <Grid HorizontalAlignment="Center" Margin="4">
+                    <Image Style="{StaticResource LargeNodeIconStyle}" Margin="0"/>
+                    <Ellipse Style="{StaticResource ChangedBadgeStyle}"/>
+                </Grid>
+                <TextBlock Style="{StaticResource NodeNameStyle}" Text="{Binding Name}" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="SmallIconTemplate">
             <StackPanel Orientation="Horizontal" Width="210" Margin="1">
-                <Image Style="{StaticResource NodeIconStyle}"/>
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <Grid Margin="0,0,5,0">
+                    <Image Style="{StaticResource NodeIconStyle}" Margin="0"/>
+                    <Ellipse Style="{StaticResource ChangedBadgeStyle}"/>
+                </Grid>
+                <TextBlock Style="{StaticResource NodeNameStyle}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="TileTemplate">
             <DockPanel Width="260" Margin="3">
-                <Image DockPanel.Dock="Left" Style="{StaticResource LargeNodeIconStyle}" Margin="4,0,8,0"/>
+                <Grid DockPanel.Dock="Left" Margin="4,0,8,0">
+                    <Image Style="{StaticResource LargeNodeIconStyle}" Margin="0"/>
+                    <Ellipse Style="{StaticResource ChangedBadgeStyle}"/>
+                </Grid>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Style="{StaticResource NodeNameStyle}" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding TypeName}" Foreground="{DynamicResource AppMutedTextBrush}"/>
                     <TextBlock Text="{Binding SizeText}" Foreground="{DynamicResource AppMutedTextBrush}"/>
                 </StackPanel>
@@ -423,6 +432,8 @@
                               CommandParameter="{Binding SelectedItems, ElementName=FileList}" Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVis}}"/>
                     <MenuItem Header="{DynamicResource Ui.Main.Replace}" InputGestureText="Shift+Ins" Command="{Binding ReplaceCommand}"
                               CommandParameter="{Binding SelectedItems, ElementName=FileList}" Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVis}}"/>
+                    <MenuItem Header="{DynamicResource Ui.Browser.RestoreOriginal}" Command="{Binding RestoreOriginalCommand}" CommandParameter="{Binding SelectedItems, ElementName=FileList}"
+                              Style="{StaticResource HiddenWhenDisabled}"/>
                     <MenuItem Header="{DynamicResource Ui.Main.Delete}" InputGestureText="Del" Command="{Binding DeleteCommand}"
                               CommandParameter="{Binding SelectedItems, ElementName=FileList}" Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVis}}"/>
                     <Separator/>
@@ -552,6 +563,10 @@
                     <MenuItem Header="{DynamicResource Ui.Main.ParticleBuilder}" Command="{Binding ParticleBuilderCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="{DynamicResource Ui.Main.AddonSounds}" Command="{Binding AddonSoundsCommand}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.ChangedFiles}" Command="{Binding ChangedFilesCommand}"
+                              ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
+                    <MenuItem Header="{DynamicResource Ui.Main.LegacyCopies}" Command="{Binding LegacyCopiesCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="{DynamicResource Ui.Main.InstalledPackages}" Command="{Binding InstalledPackagesCommand}"
                               ToolTip="{DynamicResource Ui.Main.Gta6Only}" ToolTipService.ShowOnDisabled="True"/>
@@ -1043,6 +1058,8 @@
                                       CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <MenuItem x:Name="ReplaceWithGtavModelItem" Header="{DynamicResource Ui.Browser.ReplaceWithGtavModel}" Command="{Binding ReplaceWithGtavModelCommand}" Visibility="Collapsed"
                                       CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                            <MenuItem x:Name="RestoreOriginalItem" Header="{DynamicResource Ui.Browser.RestoreOriginal}" Command="{Binding RestoreOriginalCommand}" Visibility="Collapsed"
+                                      CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <MenuItem Header="{DynamicResource Ui.Main.Delete}" InputGestureText="Del" Command="{Binding DeleteCommand}"
                                       CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <MenuItem Header="{DynamicResource Ui.Main.Rename}" InputGestureText="F2" Command="{Binding RenameCommand}"
@@ -1082,8 +1099,11 @@
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
-                                            <Image Style="{StaticResource NodeIconStyle}" Margin="0,0,3,0"/>
-                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                                            <Grid Margin="0,0,3,0">
+                                                <Image Style="{StaticResource NodeIconStyle}" Margin="0"/>
+                                                <Ellipse Style="{StaticResource ChangedBadgeStyle}"/>
+                                            </Grid>
+                                            <TextBlock Style="{StaticResource NodeNameStyle}" Text="{Binding Name}" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>

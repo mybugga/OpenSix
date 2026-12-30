@@ -188,7 +188,7 @@ public partial class VehiclePortWindow : Window
                 if (entry == null || !files.TryGetValue(entry.File, out var data))
                     return (null, $"{Path.GetFileName(file)} holds no body to show.");
                 var drawables = Gta6DrawableFile.Load(data, entry.Flags, entry.Kind).Drawables;
-                textureDatabase ??= new Gta6TextureDatabase(gameFolder);
+                textureDatabase ??= new Gta6TextureDatabase(gameFolder, withMods: true);
                 var textures = MainViewModel.Gta6ModelTextures(manifest.Name, drawables, textureDatabase);
                 return (new AnimationModel(manifest.Name, drawables.Select(drawable => drawable.Model).ToArray(), textures, new Skeleton()),
                     $"{manifest.Name} on {manifest.Donor}'s frame ({manifest.Class}): {entry.Entry}, the body the game draws up close.");

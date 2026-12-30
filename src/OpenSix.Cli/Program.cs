@@ -138,6 +138,8 @@ static class Cli
             or ArgumentException or KeyNotFoundException or TimeoutException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine("error: " + e.Message);
+            if (e is OpenSix.Core.Formats.Gta6.Port.Gta6LoaderException { NeedsNewerOpenSix: false })
+                Console.Error.WriteLine("opensix gta6 mods-loader --update does.");
             return 1;
         }
         catch (Exception e) when (e is FormatException or OverflowException)

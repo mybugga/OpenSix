@@ -97,8 +97,7 @@
                         <StackPanel x:Name="CheckPanel" Visibility="Collapsed">
                             <TextBlock Text="{DynamicResource Ui.Package.BeforeInstall}" Style="{StaticResource Heading}"/>
                             <StackPanel x:Name="CheckRows"/>
-                            <Button x:Name="ModsSupportButton" Content="{DynamicResource Ui.Package.InstallModsSupport}" HorizontalAlignment="Left"
-                                    Padding="14,6" Margin="0,8,0,0" Visibility="Collapsed" Click="ModsSupport_Click"/>
+                            <Button x:Name="LoaderButton" HorizontalAlignment="Left" Padding="14,6" Margin="0,8,0,0" Visibility="Collapsed" Click="Loader_Click"/>
                         </StackPanel>
                     </StackPanel>
                     <Border Height="1" Background="{DynamicResource SeparatorLineBrush}" Margin="0,22,0,0"/>

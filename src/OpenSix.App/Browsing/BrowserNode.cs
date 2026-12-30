@@ -8,6 +8,7 @@ using OpenSix.Core.Archives.Rpf7;
 using OpenSix.Core.Archives.Rpf8;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Crypto;
+using OpenSix.Core.Formats.Gta6.Port;
 
 namespace OpenSix.App.Browsing;
 
@@ -32,6 +33,8 @@ public abstract class BrowserNode(BrowserNode? parent) : ObservableObject
     public virtual long? StoredSize => null;
     /// <summary>OpenIV's Attributes column: "Folder", a semicolon-terminated flag list, or "No".</summary>
     public virtual string Attributes => FileTypes.NoValue;
+    /// <summary>Whether a mod or the user changed the file; the file list marks it.</summary>
+    public virtual bool IsChanged => false;
     /// <summary>OpenIV's Tags column. OpenSix has no item tags yet, so every item reads "No" as untagged items do there.</summary>
     public string Tags => FileTypes.NoValue;
     /// <summary>A folder's direct item count, shown in the Size column instead of a byte size.</summary>
@@ -311,7 +314,7 @@ public sealed class DiskFolderNode(string path, BrowserNode? parent, string? dis
             // Let the archive node report the error when opened without losing the other files in this folder.
         }
         if (magic == Rpf9Archive.Magic)
-            return new Rpf9ArchiveNode(file.Name, file.Length, parent, () => Rpf9Archive.Open(path, KeyStore.RequireRpf9(), KeyStore.Rpf9Names)) { DiskPath = path };
+            return new Rpf9ArchiveNode(file.Name, file.Length, parent, () => Gta6ModsArchive.Open(path, KeyStore.RequireRpf9(), KeyStore.Rpf9Names)) { DiskPath = path };
         if (magic == Rpf8Archive.Magic || (magic == 0 && session != null))
             return new Rpf8ArchiveNode(file.Name, file.Length, parent, () => session == null ? Rpf8Archive.Open(path) : session.Open(path)) { DiskPath = path };
         if (LegacyArchive.HasMagic(magic) || file.Extension.Equals(".img", StringComparison.OrdinalIgnoreCase) ||
@@ -330,6 +333,38 @@ public sealed class DiskFileNode(FileInfo info, BrowserNode parent) : BrowserNod
     public override string TypeName => FileTypes.Describe(Info.Name).Name;
     public override long? Size => Info.Length;
     public override string DisplayPath => Info.FullName;
+
+    public override bool IsChanged => IsChangedByUser != null;
+
+    /// <summary>For a texture database of GTA VI: whether the user changed it, or only mods did; null when nobody.</summary>
+    internal bool? IsChangedByUser
+    {
+        get
+        {
+            if (!changed.Read)
+                changed = (IsGta6TextureDatabase(Name) ? ReadChanged() : null, true);
+            return changed.ByUser;
+        }
+    }
+    (bool? ByUser, bool Read) changed;
+
+    bool? ReadChanged()
+    {
+        try
+        {
+            return Gta6TextureEdits.IsChangedByUser(Info.FullName);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            System.Diagnostics.Trace.WriteLine($"What is changed in {Name} could not be read. {error.Message}");
+            return null;
+        }
+    }
+
+    internal static bool IsGta6TextureDatabase(string name) => name.EndsWith(".ttpf", StringComparison.OrdinalIgnoreCase);
+
+    public override string Attributes => IsChangedByUser is { } byUser ? FileTypes.FormatAttributes(false, null, false, false, FileTypes.ChangedText(byUser)) : FileTypes.NoValue;
+
     protected override IEnumerable<BrowserNode> LoadChildren() => [];
 }
 

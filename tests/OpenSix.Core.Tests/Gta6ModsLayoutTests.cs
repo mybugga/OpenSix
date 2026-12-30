@@ -32,10 +32,9 @@ public class Gta6ModsLayoutTests
     // Appends data for an entry of the nested archive and gives the redirect line pointing at it.
     static string AppendFor(string packs, long nestedStart, byte[] data, int recordAt)
     {
-        long at = Rpf9Redirect.Append(packs, data);
-        var record = new byte[20];
+        var record = new byte[Rpf9Archive.ResourceRecordSize];
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), (uint)(data.Length / 16));
-        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), (uint)((at - nestedStart) / 16));
+        Rpf9Redirect.Append(packs, data, record, nestedStart);
         return new Rpf9Redirect(NestedId, recordAt, recordAt + 0x40, record, 2, new byte[8]).ToLine();
     }
 
@@ -277,7 +276,8 @@ public class Gta6ModsLayoutTests
         Assert.True(File.Exists(Path.Combine(mods, Gta6ModsPaths.AssetCatalog)));
         string relative = @"data\ttdb\peds\ttdb_peds_0_3.ttpf";
         Assert.Equal([2], File.ReadAllBytes(Gta6ModsPaths.TextureBackup(mods, relative, ".opensix-before-addons")));
-        Assert.Equal("100 16", File.ReadAllText(Gta6ModsPaths.TextureBackup(mods, relative, ".opensix-addons")));
+        // Nothing needs to know any more how far the textures moved the rest.
+        Assert.False(File.Exists(Gta6ModsPaths.TextureBackup(mods, relative, ".opensix-addons")));
         Assert.Empty(Gta6ModsLayout.Prepare(mods));
     }
 }

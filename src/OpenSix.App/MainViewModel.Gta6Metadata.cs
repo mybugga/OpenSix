@@ -3,6 +3,7 @@ using System.Text;
 using System.Windows;
 using OpenSix.App.Browsing;
 using OpenSix.App.Services;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Archives.Rpf9;
 using OpenSix.Core.Formats.Gta6;
 using OpenSix.Core.Formats.Rdr2;
@@ -30,13 +31,13 @@ public sealed partial class MainViewModel
             {
                 var table = Viewers.TextViewerWindow.CreateGta6TextDatabaseViewer(settings, node.Name, data, text);
                 table.Owner = Application.Current.MainWindow;
-                table.Show();
+                table.ShowViewer();
                 return true;
             }
             var document = ReadGta6Metadata(node, data);
             var viewer = Viewers.TextViewerWindow.CreateGta6MetadataViewer(settings, node.Name, data, document.Xml);
             viewer.Owner = Application.Current.MainWindow;
-            viewer.Show();
+            viewer.ShowViewer();
             if (document.Issues.Count != 0)
                 StatusMessage = $"{node.Name} contains {document.Issues.Count:N0} fields that could not be decoded.";
         }

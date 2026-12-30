@@ -219,7 +219,7 @@ static partial class Gta6Cli
             File.WriteAllBytes(output, built.Data);
         if (install)
         {
-            Gta6VehicleInstaller.ModsCopy(game, mods, "data.rpf", log);
+            Gta6ModsArchive.Ready(game, mods, "data.rpf", keys);
             log.AddRange(Gta6ParticleInstaller.Install(mods, keys, built, label));
         }
         return PrintJson(new

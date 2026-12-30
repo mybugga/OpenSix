@@ -24,15 +24,19 @@ internal static class Gta6TextureRoom
         {
             string relative = Gta6TextureBackups.Database(shard), copy = Path.Combine(modsFolder, relative);
             string original = Path.Combine(modsFolder, Gta6ModsPaths.TextureBackup(relative, Gta6AddonParts.BeforeAddonsSuffix));
-            if (!File.Exists(copy) || !File.Exists(original))
+            bool Here(ulong hash) => hash % Gta6AddonParts.PedTextureShards == (ulong)shard;
+            if (!Gta6LooseFile.Exists(copy) || !Gta6LooseFile.Exists(original))
+            {
+                if (staying.Any(Here))
+                    full = $"{Path.GetFileName(relative)} has none of the textures of the clothes installed";
                 continue;
+            }
             var games = Gta6TexturePack.Open(original).Hashes.ToHashSet();
             var now = Gta6TexturePack.Open(copy);
             var added = now.Hashes.Where(hash => !games.Contains(hash)).ToHashSet();
             // Of no pack: put there with add-textures, which only whoever did it can do again.
             if (added.Any(hash => !staying.Contains(hash) && !arriving.Contains(hash) && !left.Contains(hash)))
                 return null;
-            bool Here(ulong hash) => hash % Gta6AddonParts.PedTextureShards == (ulong)shard;
             if (arriving.Count(hash => Here(hash) && !added.Contains(hash)) > Gta6TexturePack.RoomLeft(copy))
             {
                 if (staying.Union(arriving).Count(Here) > Gta6TexturePack.RoomLeft(original))
@@ -40,7 +44,7 @@ internal static class Gta6TextureRoom
                 full = $"{Path.GetFileName(relative)} has no room left beside the textures of clothes taken out before";
             }
             // What was added, but for the room the block table took.
-            long grown = new FileInfo(copy).Length - Gta6AddonParts.DataStart(copy) - (new FileInfo(original).Length - Gta6AddonParts.DataStart(original));
+            long grown = Gta6LooseFile.LengthOf(copy) - Gta6AddonParts.DataStart(copy) - (Gta6LooseFile.LengthOf(original) - Gta6AddonParts.DataStart(original));
             unused += grown - added.Where(staying.Contains).Sum(hash => now.StoredRange(hash).Length);
         }
         return full ?? (unused > mostUnused ? $"{unused >> 20:N0} MB of the ped textures belong to clothes taken out" : null);

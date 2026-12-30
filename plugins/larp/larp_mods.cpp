@@ -18,6 +18,7 @@
 #include "larp_addons.h"
 #include "larp_asi.h"
 #include "larp_console.h"
+#include "larp_overlay_files.h"
 #include "larp_redirects.h"
 #include "larp_status.h"
 #include "larp_vehicles.h"
@@ -142,6 +143,9 @@ std::wstring PickExisting(const std::wstring& current, const std::wstring& legac
     return !IsFile(current) && IsFile(legacy) ? legacy : current;
 }
 
+// What the log starts with. OpenSix looks for this text in the DLL to know its version (ModsFolder.LoaderVersionOf).
+constexpr wchar_t kLoader[] = L"OpenSix mod loader " OPENSIX_LOADER_VERSION;
+
 // Where this plugin runs from (beside the runner's exe) and its version, written into the mods folder at every start,
 // so OpenSix finds an install it didn't make itself (mods\opensix\state\loader.txt, read by ModsFolder).
 void RecordLoader(const std::wstring& mods, const std::wstring& runnerFolder)
@@ -150,8 +154,7 @@ void RecordLoader(const std::wstring& mods, const std::wstring& runnerFolder)
     CreateDirectoryW((mods + L"\\opensix").c_str(), nullptr);
     CreateDirectoryW(state.c_str(), nullptr);
     wchar_t text[MAX_PATH * 2 + 64];
-    int length = swprintf_s(text, L"folder=%s\r\nversion=%d.%d.%d\r\n", runnerFolder.c_str(),
-        OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR, OPENSIX_VERSION_PATCH);
+    int length = swprintf_s(text, L"folder=%s\r\nversion=%s\r\n", runnerFolder.c_str(), OPENSIX_LOADER_VERSION);
     if (length <= 0)
         return;
     int bytes = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
@@ -182,7 +185,7 @@ void ModsAttach()
         logs = bin;
     OpenModsLog(logs + L"\\opensix-mods.log");
     StatusInit(logs);
-    ModsLogLine(L"OpenSix mods support for larp %d.%d.%d, larp in %s", OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR,
+    ModsLogLine(L"%s for larp (OpenSix %d.%d.%d), larp in %s", kLoader, OPENSIX_VERSION_MAJOR, OPENSIX_VERSION_MINOR,
         OPENSIX_VERSION_PATCH, bin.c_str());
 
     auto variable = [](const wchar_t* name)
@@ -242,7 +245,7 @@ void ModsAttach()
         StatusProblem(L"The plugin could not hook the game's file reads, so the files in \"mods\" are not used.");
     // Prepare the additions before installing the mount hooks. Additions-only manifests also need these hooks.
     std::wstring mods = game + L"\\mods", own = mods + L"\\opensix";
-    auto manifests = ManifestFiles(mods);
+    auto manifests = StartOverlayFiles(game, ManifestFiles(mods));
     bool hasAdditions = StartArchiveAdditions(manifests);
     StartArchiveRedirects(manifests, hasAdditions);
     // Addon vehicles: model infos for new vehicle names, from their donors' (mods\opensix\vehicles.txt).

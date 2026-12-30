@@ -12,6 +12,7 @@ using System.Windows.Media;
 using OpenSix.App.Browsing;
 using OpenSix.App.Infrastructure;
 using OpenSix.App.Services;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Archives;
 using OpenSix.Core.Archives.Legacy;
 using OpenSix.Core.Archives.Rpf7;
@@ -63,7 +64,6 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(AppSettings settings)
     {
         this.settings = settings;
-        Browsing.Rpf9FileNode.EditedContents = Gta6EditedContents;
         Roots.CollectionChanged += (_, _) => MarkOpenedSection();
         GoBackCommand = new RelayCommand(GoBack, () => back.Count > 0);
         GoForwardCommand = new RelayCommand(GoForward, () => forward.Count > 0);
@@ -94,8 +94,8 @@ public sealed partial class MainViewModel : ObservableObject
         MapAnimationCommand = new RelayCommand(ShowMapAnimations, () => Game?.Kind is GameKind.GtaIv or GameKind.Eflc && LegacyArchives != null);
         CutsceneCatalogCommand = new RelayCommand(ShowCutsceneCatalog, () => Game?.Kind is GameKind.GtaIv or GameKind.Eflc && LegacyArchives != null);
         HashGeneratorCommand = new RelayCommand(() => new Tools.HashGeneratorWindow(settings) { Owner = Application.Current.MainWindow }.Show());
-        ViewAsTextCommand = new RelayCommand(p => ViewAs(Selected(p).FirstOrDefault(), hex: false), p => Selected(p) is [{ IsContainer: false }]);
-        ViewAsHexCommand = new RelayCommand(p => ViewAs(Selected(p).FirstOrDefault(), hex: true), p => Selected(p) is [{ IsContainer: false }]);
+        ViewAsTextCommand = new RelayCommand(p => ViewSelectedAs(p, hex: false), p => Selected(p) is [{ IsContainer: false }]);
+        ViewAsHexCommand = new RelayCommand(p => ViewSelectedAs(p, hex: true), p => Selected(p) is [{ IsContainer: false }]);
         ClearSearchCommand = new RelayCommand(() => SearchText = "", () => SearchText.Length > 0);
         FilterByNameCommand = new RelayCommand(p =>
         {
@@ -136,6 +136,7 @@ public sealed partial class MainViewModel : ObservableObject
         InitializeEditing();
         InitializeMods();
         InitializeGta6Packages();
+        InitializeGta6Legacy();
         InitializeGameLaunch();
         InitializeOpenFormats();
         InitializeOpenFormatsBatch();
@@ -699,6 +700,31 @@ public sealed partial class MainViewModel : ObservableObject
                     MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        // The texture viewer has both in one window.
+        if (node is Rpf9FileNode { Entry.Flags: Core.Formats.Gta6.Gta6TextureDictionary.ResourceKind })
+            OpenFile(node, edit);
+        else
+            WithOriginal(node, shown => OpenFile(shown, edit && shown == node));
+    }
+
+    // Shows a file, beside the original when it was changed.
+    static void WithOriginal(BrowserNode node, Action<BrowserNode> show)
+    {
+        if (node is Rpf9FileNode { Original: { } original })
+            ViewerPair.Open(() => show(node), () => show(original));
+        else
+            show(node);
+    }
+
+    void ViewSelectedAs(object? selection, bool hex)
+    {
+        if (Selected(selection).FirstOrDefault() is { } node)
+            WithOriginal(node, shown => ViewAs(shown, hex));
+    }
+
+    // Shows a file with the viewer for it.
+    void OpenFile(BrowserNode node, bool edit)
+    {
         if (TryOpenGta6Video(node) || TryOpenGta6TextureDictionary(node) || TryOpenGta6TexturePack(node) || TryOpenGta6Drawable(node) || TryOpenGta6VertexStreams(node) || TryOpenGta6FaceEngine(node) || TryOpenGta6ParticleEffects(node) || TryOpenGta6Collision(node) || TryOpenGta6ClipDictionary(node) || TryOpenGta6AnimationDictionary(node) || TryOpenGta6Audio(node) || TryOpenGta6Metadata(node) || TryOpenGta6RayTracingBvh(node) || TryOpenGta6ShaderGroupDatabase(node) || TryOpenGta6Navmesh(node) || TryOpenGta6NavmeshSpatial(node) || TryOpenGta6AnimationData(node) || TryOpenGta6Script(node) || TryOpenCellTextureDictionary(node) || TryOpenXenonTextureDictionary(node) || TryOpenXenonDrawableBounds(node) ||
             TryOpenXenonParticleEffects(node) || TryOpenConsoleCollision(node) || TryOpenConsoleAudio(node) ||
             TryOpenOrbisTextureDictionary(node) || TryOpenOrbisParticleEffects(node) || TryOpenOrbisDrawable(node) || TryOpenOrbisFragment(node) ||
@@ -813,7 +839,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (Game is { IsGtaV: true } or { Kind: GameKind.GtaVConsole } && FiveAudioNames() is { } names)
             audio = names.UseIn(audio);
-        new Viewers.AudioViewerWindow(fileName, audio, settings, matches, exportOpenFormats, replaceSound) { Owner = owner }.Show();
+        new Viewers.AudioViewerWindow(fileName, audio, settings, matches, exportOpenFormats, replaceSound) { Owner = owner }.ShowViewer();
     }
 
     Core.Formats.MaxPayne3.MaxPayneCollisionMaterials? gtaVMaterials;
@@ -1067,7 +1093,7 @@ public sealed partial class MainViewModel : ObservableObject
                         resolveTextLabel: labels)
                     : new Viewers.TextViewerWindow(settings, node.Name, data, hex: false, resolveTextLabel: labels);
                 window.Owner = owner;
-                window.Show();
+                window.ShowViewer();
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or
@@ -1094,7 +1120,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
-            new Viewers.HexViewerWindow(node.Name, input) { Owner = Application.Current.MainWindow }.Show();
+            new Viewers.HexViewerWindow(node.Name, input) { Owner = Application.Current.MainWindow }.ShowViewer();
         }
         catch
         {
@@ -1597,6 +1623,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Lists everything again after files changed outside the explorer, staying at the same place.</summary>
     public void RefreshAfterExternalChange()
     {
+        SeeGta6Changes();
         var path = Current?.DisplayPath;
         foreach (var root in Roots)
             root.Reset();

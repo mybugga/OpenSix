@@ -26,22 +26,15 @@ public sealed record Rpf9PayloadRange(ulong ArchiveId, long Offset, long Length)
             checked((long)BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)) * 16));
     }
 
+    /// <summary>A copy of the record in a line that has one (<see cref="Of"/> gives its range).</summary>
+    internal static byte[] RecordOf(string line) => Record(line)?.Record ?? throw new FormatException($"Not a line with a record: {line}");
+
     /// <summary>The line with its data at <paramref name="offset"/> (bytes from the archive's start, 16-byte aligned).</summary>
     public static string WithOffset(string line, long offset)
     {
-        if (offset % 16 != 0)
-            throw new ArgumentException("Archive data starts on a 16-byte boundary.", nameof(offset));
         if (Record(line) is not var (_, record, (field, start)))
             throw new FormatException($"Not a line with a record: {line}");
-        if (record.Length == Rpf9Archive.ResourceRecordSize)
-            BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), checked((uint)(offset / 16)));
-        else
-        {
-            ulong location = BinaryPrimitives.ReadUInt64LittleEndian(record);
-            if ((ulong)(offset / 16) > 0xFF_FFFF_FFFFUL)
-                throw new OverflowException("The offset doesn't fit a file record.");
-            BinaryPrimitives.WriteUInt64LittleEndian(record, (location & ~0xFF_FFFF_FFFFUL) | (ulong)(offset / 16));
-        }
+        Rpf9Redirect.SetOffset(record, offset);
         var fields = line.Split(' ');
         fields[field] = fields[field][..start] + Convert.ToHexString(record);
         return string.Join(' ', fields);

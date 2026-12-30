@@ -13,6 +13,7 @@
 
 #include "../loader/loader.h"
 #include "larp_image.h"
+#include "larp_input.h"
 
 namespace
 {
@@ -74,6 +75,7 @@ int LoadFolder()
         if (module)
         {
             AsiLog(L"Loaded \"%s\" at %p", path.c_str(), static_cast<void*>(module));
+            AnswerForKeys(module);
             loaded++;
         }
         else
@@ -100,6 +102,8 @@ DWORD WINAPI AsiWorker(LPVOID)
 
     LoadScriptHook();
     AsiLog(L"Loading *.asi plugins from %s", g_folder.c_str());
+    // larp's own program looks at every key each frame, before the plugins do.
+    AnswerForKeys(GetModuleHandleW(nullptr));
     LoadFolder();
     AsiLog(L"Finished loading *.asi plugins");
     SetEvent(g_loaded);

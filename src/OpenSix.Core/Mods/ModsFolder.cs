@@ -18,7 +18,9 @@ public sealed class ModsFolder(string gameRoot)
     public static readonly string[] ModsPluginFiles = ["OpenIV.asi", "OpenSix.asi"];
 
     public string GameRoot { get; } = Path.GetFullPath(gameRoot).TrimEnd('\\');
-    public string Root => Path.Combine(GameRoot, FolderName);
+
+    /// <summary>The mods folder: the game's own, unless another is given.</summary>
+    public string Root { get; init; } = Path.Combine(Path.GetFullPath(gameRoot), FolderName);
 
     public bool Exists => Directory.Exists(Root);
 
@@ -57,8 +59,14 @@ public sealed class ModsFolder(string gameRoot)
     /// <summary>Whether a file is OpenSix's ScriptHookVI.dll: its functions forward to the runner plugin.</summary>
     public static bool IsOpenSixScriptHook(string path) => FileContains(path, System.Text.Encoding.ASCII.GetBytes("xinput1_4.scriptRegister"));
 
+    /// <summary>Whether an *.asi plugin is written for ScriptHookVI: it imports that by its name.</summary>
+    public static bool UsesScriptHook(string plugin) => FileContains(plugin, System.Text.Encoding.ASCII.GetBytes(RunnerScriptHookFile));
+
     /// <summary>Where the runner's program is (larp's <c>bin</c> folder, with larp.exe), when known.</summary>
     public string? RunnerFolder { get; set; }
+
+    /// <summary>Whether a folder holds a program that runs GTA VI: larp.exe, or vodka.exe, a fork of it.</summary>
+    public static bool IsRunnerFolder(string? folder) => folder != null && (File.Exists(Path.Combine(folder, "larp.exe")) || File.Exists(Path.Combine(folder, "vodka.exe")));
 
     /// <summary>OpenSix's plugin is beside the runner (another program's <see cref="RunnerPluginFile"/> doesn't count).</summary>
     public bool IsRunnerPluginInstalled => RunnerFolder != null && IsOpenSixRunnerPlugin(Path.Combine(RunnerFolder, RunnerPluginFile));
@@ -73,21 +81,69 @@ public sealed class ModsFolder(string gameRoot)
     public static bool KeepsStoreSizes(string path) =>
         IsOpenSixRunnerPlugin(path) && !FileContains(path, System.Text.Encoding.ASCII.GetBytes("PtFxAssetStore"));
 
-    static bool FileContains(string path, byte[] marker)
+    static bool FileContains(string path, byte[] marker) => ReadPlugin(path).AsSpan().IndexOf(marker) >= 0;
+
+    // A plugin file's bytes; none when it isn't there, can't be read or is too big for one.
+    static byte[] ReadPlugin(string path)
     {
         try
         {
-            return File.Exists(path) && new FileInfo(path).Length <= 64 << 20 && File.ReadAllBytes(path).AsSpan().IndexOf(marker) >= 0;
+            return File.Exists(path) && new FileInfo(path).Length <= 64 << 20 ? File.ReadAllBytes(path) : [];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return [];
         }
     }
 
+    /// <summary>The version of the mod loader that this OpenSix comes with (OPENSIX_LOADER_VERSION in plugins/CMakeLists.txt).</summary>
+    public static Version LoaderVersion { get; } = new(0, 10, 0);
+
+    /// <summary>
+    /// The oldest mod loader that reads what this OpenSix writes into a mods folder without copies of the game's files
+    /// (<see cref="Archives.Rpf9.Rpf9Overlay"/>, <see cref="Formats.Gta6.Gta6LooseFile"/>). What is in mod packages can need a newer one
+    /// (<see cref="Formats.Gta6.Packages.Gta6LoaderNeeds"/>).
+    /// </summary>
+    public static Version NeededLoader { get; } = new(0, 10, 0);
+
+    /// <summary>The mod loader that this OpenSix comes with: it lies beside the app, and the command line in a folder of that.</summary>
+    public static string ShippedLoader
+    {
+        get
+        {
+            string file = Path.Combine("plugins", "gta6-larp", RunnerPluginFile), beside = Path.Combine(AppContext.BaseDirectory, file);
+            string above = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", file));
+            return !File.Exists(beside) && File.Exists(above) ? above : beside;
+        }
+    }
+
+    /// <summary>
+    /// The version of OpenSix's mod loader for GTA VI, the larp plugin <paramref name="plugin"/>; null for a file that isn't
+    /// one. It says its own since 0.10.0. The releases before had OpenSix's version, and builds of no release 1.0.0, which are
+    /// told by what they can do.
+    /// </summary>
+    public static Version? LoaderVersionOf(string plugin)
+    {
+        if (!IsOpenSixRunnerPlugin(plugin))
+            return null;
+        var text = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(ReadPlugin(plugin));
+        const string says = "OpenSix mod loader ";
+        for (int at; (at = text.IndexOf(says)) >= 0;)
+        {
+            text = text[(at + says.Length)..];
+            if (text.IndexOf('\0') is > 0 and < 16 and var end && Version.TryParse(text[..end], out var own))
+                return own;
+        }
+        var file = FileVersionOf(plugin);
+        return file < new Version(1, 0) ? new(file.Major, file.Minor, file.Build) : KeepsStoreSizes(plugin) ? new(0, 8, 0) : new(0, 9, 0);
+    }
+
+    /// <summary>The version of the mod loader a mods folder is read by; null when none was installed or started for it yet.</summary>
+    public static Version? RecordedLoader(string modsFolder) =>
+        RecordedRunner(modsFolder) is { } runner ? LoaderVersionOf(Path.Combine(runner, RunnerPluginFile)) : null;
+
     /// <summary>The version of OpenSix's plugin beside the runner; null when it isn't installed.</summary>
-    public Version? RunnerPluginVersion =>
-        IsRunnerPluginInstalled ? FileVersionOf(Path.Combine(RunnerFolder!, RunnerPluginFile)) : null;
+    public Version? RunnerPluginVersion => RunnerFolder == null ? null : LoaderVersionOf(Path.Combine(RunnerFolder, RunnerPluginFile));
 
     /// <summary>
     /// OpenSix's plugin beside the runner is older than <paramref name="plugin"/> (the copy this OpenSix ships), or the
@@ -96,11 +152,12 @@ public sealed class ModsFolder(string gameRoot)
     /// </summary>
     public bool IsRunnerPluginOutdated(string plugin)
     {
-        if (RunnerPluginVersion is not { } installed || !File.Exists(plugin))
+        if (RunnerPluginVersion is not { } installed || LoaderVersionOf(plugin) is not { } offered)
             return false;
-        var offered = FileVersionOf(plugin);
         if (installed != offered)
             return installed < offered;
+        if (FileVersionOf(plugin) < FileVersionOf(Path.Combine(RunnerFolder!, RunnerPluginFile)))
+            return false;
         string scriptHook = ShippedScriptHook(plugin);
         return !SameBytes(plugin, Path.Combine(RunnerFolder!, RunnerPluginFile)) ||
             (File.Exists(scriptHook) && !SameBytes(scriptHook, Path.Combine(RunnerFolder!, RunnerScriptHookFile)));
@@ -258,10 +315,25 @@ public sealed class ModsFolder(string gameRoot)
         string scriptHook = ShippedScriptHook(plugin);
         if (File.Exists(scriptHook))
             Install(scriptHook, Path.Combine(RunnerFolder, RunnerScriptHookFile), IsOpenSixScriptHook);
+        RecordRunner();
+        Directory.CreateDirectory(RunnerAsiFolder);
+    }
+
+    /// <summary>Whether the plugin beside the runner is this version or a newer one. A mods folder that didn't say so, as a new one doesn't, then does.</summary>
+    public bool HasLoader(Version version)
+    {
+        if (RunnerPluginVersion is not { } installed || installed < version)
+            return false;
+        RecordRunner();
+        return true;
+    }
+
+    /// <summary>Notes in the mods folder where its plugin is (<see cref="RecordedRunner"/>).</summary>
+    public void RecordRunner()
+    {
         string record = Path.Combine(Root, Gta6ModsPaths.LoaderRecord);
         Directory.CreateDirectory(Path.GetDirectoryName(record)!);
-        File.WriteAllText(record, $"folder={RunnerFolder}\r\nversion={FileVersionOf(plugin).ToString(3)}\r\n");
-        Directory.CreateDirectory(RunnerAsiFolder);
+        File.WriteAllText(record, $"folder={RunnerFolder}\r\nversion={RunnerPluginVersion}\r\n");
     }
 
     static void Install(string source, string target, Func<string, bool> isOurs)
@@ -379,6 +451,20 @@ public sealed class ModsFolder(string gameRoot)
         var target = Path.Combine(Root, topLevelRelative);
         if (!replaceExisting && File.Exists(target))
             return target;
+        // (Of what mods change in another version of the game's file, nothing goes into the copy.)
+        if (!replaceExisting && Formats.Gta6.Gta6LooseFile.IsDirect(target))
+            Formats.Gta6.Port.Gta6TextureEdits.Renew(GameRoot, Root, topLevelRelative, []);
+        if (!replaceExisting && Formats.Gta6.Gta6LooseFile.IsDirect(target))
+        {
+            Formats.Gta6.Gta6LooseFile.WriteCopy(target);
+            return target;
+        }
+        if (!replaceExisting && Archives.Rpf9.Rpf9Overlay.IsDirect(target))
+        {
+            Formats.Gta6.Port.Gta6ModsLayout.Prepare(Root);
+            Archives.Rpf9.Rpf9Overlay.WriteCopy(target, progress, cancellation);
+            return target;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var temp = target + $".{Guid.NewGuid():N}.opensix-copy";
         try

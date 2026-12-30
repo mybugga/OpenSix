@@ -15,9 +15,13 @@ internal static class Rpf9Zlib
     // Each chunk of a chain gives at most this much output; one the game stored uncompressed holds this much, or the rest.
     const int OutputChunkSize = 0x10000;
 
-    // A 32 KB window deflate stream, as every RAGE zlib stream is (forge9 stops a chain at any other first byte).
+    // The flag of a stream that needs a dictionary to be read.
+    const int PresetDictionary = 0x20;
+
+    // A 32 KB window deflate stream, as every RAGE zlib stream is (forge9 stops a chain at any other first byte). None has a
+    // preset dictionary: what looks like one is something else, a text that begins with "x " for example.
     internal static bool IsHeader(ReadOnlySpan<byte> head) =>
-        head.Length >= 2 && head[0] == 0x78 && ((head[0] << 8) | head[1]) % 31 == 0;
+        head.Length >= 2 && head[0] == 0x78 && ((head[0] << 8) | head[1]) % 31 == 0 && (head[1] & PresetDictionary) == 0;
 
     /// <summary>
     /// Inflates the first bytes of an entry, for recognizing its type: a zlib stream, or a raw DEFLATE stream if asked.

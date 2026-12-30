@@ -7,12 +7,9 @@ namespace OpenSix.Core.Formats.Gta6.Packages;
 /// <param name="Type">The item's type.</param>
 /// <param name="Name">What it made: the ped's, vehicle's, prop's, weapon's or dictionary's name, the replaced entry's path, the texture's name
 /// hash, the ASI folder file's name.</param>
-/// <param name="File">The file it changed, relative to the mods folder (a replacement's archive copy, a texture's database copy).</param>
-/// <param name="Offset">Where a texture's saved blocks go back in <paramref name="File"/>.</param>
-/// <param name="Backup">The saved blocks, relative to the mods folder.</param>
-/// <param name="Sha256">What the file (ASI) or the blocks (texture) were when the item wrote them: they are only taken out or
-/// put back while they still are.</param>
-public sealed record Gta6PackageRecord(string Type, string Name, string? File = null, long Offset = 0, string? Backup = null, string? Sha256 = null);
+/// <param name="File">The game's file it changed, relative to the mods folder (a replacement's archive, a texture's database).</param>
+/// <param name="Sha256">What an ASI file was when the item wrote it: it is only deleted while it still is.</param>
+public sealed record Gta6PackageRecord(string Type, string Name, string? File = null, string? Sha256 = null);
 
 /// <summary>A package installed in a mods folder.</summary>
 public sealed class Gta6InstalledPackage
@@ -53,14 +50,7 @@ public sealed class Gta6PackageState
         }
     }
 
-    /// <summary>Written beside the file first and moved over it.</summary>
-    public void Save(string modsFolder)
-    {
-        string path = Path.Combine(modsFolder, Gta6ModsPaths.PackageState), temporary = path + ".tmp";
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        System.IO.File.WriteAllText(temporary, JsonSerializer.Serialize(this, Gta6PortOptions.Json));
-        System.IO.File.Move(temporary, path, overwrite: true);
-    }
+    public void Save(string modsFolder) => WholeFile.Write(Path.Combine(modsFolder, Gta6ModsPaths.PackageState), JsonSerializer.Serialize(this, Gta6PortOptions.Json));
 
     /// <summary>The package with this id, or else this name (either in any case).</summary>
     public Gta6InstalledPackage? Find(string idOrName) =>

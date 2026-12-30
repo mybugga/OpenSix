@@ -50,8 +50,8 @@ public class Gta6PackageUndoTests : IDisposable
         long stock = Rpf9Redirect.DataEnd(archive);
         byte[] userData = Data(100, 2);
 
-        var first = Gta6ModsEdits.Replace(mods, archive, [0], Data(200, 1), Keys, owner: PackageOwner, layer: Rpf9ManifestLayer.Packages).Edit;
-        var user = Gta6ModsEdits.Replace(mods, archive, [0], userData, Keys).Edit;
+        var first = Gta6ModsEdits.Replace(mods, archive, [0], Data(200, 1), Keys, owner: PackageOwner, layer: Rpf9ManifestLayer.Packages);
+        var user = Gta6ModsEdits.Replace(mods, archive, [0], userData, Keys);
         Gta6ModsEdits.Replace(mods, archive, [1], Data(300, 3), Keys, owner: PackageOwner, layer: Rpf9ManifestLayer.Packages);
 
         Assert.Equal(3, Gta6ModsEdits.Load(mods).Count);
@@ -157,13 +157,11 @@ public class Gta6PackageUndoTests : IDisposable
         var texture = ReplaceableTexture(pack);
         var (offset, length) = Gta6TexturePack.Open(pack).StoredRange(texture.Hash);
         byte[] saved = before.AsSpan((int)offset, (int)length).ToArray();
-        var written = new List<(long Offset, long Length)>();
 
         var pixels = Enumerable.Repeat(new byte[] { 40, 160, 220, 255 }, texture.Width * texture.Height).SelectMany(p => p).ToArray();
-        Gta6TexturePack.ReplaceTexture(pack, texture.Hash, pixels, texture.Width, texture.Height, written: written);
+        Gta6TexturePack.ReplaceTexture(pack, texture.Hash, pixels, texture.Width, texture.Height);
 
         Assert.NotEqual(before, File.ReadAllBytes(pack));
-        Assert.All(written, write => Assert.True(write.Offset >= offset && write.Offset + write.Length <= offset + length));
         using (var file = new FileStream(pack, FileMode.Open, FileAccess.Write))
         {
             file.Position = offset;

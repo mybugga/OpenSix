@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using OpenSix.App.Browsing;
+using OpenSix.App.Viewers;
 using OpenSix.Core.Formats.Gtav;
 
 namespace OpenSix.App;
@@ -15,7 +16,7 @@ public sealed partial class MainViewModel
         try
         {
             new Viewers.SpatialViewerWindow(node.Name, CollisionBound.LoadGta6(file.Extract(), flags), settings)
-                { Owner = Application.Current.MainWindow }.Show();
+                { Owner = Application.Current.MainWindow }.ShowViewer();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or
             UnauthorizedAccessException or NotSupportedException or OverflowException)
