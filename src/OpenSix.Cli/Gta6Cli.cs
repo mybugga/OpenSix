@@ -138,10 +138,11 @@ static partial class Gta6Cli
                                                           change, and vehicles with metadata under the game's or each
                                                           other's names (exit code 1 when something is wrong).
         opensix gta6 mods-loader [--update] [--runner <folder>]
-                                                          The mod loader: OpenSix's plugin beside larp.exe (or vodka.exe),
+                                                          The mod loader: OpenSix's plugin beside larp.exe (or
+                                                          vodka.exe or tequila.exe),
                                                           which gives the game what is changed and added in the mods
                                                           folder. Says which one there is; --update installs or updates it.
-                                                          --runner is the folder of larp.exe, needed once.
+                                                          --runner is the folder of that program, needed once.
         opensix gta6 mods-convert [--dry-run]             Do without the full copies of the game's archives that OpenSix
                                                           made before 0.10 ("Legacy copies"): what mods and you changed
                                                           in them is kept, and the copies move to mods\opensix\legacy.

@@ -38,8 +38,8 @@ share the result; see [GTA VI modding](#gta-vi-modding).
 **New in 0.10:** GTA VI mods and your own changes [no longer copy the game's archives](#change-the-games-files), which took up
 to 77 GB each. Changed files stand out in the file list and open beside the original, and everything can be put in again after
 a game update. Mod packages say which mod loader they need, and one button updates it. See the
-[release notes](docs/release-notes/v0.10.0.md). 0.10.1 brings added files back
-under Tequila 1.1.0 ([notes](docs/release-notes/v0.10.1.md)).
+[release notes](docs/release-notes/v0.10.0.md). 0.10.2 finds Tequila by itself
+([notes](docs/release-notes/v0.10.2.md)), and added files load under Tequila 1.1.0 since 0.10.1.
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.
@@ -71,7 +71,7 @@ from your own 3D models. A script run by the mod loader plays them at the press 
 
 ## GTA VI modding
 
-GTA VI runs on PC through larp or VODKA. The OpenSix mod loader (`xinput1_4.dll`, installed from **Tools > ASI
+GTA VI runs on PC through larp, VODKA or Tequila. The OpenSix mod loader (`xinput1_4.dll`, installed from **Tools > ASI
 Manager**) loads the game's `mods` folder, the `*.asi` plugins in its `asi` folder, and what the tools below install.
 Each tool shows its result before anything is installed, and everything it installs
 can be uninstalled again. These tools are experimental: how a port looks in game varies by model.
@@ -261,7 +261,7 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 - **ASI Manager**: installs OpenSix's own open-source ASI loader (`dinput8.dll` for GTA V Legacy, `version.dll` for
   GTA V Enhanced) and `OpenSix.asi`, which redirects archive loads to the mods folder.
 - **GTA VI modding** (experimental): changed files and mods in GTA VI (Xbox Series) archives without copying them,
-  the OpenSix mod loader for larp and VODKA (in the download and as its own `OpenSix-GTA6-Mod-Loader` zip), porters for
+  the OpenSix mod loader for larp, VODKA and Tequila (in the download and as its own `OpenSix-GTA6-Mod-Loader` zip), porters for
   GTA V vehicles, weapons, clothes, props, peds and any 3D model, animation and sound import, scene and particle
   builders, `.o6mod` packages, an in-game console and scripts written for ScriptHookVI. See
   [GTA VI modding](#gta-vi-modding).
@@ -285,7 +285,7 @@ The [feature checklist](docs/FEATURES.md) lists, item by item, what is done and 
 Every push to `main` is built by [GitHub Actions](https://github.com/mybugga/OpenSix/actions/workflows/build.yml).
 Tagged versions are published on the [Releases](https://github.com/mybugga/OpenSix/releases) page as a setup and a zip. The game
 loaders are also there on their own: `OpenSix-ASI-Loader-GTAV-<version>.zip` (GTA V) and
-`OpenSix-GTA6-Mod-Loader-<version>.zip` (GTA VI through larp or VODKA: mods folder, ASI plugins, ScriptHookVI scripts and
+`OpenSix-GTA6-Mod-Loader-<version>.zip` (GTA VI through larp, VODKA or Tequila: mods folder, ASI plugins, ScriptHookVI scripts and
 what OpenSix installs).
 
 1. Download `OpenSix-<version>-setup.exe` from the latest release and run it. It needs no administrator rights and no

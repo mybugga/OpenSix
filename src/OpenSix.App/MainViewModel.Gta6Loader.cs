@@ -125,13 +125,13 @@ public sealed partial class MainViewModel
             return false;
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Where is larp.exe? (the program that runs GTA VI)",
-            Filter = "larp (larp.exe, vodka.exe)|larp.exe;vodka.exe",
+            Title = "Where is the program that runs GTA VI? (larp.exe, vodka.exe or tequila.exe)",
+            Filter = $"larp, VODKA, Tequila|{ModsFolder.RunnerPattern}",
             InitialDirectory = ModsFolder.IsRunnerFolder(mods.RunnerFolder) ? mods.RunnerFolder : "",
         };
         if (dialog.ShowDialog() != true)
             return false;
-        mods.RunnerFolder = Path.GetDirectoryName(dialog.FileName);
+        mods.RunnerFolder = ModsFolder.RunnerFolderOf(Path.GetDirectoryName(dialog.FileName));
         settings.Gta6RunnerFolder = mods.RunnerFolder;
         settings.Save();
         RefreshGta6RunnerState();

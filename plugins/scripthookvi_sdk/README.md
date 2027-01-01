@@ -22,7 +22,7 @@ no Visual C++ redistributable.
 ## Run it
 
 1. Install OpenSix's mod loader: OpenSix puts `xinput1_4.dll` and `ScriptHookVI.dll` beside `larp.exe` (or
-   `vodka.exe`). By hand: copy both there.
+   `vodka.exe` or `tequila.exe`). By hand: copy both there.
 2. Copy `MyScript.asi` into the game folder's `asi` folder (`<game_dir>\asi`).
 3. Start the game. Once the game shows its window and has loaded, F7 heals the player and F11 turns invincibility on
    and off.

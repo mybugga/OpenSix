@@ -51,12 +51,15 @@ public class Gta6ConsoleTests
         Assert.Equal(["object prop_a", "object prop_b", "# mine", "particle core spark"], File.ReadAllLines(names));
     }
 
-    [Fact]
-    public void KeysVodkaUsesAreFlagged()
+    [Theory]
+    [InlineData("vodka.exe", "VODKA", false)]
+    [InlineData("tequila.exe", "Tequila", true)]
+    public void KeysTheRunnerUsesAreFlagged(string program, string name, bool usesF9)
     {
-        var runner = Directory.CreateTempSubdirectory("opensix-vodka-").FullName;
-        File.WriteAllText(Path.Combine(runner, "vodka.exe"), "");
-        Assert.NotNull(Gta6Console.Clash("F8", runner));
+        var runner = Directory.CreateTempSubdirectory("opensix-runner-").FullName;
+        File.WriteAllText(Path.Combine(runner, program), "");
+        Assert.StartsWith(name + " uses F8", Gta6Console.Clash("f8", runner));
+        Assert.Equal(usesF9, Gta6Console.Clash("F9", runner) != null);
         Assert.Null(Gta6Console.Clash("F8", null));
         Assert.Null(Gta6Console.Clash("TILDE", runner));
         Assert.NotNull(Gta6Console.Clash("W", null));

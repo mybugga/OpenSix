@@ -59,7 +59,7 @@ opensix gta6 blender-check
 ## GTA VI's mod loader
 
 `opensix gta6 mods-loader` says which [mod loader](mods.md#install-the-mod-loader) is installed and which one this OpenSix has;
-`--update` installs or updates it (close the game first). The first time, `--runner <folder>` says where `larp.exe` or `vodka.exe` is.
+`--update` installs or updates it (close the game first). The first time, `--runner <folder>` says where `larp.exe`, `vodka.exe` or `tequila.exe` is.
 Commands that need a newer one stop before they change anything and say so.
 
 ## Change GTA VI's files

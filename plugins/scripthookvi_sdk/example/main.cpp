@@ -9,7 +9,7 @@
 //   - Call natives (natives.h) only from ScriptMain: from DllMain, the keyboard handler or another thread they do
 //     nothing and return zero. The keyboard handler only sets flags that ScriptMain acts on.
 //
-// Keys: F7 heals the player and logs where they are, F11 turns invincibility on and off. (VODKA uses F5, F6, F8, F10.)
+// Keys: F7 heals the player and logs where they are, F11 turns invincibility on and off. (VODKA uses F5, F6, F8, F10, and Tequila also F3, F7, F9, F11.)
 #include <windows.h>
 
 #include <atomic>

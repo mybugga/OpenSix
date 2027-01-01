@@ -10,7 +10,7 @@ namespace OpenSix.Core.Mods;
 /// </summary>
 public static class Gta6Console
 {
-    /// <summary>The key OpenSix suggests: ` (TILDE), which neither larp, VODKA nor the game uses.</summary>
+    /// <summary>The key OpenSix suggests: ` (TILDE), which neither larp, its forks nor the game uses.</summary>
     public const string DefaultKey = "TILDE";
 
     static readonly (string Name, int VirtualKey)[] NamedKeys =
@@ -20,8 +20,15 @@ public static class Gta6Console
         ("ADD", 0x6B), ("SUBTRACT", 0x6D), ("DIVIDE", 0x6F), ("DECIMAL", 0x6E),
     ];
 
-    /// <summary>Keys VODKA (a larp fork) acts on itself whatever else is open: F5 on-foot mode, F6 cursor lock, F8 auto-centre, F10 its menu.</summary>
-    static readonly string[] VodkaKeys = ["F5", "F6", "F8", "F10"];
+    /// <summary>
+    /// Keys larp's forks act on themselves whatever else is open. Both: F5 on-foot mode, F6 cursor lock, F8 auto-centre, F10 the menu.
+    /// Tequila also: F3 neural rendering, F7 first person, F9 its performance figures, F11 puts its warnings away.
+    /// </summary>
+    static readonly (string Program, string Name, string[] Keys)[] RunnerKeys =
+    [
+        ("vodka.exe", "VODKA", ["F5", "F6", "F8", "F10"]),
+        ("tequila.exe", "Tequila", ["F3", "F5", "F6", "F7", "F8", "F9", "F10", "F11"]),
+    ];
 
     /// <summary>The plugin's name for a Windows virtual key, or null for a key the console can't open on.</summary>
     public static string? KeyName(int virtualKey) => virtualKey switch
@@ -94,9 +101,9 @@ public static class Gta6Console
     /// <summary>What else acts on <paramref name="key"/> in the game larp runs from <paramref name="runnerFolder"/>, or null when nothing OpenSix knows of.</summary>
     public static string? Clash(string key, string? runnerFolder)
     {
-        bool vodka = runnerFolder != null && File.Exists(Path.Combine(runnerFolder, "vodka.exe"));
-        if (vodka && VodkaKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
-            return $"VODKA uses {key.ToUpperInvariant()} itself, so it would act on it too.";
+        foreach (var (program, name, keys) in RunnerKeys)
+            if (runnerFolder != null && keys.Contains(key, StringComparer.OrdinalIgnoreCase) && File.Exists(Path.Combine(runnerFolder, program)))
+                return $"{name} uses {key.ToUpperInvariant()} itself, so it would act on it too.";
         return key.Length == 1 && char.IsLetterOrDigit(key[0]) ? $"{key.ToUpperInvariant()} is a game control; it would also reach the game while the console is closed." : null;
     }
 }

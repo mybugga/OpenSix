@@ -65,8 +65,21 @@ public sealed class ModsFolder(string gameRoot)
     /// <summary>Where the runner's program is (larp's <c>bin</c> folder, with larp.exe), when known.</summary>
     public string? RunnerFolder { get; set; }
 
-    /// <summary>Whether a folder holds a program that runs GTA VI: larp.exe, or vodka.exe, a fork of it.</summary>
-    public static bool IsRunnerFolder(string? folder) => folder != null && (File.Exists(Path.Combine(folder, "larp.exe")) || File.Exists(Path.Combine(folder, "vodka.exe")));
+    /// <summary>The programs that run GTA VI, without .exe: larp, and VODKA and Tequila, forks of it.</summary>
+    static readonly string[] Runners = ["larp", "vodka", "tequila"];
+
+    /// <summary>The file names of <see cref="Runners"/>, as a file dialog's filter takes them.</summary>
+    public static string RunnerPattern { get; } = string.Join(';', Runners.Select(name => name + ".exe"));
+
+    /// <summary>Whether a folder holds a program that runs GTA VI.</summary>
+    public static bool IsRunnerFolder(string? folder) => folder != null && Runners.Any(name => File.Exists(Path.Combine(folder, name + ".exe")));
+
+    /// <summary>
+    /// The runner's folder for the folder of its program. Tequila's native version runs a second tequila.exe, made in the folder
+    /// "native" beside the first; the runner is the first.
+    /// </summary>
+    public static string? RunnerFolderOf(string? folder) =>
+        "native".Equals(Path.GetFileName(folder), StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(folder) is { } above && IsRunnerFolder(above) ? above : folder;
 
     /// <summary>OpenSix's plugin is beside the runner (another program's <see cref="RunnerPluginFile"/> doesn't count).</summary>
     public bool IsRunnerPluginInstalled => RunnerFolder != null && IsOpenSixRunnerPlugin(Path.Combine(RunnerFolder, RunnerPluginFile));
@@ -205,7 +218,7 @@ public sealed class ModsFolder(string gameRoot)
             File.Move(target + ".opensix-backup", target);
     }
 
-    /// <summary>larp's own folder: the one above its bin folder (VODKA keeps everything beside vodka.exe).</summary>
+    /// <summary>larp's own folder: the one above its bin folder (VODKA and Tequila keep everything beside their program).</summary>
     string? RunnerHome => RunnerFolder == null ? null : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(RunnerFolder));
 
     /// <summary>
@@ -349,7 +362,7 @@ public sealed class ModsFolder(string gameRoot)
 
     /// <summary>
     /// The runner folder this mods folder's GTA VI plugin was last installed in or started from
-    /// (<see cref="Gta6ModsPaths.LoaderRecord"/>), so a plugin copied beside larp.exe or vodka.exe by hand is found too; null
+    /// (<see cref="Gta6ModsPaths.LoaderRecord"/>), so a plugin copied beside the runner by hand is found too; null
     /// when there is none or the folder is gone.
     /// </summary>
     public static string? RecordedRunner(string modsFolder)
@@ -369,8 +382,8 @@ public sealed class ModsFolder(string gameRoot)
         return null;
     }
 
-    /// <summary>The folder of a running larp.exe (or vodka.exe, a larp fork), if one runs: the runner, found without asking.</summary>
-    public static string? FindRunningRunner() => FindRunning("larp", "vodka");
+    /// <summary>The folder of a running larp, VODKA or Tequila, if one runs: the runner, found without asking.</summary>
+    public static string? FindRunningRunner() => RunnerFolderOf(FindRunning(Runners));
 
     /// <summary>The folder of the first running program with one of these names (without .exe).</summary>
     internal static string? FindRunning(params string[] names)

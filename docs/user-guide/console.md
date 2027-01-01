@@ -1,6 +1,6 @@
 # The in-game console (GTA VI)
 
-OpenSix's mod loader for GTA VI (the plugin beside larp.exe or vodka.exe) can add a console to the game: a panel that drops
+OpenSix's mod loader for GTA VI (the plugin beside larp.exe, vodka.exe or tequila.exe) can add a console to the game: a panel that drops
 over the top of the screen, where you type commands to spawn vehicles, peds and objects, give weapons, teleport, change
 the time and weather, and check whether a model is in the game.
 
@@ -13,7 +13,8 @@ press another key in the box to pick that one, or tick **Leave the console out**
 **Tools > ASI Manager** and use **Change...** on the **In-game console** panel. The key is saved in
 `mods\opensix\console\console.ini` (`key = TILDE`, or `key = off`) and read when the game starts.
 
-Pick a key nothing else uses. VODKA acts on F5, F6, F8 and F10 itself, and letters are game controls. With the console
+Pick a key nothing else uses. VODKA acts on F5, F6, F8 and F10 itself, Tequila on F3 and F5 to F11, and letters are
+game controls. With the console
 off (or no `console.ini`), the plugin adds nothing to the game and hooks nothing for it.
 
 ## Using it

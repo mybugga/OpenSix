@@ -30,7 +30,7 @@ static partial class Gta6Cli
     static void UpdateLoader(ModsFolder mods)
     {
         if (!ModsFolder.IsRunnerFolder(mods.RunnerFolder))
-            throw new InvalidOperationException($"{(mods.RunnerFolder == null ? "It isn't known where larp.exe (or vodka.exe) is" : $"{mods.RunnerFolder} has no larp.exe or vodka.exe")}: give the folder with --runner.");
+            throw new InvalidOperationException($"{(mods.RunnerFolder == null ? "It isn't known where larp.exe, vodka.exe or tequila.exe is" : $"{mods.RunnerFolder} has no larp.exe, vodka.exe or tequila.exe")}: give the folder with --runner.");
         if (!File.Exists(ModsFolder.ShippedLoader))
             throw new FileNotFoundException($"This copy of OpenSix is missing its mod loader ({ModsFolder.ShippedLoader}).");
         if (mods.IsRunnerPluginInstalled && !mods.IsRunnerPluginOutdated(ModsFolder.ShippedLoader))

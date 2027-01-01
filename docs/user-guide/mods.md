@@ -22,11 +22,14 @@ OpenSix.asi.
 
 ## GTA VI (larp)
 
-On PC, GTA VI runs through larp. OpenSix's **mod loader**, the plugin `xinput1_4.dll` beside `larp.exe` (or `vodka.exe`), makes it:
+On PC, GTA VI runs through larp. OpenSix's **mod loader**, the plugin `xinput1_4.dll` beside `larp.exe` (or `vodka.exe`
+or `tequila.exe`), makes it:
 
 - read what you changed and what your mods bring in place of its own files, from `<game>\mods`;
 - add the peds, clothes, vehicles, weapons, objects, animations and sounds OpenSix installs;
 - load every `*.asi` in `<game>\asi` once the game has loaded.
+
+With Tequila, use **Classic**, its normal way to run the game. The mod loader hasn't been tried with its experimental native version.
 
 **Nothing of the game is copied for that.** The mod loader gives the game its own archives with your changes and mods in them, so a
 change takes about as much space as the changed file, even in the 77 GB `levels.rpf`.

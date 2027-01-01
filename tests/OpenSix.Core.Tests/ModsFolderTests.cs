@@ -357,7 +357,36 @@ public class ModsFolderTests
         Assert.Equal("3095.0", ReadVersion(Path.Combine(game, "update", "update.rpf")));
     }
 
-    // Under a name of its own: a stand-in called larp or vodka would make OpenSix think the game is open.
+    [Theory]
+    [InlineData("larp.exe", true)]
+    [InlineData("vodka.exe", true)]
+    [InlineData("tequila.exe", true)]
+    [InlineData("tequila-launcher.exe", false)]
+    public void AFolderWithAProgramThatRunsTheGameIsARunners(string program, bool runs)
+    {
+        var folder = Directory.CreateTempSubdirectory("opensix-runner-").FullName;
+        Assert.False(ModsFolder.IsRunnerFolder(folder));
+        File.WriteAllText(Path.Combine(folder, program), "");
+        Assert.Equal(runs, ModsFolder.IsRunnerFolder(folder));
+        Assert.Equal(runs, ModsFolder.RunnerPattern.Split(';').Contains(program));
+        Directory.Delete(folder, recursive: true);
+    }
+
+    [Fact]
+    public void TequilasNativeProgramBelongsToTheFolderAbove()
+    {
+        var folder = Directory.CreateTempSubdirectory("opensix-runner-").FullName;
+        var native = Directory.CreateDirectory(Path.Combine(folder, "native")).FullName;
+        File.WriteAllText(Path.Combine(native, "tequila.exe"), "");
+        Assert.Equal(native, ModsFolder.RunnerFolderOf(native));
+        File.WriteAllText(Path.Combine(folder, "tequila.exe"), "");
+        Assert.Equal(folder, ModsFolder.RunnerFolderOf(native));
+        Assert.Equal(folder, ModsFolder.RunnerFolderOf(folder));
+        Assert.Null(ModsFolder.RunnerFolderOf(null));
+        Directory.Delete(folder, recursive: true);
+    }
+
+    // Under a name of its own: a stand-in called larp, vodka or tequila would make OpenSix think the game is open.
     [Fact]
     public void ARunningProgramIsFoundByItsWholeName()
     {
