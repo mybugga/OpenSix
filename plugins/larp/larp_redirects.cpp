@@ -20,6 +20,7 @@
 
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
+#include "larp_keeper.h"
 #include "larp_manifest.h"
 #include "larp_redirects.h"
 #include "larp_stores.h"
@@ -289,7 +290,7 @@ bool InstallHook()
                 larp_stores::make_room(base);
                 InstallNamedArchiveLookup(base);
                 if (MH_CreateHook(base + kSetupRva, reinterpret_cast<LPVOID>(&SetupDetour), reinterpret_cast<LPVOID*>(&g_setup)) != MH_OK
-                    || MH_EnableHook(base + kSetupRva) != MH_OK)
+                    || larp_keeper::enable(base + kSetupRva) != MH_OK)
                     return false;
                 ModsLogLine(L"Redirects: table setup hooked at %p (every table copy is patched as the game makes it)", base + kSetupRva);
                 for (size_t c = 0; c < ARRAYSIZE(kSetupReturnRvas); c++)
@@ -310,7 +311,7 @@ bool InstallHook()
                 {
                 }
                 if (mounted && MH_CreateHook(base + kMountedRva, reinterpret_cast<LPVOID>(&MountedDetour), reinterpret_cast<LPVOID*>(&g_mounted)) == MH_OK
-                    && MH_EnableHook(base + kMountedRva) == MH_OK)
+                    && larp_keeper::enable(base + kMountedRva) == MH_OK)
                 {
                     SetAdditionsAtMount();
                     ModsLogLine(L"Redirects: archive mount hooked at %p (new entries are added on every mount)", base + kMountedRva);

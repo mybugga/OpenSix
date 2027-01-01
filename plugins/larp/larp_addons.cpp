@@ -14,6 +14,7 @@
 
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
+#include "larp_keeper.h"
 #include "larp_manifest.h"
 #include "larp_redirects.h"
 
@@ -1050,8 +1051,9 @@ void InstallNamedArchiveLookup(uint8_t* image)
         ModsLogLine(L"Additions: could not create the Murmur lookup hook");
         return;
     }
-    if (MH_EnableHook(joaat) != MH_OK || MH_EnableHook(murmur) != MH_OK)
+    if (larp_keeper::enable(joaat) != MH_OK || larp_keeper::enable(murmur) != MH_OK)
     {
+        larp_keeper::forget(joaat);
         MH_RemoveHook(joaat);
         MH_RemoveHook(murmur);
         ModsLogLine(L"Additions: could not enable the named archive lookup hooks");

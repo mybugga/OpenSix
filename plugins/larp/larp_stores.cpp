@@ -12,6 +12,7 @@
 
 #include "../opensix_asi/mods_redirect.h"
 #include "larp_addons.h"
+#include "larp_keeper.h"
 #include "larp_natives.h"
 
 namespace
@@ -48,7 +49,7 @@ void larp_stores::make_room(uint8_t* image) {
 		ModsLogLine(L"Stores: the lookup of their sizes does not match this game build; they keep the game's own");
 		return;
 	}
-	if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&size_of), reinterpret_cast<LPVOID*>(&m_size_of)) != MH_OK || MH_EnableHook(target) != MH_OK)
+	if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&size_of), reinterpret_cast<LPVOID*>(&m_size_of)) != MH_OK || larp_keeper::enable(target) != MH_OK)
 		ModsLogLine(L"Stores: could not hook the lookup of their sizes; they keep the game's own");
 }
 

@@ -38,7 +38,8 @@ share the result; see [GTA VI modding](#gta-vi-modding).
 **New in 0.10:** GTA VI mods and your own changes [no longer copy the game's archives](#change-the-games-files), which took up
 to 77 GB each. Changed files stand out in the file list and open beside the original, and everything can be put in again after
 a game update. Mod packages say which mod loader they need, and one button updates it. See the
-[release notes](docs/release-notes/v0.10.0.md).
+[release notes](docs/release-notes/v0.10.0.md). 0.10.1 brings added files back
+under Tequila 1.1.0 ([notes](docs/release-notes/v0.10.1.md)).
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.

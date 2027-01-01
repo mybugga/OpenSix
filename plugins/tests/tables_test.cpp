@@ -1,5 +1,6 @@
 // Tests the archive table copies the larp plugin gives the game (larp/larp_addons.cpp, larp/larp_redirects.cpp) on a
-// made-up decrypted table, and the room it makes in the game's stores (larp/larp_stores.cpp) on a made-up image: prints
+// made-up decrypted table, and the room it makes in the game's stores (larp/larp_stores.cpp) and how it keeps its changes to
+// the game's code (larp/larp_keeper.cpp) on a made-up image: prints
 // "ok"/"FAIL" lines for run.ps1 and exits non-zero on a failure.
 #include <windows.h>
 
@@ -13,6 +14,7 @@
 #include <MinHook.h>
 
 #include "../larp/larp_addons.h"
+#include "../larp/larp_keeper.h"
 #include "../larp/larp_natives.h"
 #include "../larp/larp_redirects.h"
 #include "../larp/larp_status.h"
@@ -179,6 +181,68 @@ void TestStores()
     Check("stores: also where the configuration has no size", size("DwdStore") == 8);
     Check("stores: the others keep theirs", size("ClipStore") == 85000 && size("CPedPool") == 7);
 }
+
+int Hooked() { return 2; }
+
+// Writes old bytes back over a page of code the way Tequila does, its protection included.
+void WriteBack(uint8_t* page, const std::vector<uint8_t>& old)
+{
+    DWORD protection = 0;
+    VirtualProtect(page, old.size(), PAGE_EXECUTE_READWRITE, &protection);
+    memcpy(page, old.data(), old.size());
+    VirtualProtect(page, old.size(), PAGE_EXECUTE_READ, &protection);
+}
+
+template<typename Condition>
+bool Within(DWORD ms, Condition condition)
+{
+    for (ULONGLONG end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(1))
+        if (condition())
+            return true;
+    return condition();
+}
+
+void TestKeeper()
+{
+    // Three functions that return 1, and a breakpoint.
+    auto* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+    memset(page, 0xCC, 0x1000);
+    const uint8_t one[] = { 0xB8, 1, 0, 0, 0, 0xC3 };
+    uint8_t *kept = page, *others = page + 0x40, *removed = page + 0x80, *trap = page + 0xC3;
+    for (uint8_t* at : { kept, others, removed })
+        memcpy(at, one, sizeof(one));
+    const std::vector<uint8_t> old(page, page + 0x1000);
+    auto call = [](uint8_t* at) { return reinterpret_cast<int (*)()>(at)(); };
+
+    void* original = nullptr;
+    for (uint8_t* at : { kept, others, removed })
+    {
+        MH_CreateHook(at, reinterpret_cast<LPVOID>(&Hooked), &original);
+        larp_keeper::enable(at);
+    }
+    *trap = 0x90;
+    const uint8_t breakpoint = 0xCC;
+    larp_keeper::keep(trap, &breakpoint, 1);
+    Check("keeper: the hooks are on", call(kept) == 2 && call(others) == 2 && call(removed) == 2);
+
+    bool again = true;
+    for (int round = 0; round < 3; round++)
+    {
+        WriteBack(page, old);
+        again &= Within(2000, [&] { return *kept == 0xE9 && *trap == 0x90; }) && call(kept) == 2;
+    }
+    Check("keeper: what was written over is made again, each time", again);
+    Check("keeper: nothing beside it changes", page[0xC2] == 0xCC && page[0xC4] == 0xCC && memcmp(page + 0x100, old.data() + 0x100, 0xF00) == 0);
+
+    larp_keeper::forget(removed);
+    MH_RemoveHook(removed);
+    others[1] = 3;   // somebody else's bytes, neither ours nor the old ones
+    others[0] = 0xB8;
+    memcpy(others + 2, one + 2, 4);
+    Sleep(100);
+    Check("keeper: a removed hook stays removed", call(removed) == 1);
+    Check("keeper: somebody else's change stays", call(others) == 3);
+}
 } // namespace
 
 int main()
@@ -216,6 +280,7 @@ int main()
     Check("tables: no copy when the chunks fit or nothing is redirected",
         Get<uint8_t*>(fits.packfile + 0x30) == fits.memory && Get<uint8_t*>(other.packfile + 0x30) == other.memory);
     TestStores();
+    TestKeeper();
     DeleteFileW(path);
     std::fflush(stdout);
     // The plugin's workers are still waiting for a game.

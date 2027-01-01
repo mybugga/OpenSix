@@ -11,6 +11,7 @@
 #include <MinHook.h>
 
 #include "../opensix_asi/mods_redirect.h"
+#include "larp_keeper.h"
 #include "larp_manifest.h"
 #include "larp_vehicles.h"
 #include "larp_watch.h"
@@ -730,7 +731,7 @@ DWORD WINAPI Worker(LPVOID)
     MH_STATUS status = creator ? MH_Initialize() : MH_ERROR_NOT_EXECUTABLE;
     if (!creator || (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED)
         || MH_CreateHook(creator, reinterpret_cast<LPVOID>(&CreatorDetour), reinterpret_cast<LPVOID*>(&g_creator)) != MH_OK
-        || MH_EnableHook(creator) != MH_OK)
+        || larp_keeper::enable(creator) != MH_OK)
     {
         ModsLogLine(L"Vehicles: the vehicle model maker wasn't found (another build?); addon vehicles are missing");
         return 0;
@@ -756,7 +757,7 @@ DWORD WINAPI Worker(LPVOID)
     {
     }
     if (!builds || MH_CreateHook(build, reinterpret_cast<LPVOID>(&BuildDetour), reinterpret_cast<LPVOID*>(&g_build)) != MH_OK
-        || MH_EnableHook(build) != MH_OK)
+        || larp_keeper::enable(build) != MH_OK)
         ModsLogLine(L"Vehicles: the vehicle build job wasn't found; addon vehicles can't be built");
     uint8_t* requestModel = creator - kCreatorRva + kRequestModelRva;
     if (SigMatches(requestModel, kRequestModelSig, sizeof(kRequestModelSig)))
@@ -766,10 +767,10 @@ DWORD WINAPI Worker(LPVOID)
     uint8_t* presetCheck = creator - kCreatorRva + kPresetCheckRva;
     if (!SigMatches(presetCheck, kPresetCheckSig, sizeof(kPresetCheckSig))
         || MH_CreateHook(presetCheck, reinterpret_cast<LPVOID>(&PresetCheckDetour), reinterpret_cast<LPVOID*>(&g_presetCheck)) != MH_OK
-        || MH_EnableHook(presetCheck) != MH_OK)
+        || larp_keeper::enable(presetCheck) != MH_OK)
         ModsLogLine(L"Vehicles: the spawn's preset check wasn't found; addon vehicles can't be spawned");
     if (presets && MH_CreateHook(preset, reinterpret_cast<LPVOID>(&RegisterPresetDetour), reinterpret_cast<LPVOID*>(&g_registerPreset)) == MH_OK
-        && MH_EnableHook(preset) == MH_OK)
+        && larp_keeper::enable(preset) == MH_OK)
         ModsLogLine(L"Vehicles: %zu addon vehicle(s), made with their donors' model infos and presets", g_vehicles->size());
     else
         ModsLogLine(L"Vehicles: the preset registration wasn't found; addon vehicles can't be built");
