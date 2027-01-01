@@ -121,7 +121,7 @@ constexpr Command kCommands[] = {
     {L"Vehicle", L"fix", L"fix", L"repairs the vehicle you are in", Source::None, 0, &FixCommand},
     {L"Vehicle", L"lights", L"lights <on|off|game>", L"the headlights of the vehicle you are in", Source::Lights, 1, &LightsCommand},
     {L"Vehicle", L"extra", L"extra <number> <on|off>", L"turns a vehicle extra on or off", Source::Extra, 2, &ExtraCommand},
-    {L"Vehicle", L"door", L"door <number|all|shut>", L"opens a door (from 0) or all of them, or shuts them all; on foot, of the last vehicle you were in", Source::None, 1, &DoorCommand},
+    {L"Vehicle", L"door", L"door <number|bonnet|boot|all|shut>", L"opens a door (from 0), the bonnet, the boot or all of them, or shuts them all; on foot, of the last vehicle you were in", Source::None, 1, &DoorCommand},
 };
 
 const Command* Find(const std::wstring& name)

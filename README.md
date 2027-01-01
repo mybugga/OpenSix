@@ -38,8 +38,8 @@ share the result; see [GTA VI modding](#gta-vi-modding).
 **New in 0.10:** GTA VI mods and your own changes [no longer copy the game's archives](#change-the-games-files), which took up
 to 77 GB each. Changed files stand out in the file list and open beside the original, and everything can be put in again after
 a game update. Mod packages say which mod loader they need, and one button updates it. See the
-[release notes](docs/release-notes/v0.10.0.md). 0.10.2 finds Tequila by itself
-([notes](docs/release-notes/v0.10.2.md)), and added files load under Tequila 1.1.0 since 0.10.1.
+[release notes](docs/release-notes/v0.10.0.md). Since then, OpenSix finds Tequila by itself
+([0.10.2](docs/release-notes/v0.10.2.md)), and ported cars stay whole after a crash ([0.10.3](docs/release-notes/v0.10.3.md)).
 
 It is written from scratch in C# (.NET 10, WPF) with small C++ game plugins. It ships no game files and no encryption
 keys: everything is read from your own copy of the game.

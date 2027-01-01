@@ -560,6 +560,8 @@ public static partial class Gta6VehiclePort
             log(few);
             manifest.Notes.Add(few);
         }
+        // (The base body has the cage of all three: see Gta6VehicleDamageCage.)
+        var cage = bodies.Where(body => body.Name == donor.Name).Select(body => Gta6VehicleDamageCage.Read(body.Data, body.Flags, body.Kind)).FirstOrDefault();
         Task<Gta6VehicleBodyResult> BuildBody((string Name, byte[] Data, ulong Flags, uint Kind, Gta6VehicleTextures? Textures, IReadOnlyList<Gta6VehiclePart> Parts) body,
             IReadOnlyDictionary<string, System.Numerics.Vector3>? lampTargets, IReadOnlyDictionary<string, int>? breakableParts,
             IReadOnlyDictionary<string, int>? roleParts, IReadOnlySet<uint>? closeLamps) => Task.Run(() =>
@@ -567,7 +569,7 @@ public static partial class Gta6VehiclePort
             var audit = new List<string>();
             var built = Gta6VehicleBody.Build(body.Data, body.Flags, body.Kind, body.Parts, fit, body.Textures, bones, skinnedLayouts, audit, collision,
                 primaryMaterial, materialTable, anchors, decalDonor, hinges, modelAxes, modelParents, lampTargets, size, seatAt, colours, isFarBody: body.Name == donor.Name,
-                breakableParts: breakableParts, roleParts: roleParts, closeLamps: closeLamps);
+                breakableParts: breakableParts, roleParts: roleParts, closeLamps: closeLamps, cage: cage);
             Gta6VehicleBody.Lap($"{body.Name} built");
             File.WriteAllLines(Path.Combine(work, body.Name + ".audit.tsv"), audit);
             Gta6VehicleBody.WriteObj(built.Data, built.Flags, body.Kind, Path.Combine(work, body.Name + ".preview.obj"));

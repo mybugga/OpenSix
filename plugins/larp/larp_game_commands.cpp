@@ -787,16 +787,20 @@ void ExtraCommand(const Args& args)
     });
 }
 
+// The numbers of the bonnet and the boot, on a car of two doors too. The game counts four doors on such a car (two sides,
+// bonnet and boot), so its count is no last number.
+constexpr int kBonnet = 4, kBoot = 5;
+
 // The vehicle you are in, or else the last one you were in: a door is seen best from outside.
 void DoorCommand(const Args& args)
 {
     if (!GameNow())
         return;
     std::wstring word = args[0];
-    bool all = SameText(word, L"all"), shut = SameText(word, L"shut");
-    if (!all && !shut && word.find_first_not_of(L"0123456789") != std::wstring::npos)
+    bool all = SameText(word, L"all"), shut = SameText(word, L"shut"), bonnet = SameText(word, L"bonnet"), boot = SameText(word, L"boot");
+    if (!all && !shut && !bonnet && !boot && word.find_first_not_of(L"0123456789") != std::wstring::npos)
     {
-        ConsolePrint(Tone::Error, L"Use: door <number|all|shut>");
+        ConsolePrint(Tone::Error, L"Use: door <number|bonnet|boot|all|shut>");
         return;
     }
     if (!NativeHandler(kSetVehicleDoorOpen) || !NativeHandler(kSetVehicleDoorsShut) || !NativeHandler(kGetNumberOfVehicleDoors))
@@ -804,7 +808,7 @@ void DoorCommand(const Args& args)
         ConsolePrint(Tone::Error, L"This game build has no door functions where the console knows them.");
         return;
     }
-    int door = all || shut ? -1 : _wtoi(word.c_str());
+    int door = all || shut ? -1 : bonnet ? kBonnet : boot ? kBoot : _wtoi(word.c_str());
     Once([door, shut]
     {
         Guid vehicle = VehicleOf(Player());
@@ -822,17 +826,23 @@ void DoorCommand(const Args& args)
             return;
         }
         int count = Native<int>(kGetNumberOfVehicleDoors, vehicle);
-        if (count <= 0 || count > 32 || door >= count)
+        int numbers = count > kBoot + 1 ? count : kBoot + 1;
+        if (count <= 0 || count > 32)
         {
-            ConsolePrint(Tone::Error, L"The game counts %d door(s) on it, numbered from 0.", count);
+            ConsolePrint(Tone::Error, L"The game counts no doors on it.");
             return;
         }
-        for (int i = door < 0 ? 0 : door; i < (door < 0 ? count : door + 1); i++)
+        if (door >= numbers)
+        {
+            ConsolePrint(Tone::Error, L"Its doors are numbered 0 to %d (%d the bonnet, %d the boot).", numbers - 1, kBonnet, kBoot);
+            return;
+        }
+        for (int i = door < 0 ? 0 : door; i < (door < 0 ? numbers : door + 1); i++)
             Native(kSetVehicleDoorOpen, vehicle, i, false, false);
         if (door < 0)
             ConsolePrint(Tone::Good, L"Told the game to open all %d doors.", count);
         else
-            ConsolePrint(Tone::Good, L"Told the game to open door %d of 0 to %d.", door, count - 1);
+            ConsolePrint(Tone::Good, L"Told the game to open %ls.", door == kBonnet ? L"the bonnet" : door == kBoot ? L"the boot" : (L"door " + std::to_wstring(door)).c_str());
     });
 }
 

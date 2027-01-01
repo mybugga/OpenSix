@@ -5018,10 +5018,11 @@ public static partial class Gta6VehicleBody
     sealed record Slot(int Lod, long Model, int InModel, long Offset, DrawableGeometry Template, Gta6GeometryWriter.Layout Layout, string Signature);
 
     // Vertex slot 33 places each vertex on the vehicle's damage patches: u16 patch (each patch belongs to one bone:
-    // contender_hi bodyshell 19-44, door_dside_f 220-225, door_pside_f 250-254 ...), two u16 that run with the position
-    // (wrapping), then a half. One value for every vertex put a whole geometry on one spot of one patch: once the car was
-    // dented, or a door moved, its paint panels vanished and the rest went dark (sierra25 on contender, 2026-12-13). Each
-    // vertex takes the value of the donor's nearest vertex on its bone (on any bone when the donor has none there).
+    // contender_hi bodyshell 19-44, door_dside_f 220-225, door_pside_f 250-254 ...) and three u16, its place in that patch's
+    // box (see Gta6VehicleDamageCage). One value for every vertex put a whole geometry on one spot of one patch: once the car
+    // was dented, or a door moved, its paint panels vanished and the rest went dark (sierra25 on contender, 2026-12-13). Each
+    // vertex takes the patch of the donor's nearest vertex on its bone (on any bone when the donor has none there), or of
+    // the same panel's box that holds it, and its own place in it.
     const int DamageSlot = 33;
     // Vertex slot 24: the material ID the body and lamp shaders colour a vertex by (paint, leather, lens, reflector...).
     const int MaterialSlot = 24;
@@ -5054,9 +5055,28 @@ public static partial class Gta6VehicleBody
         }
     }
 
+    // The damage values of donor vertices put at other places than their own (from first on): each in its own box, or another
+    // of theirs, at its new place.
+    static void SeatInCage(Gta6VehicleDamageCage? cage, Gta6GeometryWriter.Layout layout, Vector3[] positions, int first, int count, Dictionary<int, byte[]> raw)
+    {
+        if (layout.Find(DamageSlot) is not { Stride: Gta6VehicleDamageCage.ValueSize } || !raw.TryGetValue(DamageSlot, out var bytes))
+            return;
+        Span<byte> Value(int v) => bytes.AsSpan(v * Gta6VehicleDamageCage.ValueSize, Gta6VehicleDamageCage.ValueSize);
+        var boxes = new HashSet<int>();
+        for (int v = first; cage != null && v < first + count; v++)
+            if (BinaryPrimitives.ReadUInt16LittleEndian(Value(v)) is var box && box < cage.Count)
+                boxes.Add(box);
+        for (int v = first; v < first + count; v++)
+            if (BinaryPrimitives.ReadUInt16LittleEndian(Value(v)) >= Gta6VehicleDamageCage.Undented)
+                Gta6VehicleDamageCage.SeatUndented(Value(v), positions[v]);
+            else if (boxes.Count > 0)
+                cage!.Seat(Value(v), positions[v], boxes, _ => 0);
+    }
+
     static void TransferDamage(Gta6Resource resource, Gta6GeometryWriter.Layout layout, Vector3[] positions, ushort[] bones,
         IEnumerable<Slot> donors, Dictionary<int, byte[]> raw, int shell = -1, int chassis = -1, IReadOnlyDictionary<int, int[]>? moving = null,
-        IReadOnlyDictionary<int, int[]>? assemblies = null, bool[]? skin = null, Func<Slot, bool>? skinDonor = null, long model = -1, Gta6Skeleton? skeleton = null)
+        IReadOnlyDictionary<int, int[]>? assemblies = null, bool[]? skin = null, Func<Slot, bool>? skinDonor = null, long model = -1, Gta6Skeleton? skeleton = null,
+        Gta6VehicleDamageCage? cage = null)
     {
         var element = layout.Find(DamageSlot)!.Value;
         // The patches the donor's own geometry in this geometry's model uses, and the bones it draws there. A patch of bones
@@ -5164,9 +5184,28 @@ public static partial class Gta6VehicleBody
             ushort patch = BinaryPrimitives.ReadUInt16LittleEndian(values[i]);
             (patchBones.TryGetValue(patch, out var set) ? set : patchBones[patch] = []).Add(pointBones[i]);
         }
-        // The two coordinates (u16 at +2 and +4) carried on from the nearest donor vertex to this vertex's own place, along
-        // the slope the donor's own values have about it (its patch's vertices within 12 cm, wrapped differences, least
-        // squares). Copied as they were, a model shaped unlike the donor gave neighbouring vertices the coordinates of donor
+        // Each box's bone (the one most of its donor vertices are on: a bonnet's boxes hold a few of the body's too), and the
+        // boxes a bone's vertices may be in: a moving part's those the donor's vertices on it are in (or, with none, its
+        // assembly's: a door shares its boxes with its card and trim), the rest's those of no moving part.
+        var boxBones = Enumerable.Range(0, points.Count).Select(i => (Box: BinaryPrimitives.ReadUInt16LittleEndian(values[i]), Bone: pointBones[i]))
+            .Where(p => cage != null && p.Box < cage.Count).GroupBy(p => p.Box).ToDictionary(g => (int)g.Key, g => g.CountBy(p => p.Bone).MaxBy(b => b.Value).Key);
+        var boxes = new Dictionary<int, (int[] Boxes, Func<int, int> Bone)>();
+        (int[] Boxes, Func<int, int> Bone) BoxesOf(int bone)
+        {
+            if (boxes.TryGetValue(bone, out var known))
+                return known;
+            int[] On(int[]? members) => members == null ? [] : [.. boxBones.Keys.Where(b => patchBones[(ushort)b].Overlaps(members) && (model < 0 || usable.Contains((ushort)b))).Order()];
+            int[] own = On(moving?.GetValueOrDefault(bone));
+            if (own.Length == 0 && moving?.ContainsKey(bone) == true)
+                own = On(assemblies?.GetValueOrDefault(bone));
+            if (own.Length > 0)
+                return boxes[bone] = (own, _ => bone);
+            return boxes[bone] = ([.. boxBones.Where(b => moving?.ContainsKey(b.Value) != true && (model < 0 || usable.Contains((ushort)b.Key))).Select(b => b.Key).Order()],
+                box => boxBones.GetValueOrDefault(box, -1));
+        }
+        // Where the cage isn't known: two of the three numbers carried on from the nearest donor vertex to this vertex's own
+        // place, along the slope the donor's own values have about it (its patch's vertices within 12 cm, wrapped differences,
+        // least squares). Copied as they were, a model shaped unlike the donor gave neighbouring vertices the coordinates of donor
         // vertices far apart: the AMG One's panels crumpled like foil at the first knock (2026-12-15).
         var slopes = new Dictionary<int, (Vector3 First, Vector3 Second)?>();
         // Each patch's vertices on a grid of SlopeReach cells: searched whole, a patch of thousands of vertices for each vertex
@@ -5327,6 +5366,20 @@ public static partial class Gta6VehicleBody
                     : moving != null && patchOwners.All(moving.ContainsKey))
                 foreignPatch[bones[v * 8]] = foreignPatch.GetValueOrDefault(bones[v * 8]) + 1;
             (carried.TryGetValue(bones[v * 8], out var distances) ? distances : carried[bones[v * 8]] = []).Add(Vector3.Distance(points[nearest], positions[v]));
+            if (element.Stride == Gta6VehicleDamageCage.ValueSize)
+            {
+                var value = bytes.AsSpan(v * element.Stride, element.Stride);
+                bool undented = BinaryPrimitives.ReadUInt16LittleEndian(value) >= Gta6VehicleDamageCage.Undented;
+                if (undented)
+                    Gta6VehicleDamageCage.SeatUndented(value, positions[v]);
+                else if (cage != null)
+                {
+                    var (within, boxBone) = BoxesOf(bones[v * 8]);
+                    (seated.TryGetValue(bones[v * 8], out var offs) ? offs : seated[bones[v * 8]] = []).Add(cage.Seat(value, positions[v], within, boxBone));
+                }
+                if (undented || cage != null)
+                    continue;
+            }
             if (element.Stride < 6 || Slope(nearest) is not { } slope)
                 continue;
             var offset = positions[v] - points[nearest];
@@ -5446,6 +5499,10 @@ public static partial class Gta6VehicleBody
     // may not, and the parts land elsewhere in game (the Sierra's rear bumper drawn in its bed, 2026-12-15).
     [ThreadStatic] static Dictionary<int, List<float>>? carriedField;
     static Dictionary<int, List<float>> carried => carriedField ??= [];
+    // How far off its place the damage cage puts each vertex, by bone: outside every box of its panel (a bonnet longer than
+    // the donor's) it is held at the nearest face, and the panel's edge is drawn there once it is dented.
+    [ThreadStatic] static Dictionary<int, List<float>>? seatedField;
+    static Dictionary<int, List<float>> seated => seatedField ??= [];
     // Whether a geometry's donor had no damage data to carry (see TransferDamage), for the notes.
     [ThreadStatic] static bool undamaged;
 
@@ -5486,8 +5543,10 @@ public static partial class Gta6VehicleBody
         IReadOnlyList<(string Bone, Vector3 To)>? anchors = null, Gta6BorrowedShader? decalDonor = null, IReadOnlyDictionary<string, Vector3>? modelHinges = null,
         IReadOnlyDictionary<string, Vector3[]>? modelAxes = null, IReadOnlyDictionary<string, string>? modelParents = null,
         IReadOnlyDictionary<string, Vector3>? lampTargets = null, float size = 1, Vector3? seatAt = null, Gta6VehicleColours? colours = null, bool isFarBody = false,
-        IReadOnlyDictionary<string, int>? breakableParts = null, IReadOnlyDictionary<string, int>? roleParts = null, IReadOnlySet<uint>? closeLamps = null)
+        IReadOnlyDictionary<string, int>? breakableParts = null, IReadOnlyDictionary<string, int>? roleParts = null, IReadOnlySet<uint>? closeLamps = null,
+        Gta6VehicleDamageCage? cage = null)
     {
+        cage ??= Gta6VehicleDamageCage.Read(templateData, templateFlags, templateKind);
         parts = UnlitMirrorLamps(parts, modelBones);
         var glow = textures?.Glow(parts);
         (fitError, fitCount) = (0, 0);
@@ -5495,6 +5554,7 @@ public static partial class Gta6VehicleBody
         rigid.Clear();
         foreignPatch.Clear();
         carried.Clear();
+        seated.Clear();
         undamaged = false;
         slopeLog.Clear();
         var wheels = parts.Where(IsWheelPart).ToList();
@@ -7048,7 +7108,7 @@ public static partial class Gta6VehicleBody
                         if (pieces[p] is { Role: Gta6VehiclePart.Paint, CabinTrim: false, Source: null })
                             Array.Fill(painted, true, first, pieces[p].Positions.Length);
                     TransferDamage(resource, slot.Layout, positions, bones, slotsByLod.SelectMany(l => l), raw, shell, BoneIndex(skeleton, "chassis"), movingBones, movingAssemblies,
-                        painted, roles.TryGetValue(Gta6VehiclePart.Paint, out int skinShader) ? s => s.Template.ShaderIndex == skinShader : null, helicopter ? slot.Model : -1, skeleton);
+                        painted, roles.TryGetValue(Gta6VehiclePart.Paint, out int skinShader) ? s => s.Template.ShaderIndex == skinShader : null, helicopter ? slot.Model : -1, skeleton, cage);
                 }
                 lapDamage += global::System.Diagnostics.Stopwatch.GetElapsedTime(tick).TotalSeconds;
                 // The donor's own pieces moved elsewhere (the instrument cluster) keep every value of their own vertices:
@@ -7058,7 +7118,10 @@ public static partial class Gta6VehicleBody
                 bool donorOnly = pieces.All(piece => piece.Source != null);
                 for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
                     if (pieces[p] is { Source: { } source, SourceVertices: { } sources })
+                    {
                         CopyVertexValues(resource, slot.Layout, source, sources, first, positions.Length, raw, donorOnly);
+                        SeatInCage(cage, slot.Layout, positions, first, pieces[p].Positions.Length, raw);
+                    }
                 // An empty geometry: material ID 00, no lamp's. With its program's commonest values a lamp's or lens's empty
                 // triangle took that lamp's ID (fr36's tail lamp record 0B, its lenses 3FFF04FF), and the game lit it with
                 // the lamps: every port had a red light at its origin, on the ground under the middle of the car and in its
@@ -7175,7 +7238,7 @@ public static partial class Gta6VehicleBody
                 WriteModel(resource, patch, appended, model, [.. inModels[part].Select(g => slots[g].Offset)], drawsWith, boxes, [.. inModels[part].Select(g => Record(slots[g]))]);
             }
             if (broken >= 0)
-                WriteBrokenParts(resource, patch, broken, lod, skeleton, written, appended, graphics, declarationUses, notes);
+                WriteBrokenParts(resource, patch, broken, lod, skeleton, written, appended, graphics, declarationUses, notes, cage);
         }
         if (low.X == float.MaxValue)
             throw new InvalidDataException("No geometry was written.");
@@ -7228,6 +7291,13 @@ public static partial class Gta6VehicleBody
             notes.Add(FormattableString.Invariant($"Damage data: carried at most {carried.Values.Max(d => d.Max()) * 100:0} cm (99% within {P99([.. carried.Values.SelectMany(d => d)]) * 100:0} cm) from the donor's vertices.") +
                 (far.Count > 0 ? " WARNING, carried over 30 cm on: " + string.Join(", ", far.Select(c => FormattableString.Invariant(
                     $"{(c.Key < skeleton.Bones.Count ? skeleton.Bones[c.Key].Name : "#" + c.Key)} {c.Value.Count(d => d > 0.3f):N0} of {c.Value.Count:N0} vertices, max {c.Value.Max() * 100:0} cm p99 {P99(c.Value) * 100:0} cm"))) : ""));
+        }
+        if (seated.Count > 0)
+        {
+            var outside = seated.Where(s => s.Value.Max() > 0.02f).OrderByDescending(s => s.Value.Max()).ToList();
+            notes.Add($"Damage data: {seated.Values.Sum(s => s.Count):N0} vertices placed in the donor's damage cage, {seated.Values.Sum(s => s.Count(off => off <= 0.02f)):N0} of them within 2 cm of their own places." +
+                (outside.Count > 0 ? " Outside it, drawn at its edge once dented: " + string.Join(", ", outside.Select(s => FormattableString.Invariant(
+                    $"{(s.Key < skeleton.Bones.Count ? skeleton.Bones[s.Key].Name : "#" + s.Key)} {s.Value.Count(off => off > 0.02f):N0} of {s.Value.Count:N0} (up to {s.Value.Max() * 100:0} cm)"))) + "." : ""));
         }
         if (fellBack.Count > 0)
             notes.Add($"Damage data: vertices farther than 10 cm from their bone's donor vertices, on the donor's nearest body (or any) vertex: " +

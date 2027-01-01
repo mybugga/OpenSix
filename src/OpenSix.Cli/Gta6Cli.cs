@@ -1433,8 +1433,12 @@ static partial class Gta6Cli
         var audit = options.ContainsKey("audit") ? new List<string>() : null;
         var stem = partsStem;
         var textures = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleTextures.Load(Path.GetFileName(stem), stem);
+        string donorName = OpenSix.Core.Formats.Gta6.Port.Gta6VehiclePort.BodySuffixes.Where(s => s.Length > 0 && donorEntry.EndsWith(s, StringComparison.Ordinal))
+            .Select(s => donorEntry[..^s.Length]).FirstOrDefault(donorEntry);
+        var whole = archive.Entries.FirstOrDefault(e => e.NameHash == Rpf9Names.Hash(donorName) && e.IsResource);
+        var cage = whole == null ? null : OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDamageCage.Read(archive.Extract(whole), whole.ResourceFlags!.Value, whole.Flags & 0xFF);
         var result = OpenSix.Core.Formats.Gta6.Port.Gta6VehicleBody.Build(archive.Extract(entry), entry.ResourceFlags!.Value, entry.Flags & 0xFF, parts,
-            textures: textures, modelBones: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(stem), audit: audit);
+            textures: textures, modelBones: OpenSix.Core.Formats.Gta6.Port.Gta6VehicleDonors.ModelBones(stem), audit: audit, cage: cage);
         if (audit != null)
             File.WriteAllLines(options["audit"], audit);
         foreach (string note in result.Notes)

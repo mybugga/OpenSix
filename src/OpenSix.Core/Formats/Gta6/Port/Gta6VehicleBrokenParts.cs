@@ -85,7 +85,7 @@ public static partial class Gta6VehicleBody
     }
 
     static void WriteBrokenParts(Gta6Resource resource, byte[] patch, long broken, int lod, Gta6Skeleton skeleton, List<Written> written,
-        List<(byte[] Bytes, Action<long> Placed)> appended, List<(byte[] Bytes, Action<long> Placed)> graphics, Dictionary<long, int> declarationUses, List<string> notes)
+        List<(byte[] Bytes, Action<long> Placed)> appended, List<(byte[] Bytes, Action<long> Placed)> graphics, Dictionary<long, int> declarationUses, List<string> notes, Gta6VehicleDamageCage? cage)
     {
         var pieces = BrokenPieces(resource, broken, lod, skeleton);
         if (pieces.Count == 0)
@@ -120,7 +120,7 @@ public static partial class Gta6VehicleBody
             var rest = faces[piece] is [var first, ..] ? first.From.Mesh.Positions[first.A] : piece.Points[0];
             foreach (var slot in piece.Slots)
             {
-                var encoded = BrokenGeometry(resource, slot, Shader(slot), piece.Bone, rest, target.GetValueOrDefault(slot) ?? []);
+                var encoded = BrokenGeometry(resource, slot, Shader(slot), piece.Bone, rest, target.GetValueOrDefault(slot) ?? [], cage);
                 Gta6PedPartConverter.PatchGeometry(resource, patch, appended, graphics, declarationUses, slot.Offset, encoded, resource.U16(slot.Offset + 0x2C));
                 boxes.Add((encoded.Minimum, encoded.Maximum));
                 if (target.ContainsKey(slot))
@@ -149,7 +149,8 @@ public static partial class Gta6VehicleBody
     // A piece's geometry of the given faces (none: one empty triangle). Its damage values are the donor's piece's nearest
     // (they put it on the piece's own patches), the others those the faces were written with, or where they were drawn with
     // another shader the donor's piece's nearest too, with its texture coordinates.
-    static Gta6GeometryWriter.Encoded BrokenGeometry(Gta6Resource resource, Slot slot, int shader, int bone, Vector3 rest, List<(Written From, int A, int B, int C)> faces)
+    static Gta6GeometryWriter.Encoded BrokenGeometry(Gta6Resource resource, Slot slot, int shader, int bone, Vector3 rest, List<(Written From, int A, int B, int C)> faces,
+        Gta6VehicleDamageCage? cage)
     {
         var numbers = new Dictionary<(Written, int), int>();
         var from = new List<(Written From, int Vertex)>();
@@ -176,6 +177,7 @@ public static partial class Gta6VehicleBody
         var nearest = positions.Select(near.Nearest).ToArray();
         var raw = slot.Layout.Elements.Where(e => !Gta6GeometryWriter.IsComputed(e)).ToDictionary(e => e.Slot, e => new byte[e.Stride * count]);
         CopyVertexValues(resource, slot.Layout, slot, nearest, 0, count, raw, false);
+        SeatInCage(cage, slot.Layout, positions, 0, count, raw);
         if (empty && raw.TryGetValue(MaterialSlot, out var ids))
             Array.Clear(ids);
         var donorCoordinates = slot.Template.TexCoords();
