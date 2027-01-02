@@ -1117,6 +1117,7 @@ public static partial class Gta6VehicleBody
             var target = new Dictionary<(int Piece, int Side), int>();
             var pieces = Enumerable.Range(0, part.Positions.Length).GroupBy(v => component[v]).ToDictionary(g => g.Key, g => (Vector3[])[.. g.Select(v => part.Positions[v])]);
             var unlit = new List<int>();
+            var clear = new HashSet<int>();
             foreach (var (key, corners) in pieces)
             {
                 // A lens: the lamp glass it lies on, else the nearest within 20 cm (lenses left on the body never broke
@@ -1132,6 +1133,13 @@ public static partial class Gta6VehicleBody
                 if (found < 0 && lens && redGlass >= 0 && corners.Average(c => c.Y) < 0
                     && (corners.Aggregate(Vector3.Max) - corners.Aggregate(Vector3.Min)) is var extent && MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z)) < 0.3f)
                     found = redGlass;
+                if (found >= 0 && lens && NameOf(found).StartsWith("indicator", StringComparison.Ordinal) && corners.Average(c => c.Y) > 0
+                    && Subset(part, v => component[v] == key) is { } pane && Gta6VehicleLampLenses.ClearLampUnder(pane, parts) is { } clearLamp)
+                {
+                    clear.Add(key);
+                    if (Gta6VehicleLampLenses.ClearGlassFor(clearLamp, [.. lampGlass.Select(NameOf)]) is { } glassBone)
+                        found = lampGlass.First(b => NameOf(b) == glassBone);
+                }
                 if (found < 0 && emissive)
                 {
                     unlit.Add(key);
@@ -1157,19 +1165,21 @@ public static partial class Gta6VehicleBody
                 foreach (int key in unlit)
                     target[(key, 0)] = Best(pieces[key], functional) is >= 0 and var found ? found : Around(pieces[key]);
             (int, int) KeyOf(int v) => (component[v], split.Contains(component[v]) ? (part.Positions[v].X < 0 ? -1 : 1) : 0);
-            foreach (var group in target.GroupBy(t => t.Value))
+            foreach (var group in target.GroupBy(t => (Bone: t.Value, Clear: clear.Contains(t.Key.Piece))))
             {
                 var members = group.Select(g => g.Key).ToHashSet();
                 var piece = Subset(part, v => members.Contains(KeyOf(v)));
                 if (piece == null)
                     continue;
-                if (group.Key < 0)
+                if (group.Key.Clear)
+                    piece = piece with { Tint = Gta6VehicleLampLenses.Look.White };
+                if (group.Key.Bone < 0)
                 {
                     result.Add(piece);
                     continue;
                 }
-                string name = skeleton.Bones[group.Key].Name;
-                bool lamp = lamps.Contains(group.Key);
+                string name = skeleton.Bones[group.Key.Bone].Name;
+                bool lamp = lamps.Contains(group.Key.Bone);
                 result.Add(piece with { Bone = name, Kind = lamp ? Gta6VehiclePart.Light : piece.Kind });
                 moved[name] = moved.GetValueOrDefault(name) + 1;
             }
@@ -1496,7 +1506,7 @@ public static partial class Gta6VehicleBody
     // A lamp bone: a name of the list (a family ending in "_" as its prefix, any other as the whole name or followed by a
     // digit or "_": headlightcase_lf is no lamp), or a lamp's glass (its name without "_glass" a lamp's: taillight_glass_l,
     // headlight_l_glass).
-    static bool IsLampName(string name)
+    internal static bool IsLampName(string name)
     {
         name = name.Replace("_glass", "", StringComparison.Ordinal);
         return LampBones.Any(l => l.EndsWith('_') ? name.StartsWith(l, StringComparison.Ordinal)
@@ -3737,18 +3747,21 @@ public static partial class Gta6VehicleBody
     // wheel's middle), across the tyre from 1 cm inside its outer face to 6 cm past its inner one, and, when the model has
     // nothing behind the tyre (looking in from outside sees through), an inner wall closing it. The arch spans only the
     // angles the model's arch reaches (a first build hung a lip WellReach above the tyre wherever it reached none, before and
-    // behind the wheel), and none is made when all those surfaces face the wheel (the AMG One's own liners). Black trim,
-    // on the body.
+    // behind the wheel), and none is made when all those surfaces face the wheel (the AMG One's own liners). It ends under the
+    // model's skin: as wide as the donor's tyre, comet7's stuck out of the Supra's wings and bumper by up to 5 cm, a dark
+    // slit behind each front wheel (issue 4, 2027-01-01). Black trim, on the body.
     const float WellReach = 0.30f;
+    const float WellUnderSkin = 0.02f;
 
-    static List<Gta6VehiclePart> WheelWells(IReadOnlyList<Gta6VehiclePart> parts, Gta6Skeleton skeleton, CollisionBound? composite, List<string> notes)
+    internal static List<Gta6VehiclePart> WheelWells(IReadOnlyList<Gta6VehiclePart> parts, Gta6Skeleton skeleton, CollisionBound? composite, List<string> notes)
     {
         var result = new List<Gta6VehiclePart>();
         var global = skeleton.ToSkeleton();
         var made = new List<string>();
         var triangles = parts.Where(p => !IsWheelPart(p) && p.Category != Gta6VehiclePart.Glass && p.Category != Gta6VehiclePart.Lens)
             .SelectMany(p => Enumerable.Range(0, p.Indices.Length / 3).Select(t => (A: p.Positions[p.Indices[t * 3]], B: p.Positions[p.Indices[t * 3 + 1]], C: p.Positions[p.Indices[t * 3 + 2]],
-                N: p.Normals[p.Indices[t * 3]] + p.Normals[p.Indices[t * 3 + 1]] + p.Normals[p.Indices[t * 3 + 2]]))).ToList();
+                N: p.Normals[p.Indices[t * 3]] + p.Normals[p.Indices[t * 3 + 1]] + p.Normals[p.Indices[t * 3 + 2]],
+                Panel: p.Bone.StartsWith("bumper_", StringComparison.OrdinalIgnoreCase) || p.Bone.StartsWith("wing_", StringComparison.OrdinalIgnoreCase)))).ToList();
         // The tyres: the composite's discs (the biggest near each wheel bone).
         var discs = composite?.Children.Where(c => c.Bound.Type == CollisionBoundType.Disc && c.Bound.AxialShape is not null)
             .Select(c => (Centre: c.Transform.Translation, Radius: c.Bound.AxialShape!.Value.Radius, Width: c.Bound.AxialShape!.Value.Height)).ToList() ?? [];
@@ -3770,7 +3783,7 @@ public static partial class Gta6VehicleBody
             (float Distance, bool Facing)? Hit(Vector3 origin, Vector3 direction, float from, float to)
             {
                 (float Distance, bool Facing)? best = null;
-                foreach (var (a, b, c, n) in near)
+                foreach (var (a, b, c, n, _) in near)
                     if (RayHit(origin, direction, a, b, c) is float t && t >= from && t <= to && (best == null || t < best.Value.Distance))
                         best = (t, Vector3.Dot(n, direction) < 0);
                 return best;
@@ -3815,13 +3828,40 @@ public static partial class Gta6VehicleBody
             }
             if (hidden == 0 && !wall)
                 continue;
+            // How far out the arch may come at each angle: under the outermost skin that covers it there, seen from outside, also
+            // half way to the next angles, and as far as its neighbours may at most (the strip between them is straight). Further
+            // in than the tyre's middle only a bumper or wing is skin (the Supra's bumper curves in so far): the rest there is
+            // suspension and walls, seen through the open arch.
+            float Under(float angle, float distance)
+            {
+                const float Beyond = 0.5f;
+                var from = new Vector3(centre.X + side * Beyond, centre.Y + MathF.Cos(angle) * distance, centre.Z + MathF.Sin(angle) * distance);
+                var inwards = new Vector3(-side, 0, 0);
+                (float Distance, bool Panel) skin = (float.MaxValue, false);
+                foreach (var (a, b, c, n, panel) in near)
+                    if (Vector3.Dot(n, inwards) < 0 && RayHit(from, inwards, a, b, c) is float t && t < skin.Distance)
+                        skin = (t, panel);
+                return skin.Distance < (skin.Panel ? Beyond + width / 2 : Beyond) ? Beyond - skin.Distance - WellUnderSkin : float.MaxValue;
+            }
+            var under = new float[angles.Length];
+            Array.Fill(under, float.MaxValue);
+            for (int i = first; i <= last; i++)
+            {
+                under[i] = MathF.Min(under[i], Under(angles[i], reach[i]!.Value));
+                if (i == last)
+                    break;
+                float between = Under((angles[i] + angles[i + 1]) / 2, (reach[i]!.Value + reach[i + 1]!.Value) / 2);
+                (under[i], under[i + 1]) = (MathF.Min(under[i], between), MathF.Min(under[i + 1], between));
+            }
+            float Outer(int i) => centre.X + side * MathF.Max(0.01f - MathF.Abs(inner - centre.X), MathF.Min(MathF.Abs(outer - centre.X),
+                MathF.Min(under[i], MathF.Min(i > first ? under[i - 1] : float.MaxValue, i < last ? under[i + 1] : float.MaxValue))));
             var positions = new List<Vector3>();
             var normals = new List<Vector3>();
             var indices = new List<int>();
             for (int i = first; i <= last; i++)
             {
                 var direction = new Vector3(0, MathF.Cos(angles[i]), MathF.Sin(angles[i]));
-                foreach (float x in new[] { outer, inner })
+                foreach (float x in new[] { Outer(i), inner })
                 {
                     positions.Add(new Vector3(x, centre.Y, centre.Z) + direction * reach[i]!.Value);
                     normals.Add(-direction);
@@ -5686,6 +5726,7 @@ public static partial class Gta6VehicleBody
         Lap("LiftOverlays");
         parts = AssignByPosition([.. parts], template, skeleton, notes);
         Lap("AssignByPosition");
+        parts = Gta6VehicleLampLenses.ClearAtFront([.. parts], IsLampName, textures);
         parts = Gta6VehicleLampLenses.Add([.. parts], [.. template.Model.Lods.First(l => l.Count > 0).SelectMany(VertexBones).Where(b => b >= 0 && b < skeleton.Bones.Count).Distinct()
             .Select(b => skeleton.Bones[b].Name).Where(n => n.Contains("_glass", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal)], textures, notes);
         if (Gta6PedPartConverter.HasEmbeddedTextures(resource, drawable))
@@ -7132,12 +7173,20 @@ public static partial class Gta6VehicleBody
                 // took a quarter of its vertices from those, 2026-12-24).
                 if (raw.TryGetValue(MaterialSlot, out var lensIds) && slot.Layout.Find(MaterialSlot)?.Stride == 4)
                     for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
-                        if (pieces[p] is { Role: Gta6VehiclePart.Lens, Source: null } lens && lens.Bone >= 0 && lens.Bone < skeleton.Bones.Count
-                            && Gta6VehicleLampLenses.IsColoured(skeleton.Bones[lens.Bone].Name))
-                            Gta6VehicleLampLenses.ColourAll(lensIds.AsSpan(first * 4, lens.Positions.Length * 4));
+                        if (pieces[p] is { Role: Gta6VehiclePart.Lens, Source: null } lens && lens.Bone >= 0 && lens.Bone < skeleton.Bones.Count)
+                        {
+                            var ofLens = lensIds.AsSpan(first * 4, lens.Positions.Length * 4);
+                            if (Gta6VehicleLampLenses.IsColoured(skeleton.Bones[lens.Bone].Name))
+                                Gta6VehicleLampLenses.ColourAll(ofLens);
+                            if (lens.Tint == Gta6VehicleLampLenses.Look.White)
+                                Gta6VehicleLampLenses.Relight(ofLens, skeleton.Bones[lens.Bone].Name, IsLampName(skeleton.Bones[lens.Bone].Name.ToLowerInvariant()));
+                        }
                 if (raw.TryGetValue(FaceSlot, out var tints) && slot.Layout.Find(FaceSlot)?.Stride == 4)
                     for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)
-                        Gta6VehicleLampLenses.TintAll(tints.AsSpan(first * 4, pieces[p].Positions.Length * 4), pieces[p].Tint);
+                        if (pieces[p].Tint == Gta6VehicleLampLenses.Look.White)
+                            Gta6VehicleLampLenses.ClearAll(tints.AsSpan(first * 4, pieces[p].Positions.Length * 4), positions.AsSpan(first, pieces[p].Positions.Length));
+                        else
+                            Gta6VehicleLampLenses.TintAll(tints.AsSpan(first * 4, pieces[p].Positions.Length * 4), pieces[p].Tint);
                 // PRIMARY paint: the donor's shell's material ID (see primaryMaterial).
                 if (primaryMaterial != null && raw.TryGetValue(MaterialSlot, out var ids) && slot.Layout.Find(MaterialSlot)?.Stride == primaryMaterial.Length)
                     for (int p = 0, first = 0; p < pieces.Count; first += pieces[p++].Positions.Length)

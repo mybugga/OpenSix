@@ -219,6 +219,10 @@ takes it out, and `vehicle-install <file.o6veh>` installs a finished pack.
 Cars ported with OpenSix 0.10.2 or older tear into spikes once they have been in a crash. Port them again with the same `--name`:
 the new one takes the old one's place.
 
+OpenSix 0.10.3 and older also made the GTA VI vehicle a port is built on look like the port, and with some (`comet7`) the game crashed.
+The next `vehicle-install`, `vehicle-port` or `vehicle-uninstall` puts the game's own vehicles back. `vehicle-install <file.o6veh>
+--donor-redirect yes` brings the old behavior back, crashes included.
+
 Each GTA VI vehicle can carry one ported vehicle. If the best one is taken, the next best is used, which may fit worse; the log
 says so. When none is free, the port stops and asks you to uninstall one.
 

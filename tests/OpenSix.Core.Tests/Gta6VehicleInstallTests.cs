@@ -66,6 +66,23 @@ public sealed class Gta6VehicleInstallTests : IDisposable
         return Lines(mods);
     }
 
+    // The game's own comet7 crashed it with a Supra's body in its place, which every setup up to 0.10.3 had put there
+    // without being asked (2027-01-01).
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("""{"version":1,"donorRedirect":true,"vehicles":[{"name":"supra","donor":"comet7","class":"cars_sport","file":"supra.o6veh"}]}""", false)]
+    [InlineData("""{"version":2,"donorRedirect":true,"vehicles":[]}""", true)]
+    public void ADonorIsReplacedOnlyWhenAskedFor(string? saved, bool replaced)
+    {
+        string file = Path.Combine(root, Gta6VehicleInstaller.StateFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        if (saved is not null)
+            File.WriteAllText(file, saved);
+        var state = Gta6VehicleInstaller.Load(root);
+        Assert.Equal((2, replaced), (state.Version, state.DonorRedirect));
+        Assert.Equal(saved?.Contains("comet7", StringComparison.Ordinal) == true ? 1 : 0, state.Vehicles.Count);
+    }
+
     // Only the app makes the list of file names; the command line had a vehicle class's registry, a donor's metadata and
     // the names themselves not found without it (2026-12-24).
     [Gta6InstallFact]
@@ -88,7 +105,7 @@ public sealed class Gta6VehicleInstallTests : IDisposable
         [
             "items:catalog: redirect 4", "vehicle:handling: redirect 1", "vehicle:meta-manifest: redirect 1", "vehicle:meta:testbus: add 4", "vehicle:meta:testtruck: add 4",
             "vehicle:registry:bus: redirect 1", "vehicle:registry:cars_pickup: redirect 1", "vehicle:seats: redirect 2", "vehicle:slot-lists: redirect 1",
-            "vehicle:testbus: add 3", "vehicle:testbus: redirect 3", "vehicle:testtruck: add 3", "vehicle:testtruck: redirect 3", "vehicle:text: redirect 2",
+            "vehicle:testbus: add 3", "vehicle:testtruck: add 3", "vehicle:text: redirect 2",
         ], without.GroupBy(line => string.Join(' ', line.Split(' ')[..2])).Select(lines => $"{lines.Key} {lines.Count()}").Order(StringComparer.Ordinal));
         if (Rpf9Names.Shared().Count > 0)
             Assert.Equal(Install("with", packs), without);

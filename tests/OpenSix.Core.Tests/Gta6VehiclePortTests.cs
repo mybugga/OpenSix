@@ -1154,6 +1154,139 @@ public class Gta6VehiclePortTests
         Assert.Equal(look, (int)Assert.Single(result, p => p.Category == Gta6VehiclePart.Lens).Tint);
     }
 
+    // The Supra's front (issue 4): one clear pane over headlight and indicator took the indicator's amber glass.
+    [Fact]
+    public void APaneOverAHeadlightAndItsIndicatorIsTheHeadlights()
+    {
+        Gta6VehiclePart headlight = Front("headlight_l", 0, 0.1f, 2), indicator = Front("indicator_lf", 0.15f, 0.1f, 2);
+        var pane = Front("bodyshell", -0.02f, 0.3f, 2.05f) with { Kind = Gta6VehiclePart.Lens };
+        var small = Front("bodyshell", 0.15f, 0.1f, 2.05f) with { Kind = Gta6VehiclePart.Lens };
+
+        Assert.Equal("headlight_l", Gta6VehicleLampLenses.ClearLampUnder(pane, [headlight, indicator]));
+        Assert.Null(Gta6VehicleLampLenses.ClearLampUnder(small, [headlight, indicator]));
+        Assert.Null(Gta6VehicleLampLenses.ClearLampUnder(pane, [indicator]));
+    }
+
+    [Fact]
+    public void AHeadlightsPaneTakesGlassOfItsSide()
+    {
+        string[] glass = ["indicator_lf_glass", "headlight_glass_r", "headlight_hi_l_glass"];
+        Assert.Equal("headlight_glass_r", Gta6VehicleLampLenses.ClearGlassFor("headlight_r", glass));
+        Assert.Equal("headlight_hi_l_glass", Gta6VehicleLampLenses.ClearGlassFor("drlight_lf", glass));
+        Assert.Null(Gta6VehicleLampLenses.ClearGlassFor("headlight_l", glass[..2]));
+    }
+
+    // Under that pane the indicator keeps its amber, on a lens of its own; a pane of its own does for it as before.
+    [Theory]
+    [InlineData("headlight_l_glass", false, true)]
+    [InlineData("indicator_lf_glass", true, true)]
+    [InlineData("indicator_lf_glass", false, false)]
+    public void AnIndicatorUnderClearGlassGetsItsOwnLens(string bone, bool white, bool given)
+    {
+        var indicator = Front("indicator_lf", 0.15f, 0.1f, 2);
+        var pane = Front(bone, -0.02f, 0.3f, 2.05f) with { Kind = Gta6VehiclePart.Lens, Tint = white ? Gta6VehicleLampLenses.Look.White : Gta6VehicleLampLenses.Look.Clear };
+
+        var result = Gta6VehicleLampLenses.Add([indicator, pane], ["indicator_lf_glass", "headlight_l_glass"], new Gta6VehicleTextures("amber", [73, 99, 137, 255], 1, 1), []);
+
+        Assert.Equal(given ? 3 : 2, result.Count);
+        if (given)
+            Assert.Equal(("indicator_lf_glass", Gta6VehicleLampLenses.Look.Amber), (result[2].Bone, result[2].Tint));
+    }
+
+    // The covers of its bumper lamps, far from any lens of the donor: clear. Not one over an indicator, a siren's, or any at the back.
+    [Theory]
+    [InlineData("bumper_f", 0.5f, 2f, true)]
+    [InlineData("bumper_f", 0f, 2f, false)]
+    [InlineData("indicator_lf_glass", 0.5f, 2f, false)]
+    [InlineData("siren1_glass", 0.5f, 2f, false)]
+    [InlineData("bumper_r", 0.5f, -2f, false)]
+    public void AFrontLensOverNoIndicatorIsClear(string bone, float x, float y, bool clear)
+    {
+        var lens = Front(bone, x, 0.1f, y + 0.02f) with { Kind = Gta6VehiclePart.Lens };
+        var result = Gta6VehicleLampLenses.ClearAtFront([Front("indicator_lf", 0, 0.1f, y), lens], Gta6VehicleBody.IsLampName, null);
+        Assert.Equal(clear ? Gta6VehicleLampLenses.Look.White : Gta6VehicleLampLenses.Look.Clear, result[1].Tint);
+    }
+
+    // The school bus's stop sign: its lamps' covers are red in the model. Window glass has no picture, a grey one no colour,
+    // and a lens from nose to tail is not all of one colour.
+    [Theory]
+    [InlineData("vehicle_lights.sps", 109, 54, 48, 2f, 1)]
+    [InlineData("vehicle_lights.sps", 184, 129, 41, 2f, 2)]
+    [InlineData("vehicle_lights.sps", 118, 118, 118, 2f, 3)]
+    [InlineData("vehicle_vehglass.sps", 109, 54, 48, 2f, 3)]
+    [InlineData("vehicle_lights.sps", 109, 54, 48, -2f, 3)]
+    public void AFrontLensHasTheColourOfItsOwnPicture(string shader, byte red, byte green, byte blue, float back, int look)
+    {
+        var lens = Front("misc_v", 0.5f, 0.1f, 2) with { Kind = Gta6VehiclePart.Lens, Shader = shader };
+        lens.Positions[0] = lens.Positions[0] with { Y = back };
+        var result = Gta6VehicleLampLenses.ClearAtFront([lens], Gta6VehicleBody.IsLampName, new Gta6VehicleTextures("sign", [blue, green, red, 255], 1, 1));
+        Assert.Equal(look, (int)result[0].Tint);
+    }
+
+    // The police ATV's tail lamp, a warm red nearer to amber; an indicator of that colour is amber.
+    [Theory]
+    [InlineData("taillight_l", 1)]
+    [InlineData("brakelight_l", 1)]
+    [InlineData("indicator_lf", 2)]
+    public void NoTailLampIsAmber(string bone, int look)
+    {
+        var result = Gta6VehicleLampLenses.Add([Front(bone, 0, 0.1f, 2)], [bone + "_glass"], new Gta6VehicleTextures("warm", [73, 99, 137, 255], 1, 1), []);
+        Assert.Equal(look, (int)result[1].Tint);
+    }
+
+    [Fact]
+    public void AClearLensLosesTheDonorsColourAndIndicator()
+    {
+        byte[] glass = [0x0A, 1, 2, 3, 0x12, 1, 2, 3, 0x00, 1, 2, 3, 0x0E, 1, 2, 3], on = [0x3F, 0xFF, 0x06, 0xFE, 0x3F, 0xFF, 0x05, 0xFE], off = [.. on], mirror = [.. on];
+        Gta6VehicleLampLenses.ClearAll(glass, [new(0, 2, 0), new(0, 1, 0), new(0, 2, 0), new(0, -2, 0)]);
+        Gta6VehicleLampLenses.Relight(on, "headlight_l_glass", true);
+        Gta6VehicleLampLenses.Relight(off, "bodyshell", false);
+        Gta6VehicleLampLenses.Relight(mirror, "door_dside_f", false);
+        Assert.Equal([0x02, 1, 2, 3, 0x02, 1, 2, 3, 0x00, 1, 2, 3, 0x0E, 1, 2, 3], glass);
+        Assert.Equal([0x3F, 0xFF, 0x04, 0xFE, 0x3F, 0xFF, 0x05, 0xFE], on);
+        Assert.Equal([0x3F, 0xFF, 0xFF, 0xFE, 0x3F, 0xFF, 0x05, 0xFE], off);
+        Assert.Equal([0x3F, 0xFF, 0x06, 0xFE, 0x3F, 0xFF, 0x05, 0xFE], mirror);
+    }
+
+    // The Supra's indicators lie between amber and none; the bus's clear lamps and the Sierra's dark tail lamps are far from any line.
+    [Theory]
+    [InlineData(137, 99, 73, 2)]
+    [InlineData(137, 99, 74, 2)]
+    [InlineData(150, 68, 58, 1)]
+    [InlineData(150, 110, 100, 1)]
+    [InlineData(150, 147, 135, 0)]
+    [InlineData(0, 0, 0, 0)]
+    public void AWarmLampHasTheNearerColour(float red, float green, float blue, int look) =>
+        Assert.Equal(look, (int)Gta6VehicleLampLenses.LookOf(new Vector3(red, green, blue)));
+
+    // The Supra on comet7 (issue 4): the strip over a tyre wider than the wing came out through it. Behind the wing it ends
+    // under its skin, which may curve in past the tyre's middle; suspension so far in is only seen through the open arch.
+    [Theory]
+    [InlineData("wing_rf", 0.05f, 0.83f)]
+    [InlineData("wing_rf", 0.2f, 0.915f)]
+    [InlineData("bumper_f", -0.05f, 0.73f)]
+    [InlineData("suspension_rf", -0.05f, 0.915f)]
+    public void AWheelWellEndsUnderTheSkin(string bone, float wing, float widest)
+    {
+        var skeleton = new Gta6Skeleton([new(0, "chassis", 0, 0, -1, Quaternion.Identity, Vector3.Zero, Vector3.One), new(1, "wheel_rf", 0, 0, 0, Quaternion.Identity, new(0.8f, 1.2f, 0), Vector3.One)]);
+        // (A roof over the wheel, open to it from outside only, and the wing's skin beside it.)
+        Gta6VehiclePart Panel(Vector3 normal, params Vector3[] corners) => new(bone, bone, "paint", "vehicle_paint1.sps", "", corners,
+            [.. Enumerable.Repeat(normal, 4)], new Vector2[4], [0, 1, 2, 0, 2, 3]);
+        var roof = Panel(Vector3.UnitZ, new(0.5f, 0.6f, 0.5f), new(0.9f, 0.6f, 0.5f), new(0.9f, 1.8f, 0.5f), new(0.5f, 1.8f, 0.5f));
+        float x = 0.8f + wing;
+        var skin = Panel(Vector3.UnitX, new(x, 0.6f, 0.2f), new(x, 1.8f, 0.2f), new(x, 1.8f, 0.8f), new(x, 0.6f, 0.8f));
+
+        var well = Assert.Single(Gta6VehicleBody.WheelWells([roof, skin], skeleton, null, []));
+
+        Assert.All(well.Positions, p => Assert.InRange(p.X, 0.5f, widest + 1e-4f));
+        Assert.Equal(widest, well.Positions.Max(p => p.X), 3);
+    }
+
+    // A lamp or pane facing ahead, 10 cm high.
+    static Gta6VehiclePart Front(string bone, float x, float width, float y) => new(bone, bone, "lights", "vehicle_lightsemissive.sps", "",
+        [new(x, y, 0), new(x + width, y, 0), new(x + width, y, 0.1f), new(x, y, 0.1f)], [.. Enumerable.Repeat(Vector3.UnitY, 4)], [.. Enumerable.Repeat(new Vector2(0.5f), 4)],
+        [0, 2, 1, 0, 3, 2], Gta6VehiclePart.Light);
+
     static readonly byte[] RedMap = [20, 20, 120, 255];
 
     // A 10 cm square facing the vehicle's back, its picture the first of the map's pixels.

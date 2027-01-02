@@ -1012,7 +1012,7 @@
   "Ui.PackageBuilder.Hint.AsiFile": "e.g. C:\\Mods\\saber.asi",
   "Ui.PackageBuilder.Hint.ExtrasExample": "optional, one per line, e.g. C:\\Mods\\saber.ini",
   "Ui.PackageBuilder.Choice.RedirectKeep": "As the player's mods folder has it",
-  "Ui.PackageBuilder.Choice.RedirectYes": "Show the addon in their place too",
+  "Ui.PackageBuilder.Choice.RedirectYes": "Show the addon in their place too (can crash the game)",
   "Ui.PackageBuilder.Choice.RedirectNo": "Leave the donor as it is",
   "Ui.PackageBuilder.InInstaller": "Opened in the Package Installer. Nothing is installed until you press Install there.",
   "Ui.VehiclePort.AddToPackage": "Add to package...",

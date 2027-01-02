@@ -714,9 +714,11 @@ public sealed record Gta6InstalledVehicle(string Name, string Donor, string Clas
 
 public sealed class Gta6VehicleAddonState
 {
-    public int Version { get; set; } = 1;
-    /// <summary>Whether the donor's body entries are redirected to the addon's body too (until the game links the addon's own).</summary>
-    public bool DonorRedirect { get; set; } = true;
+    public int Version { get; set; }
+    /// <summary>Whether the donor's body entries are redirected to the addon's body too: the game's own car then looks like
+    /// the addon everywhere, and some crash the game (comet7). Addons have needed it no more since they bring their own
+    /// vehicleinfo.</summary>
+    public bool DonorRedirect { get; set; }
     /// <summary>Whether addons get their own vehicleinfo listed with the merged metadata files (the game makes them), rather than the larp plugin copying their donor's at run time.</summary>
     public bool NativeMetadata { get; set; } = true;
     public List<Gta6InstalledVehicle> Vehicles { get; set; } = [];
@@ -740,8 +742,14 @@ public static class Gta6VehicleInstaller
     public static Gta6VehicleAddonState Load(string modsFolder)
     {
         string path = Path.Combine(modsFolder, StateFile);
-        return File.Exists(path) ? JsonSerializer.Deserialize<Gta6VehicleAddonState>(File.ReadAllText(path), Gta6PortOptions.Json) ?? new() : new();
+        var state = File.Exists(path) ? JsonSerializer.Deserialize<Gta6VehicleAddonState>(File.ReadAllText(path), Gta6PortOptions.Json) ?? new() : new();
+        // Up to version 1 (OpenSix 0.10.3) the donors' redirect was on without anyone having asked for it.
+        if (state.Version < StateVersion)
+            (state.Version, state.DonorRedirect) = (StateVersion, false);
+        return state;
     }
+
+    const int StateVersion = 2;
 
     /// <summary>The donors that already carry an installed vehicle other than <paramref name="name"/>, and which.</summary>
     public static Dictionary<string, string> TakenDonors(string modsFolder, string name) =>
@@ -937,9 +945,8 @@ public static class Gta6VehicleInstaller
         foreach (var (manifest, files, chains) in PackedBodies(modsFolder, state.Vehicles, bodies))
         {
             times.Done("compressing bodies");
-            // The model's own entries (<name>, <name>_hi, <name>_mid): the game keeps a new vehicle model only when an asset of
-            // its name exists. It doesn't link that asset to geometry yet, so the addon borrows the donor's loaded model
-            // (the larp plugin), and the donor's body entries are redirected to the model's body: the donor looks like it too.
+            // The model's own entries (<name>, <name>_hi, <name>_mid). The donor's are left as they are, or redirected to the
+            // model's body for who asked for that: the donor looks like it too.
             var additions = new List<Rpf9Addition>();
             var redirects = new List<Rpf9Redirect>();
             foreach (var entry in manifest.Entries)
